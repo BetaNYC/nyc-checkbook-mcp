@@ -7,6 +7,15 @@ This page lists the changes to nyc-checkbook-mcp that a reader would notice: new
 
 To report a bug in this server or ask for a new feature, [open an issue on GitHub](https://github.com/BetaNYC/nyc-checkbook-mcp/issues).
 
+## 2026-12-23: The spending search listed the wrong category codes
+
+- **Tags:** MCP, Correction
+- **What changed:** The spending search's category option listed the wrong codes: it said "c" meant capital and "e" meant expense. "e" matched nothing, so an agency could look as if it had no spending, and "c" gave contract spending labeled as capital. It now takes Checkbook NYC's own codes (cc Capital Contracts, c Contracts, p Payroll, o Others, ta Trust & Agency) and refuses anything else. NYCHA contract searches with only a fiscal year, or no filter, matched over a million records and returned none; the server now asks for another filter instead. When Checkbook NYC is slow, the server now gives up after 50 seconds and says the search did not finish, so your AI app no longer shows only a connection error. Contract searches by fiscal year now note that the amount is that year's version while spending to date is not.
+- **If you used the old numbers:** A spending search with category "e" returned nothing, and one with "c" returned contract spending, not capital spending. Ask again with the new codes.
+- **Who it affects:** Anyone who searched spending by category, or NYCHA contracts by year alone.
+- **MCP version:** [nyc-checkbook-mcp 1.9.0](CHANGELOG.md#190---2026-12-23)
+- **More detail:** [The issue](https://github.com/BetaNYC/nyc-checkbook-mcp/issues/70) · [Release notes](CHANGELOG.md#190---2026-12-23)
+
 ## 2026-11-19: Ask the server where its data comes from
 
 - **Tags:** MCP, Correction
