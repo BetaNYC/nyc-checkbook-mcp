@@ -108,12 +108,12 @@
     },
     {
       "id": "Q10",
-      "q": "Which NYCHA contracts were in FY2024, with the year on each?",
+      "q": "Which NYCHA contracts did vendor ACME hold in FY2024, with the year on each?",
       "tool": "search_nycha_contracts",
-      "args": { "fiscal_year": "2024" },
+      "args": { "fiscal_year": "2024", "vendor_name": "ACME" },
       "reply": { "count": 2, "rows": 2 },
       "check": { "requests": 1, "sent_includes": ["<type_of_data>Contracts_NYCHA</type_of_data>", "<column>year</column>"], "field": [["total_records", 2]] },
-      "note": "#40: NYCHA's `year` column is valid only with fiscal_year."
+      "note": "#40: NYCHA's `year` column is valid only with fiscal_year. A vendor was added on 2026-12-23: fiscal_year alone is now refused (Checkbook NYC returns no rows for it)."
     },
     {
       "id": "Q11",

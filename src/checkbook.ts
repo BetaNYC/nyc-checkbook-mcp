@@ -82,7 +82,7 @@ export interface ApiSuccess {
  */
 export class CheckbookApiError extends Error {
   readonly status?: number;
-  readonly kind: "network" | "redirect" | "refused" | "locked" | "http" | "api" | "silent-empty" | ReplyKind;
+  readonly kind: "network" | "timeout" | "redirect" | "refused" | "locked" | "http" | "api" | "silent-empty" | ReplyKind;
   /** The API's own words, passed on to the caller cut to 500 characters (toolError, #57). */
   readonly upstream?: string;
   constructor(message: string, opts: { status?: number; kind: CheckbookApiError["kind"]; upstream?: string }) {
@@ -205,15 +205,21 @@ const USER_AGENT = `betanyc-checkbook-mcp/${VERSION} (github.com/BetaNYC/nyc-che
 //
 // Every attempt, first or retry, waits its turn in pace(): one request at a time, process-wide,
 // each starting at least 1.1 s after the previous one finished (and after it started). No
-// attempt after the first starts more than 120 s (deadlineMs) after the call began, time spent
-// waiting in the pacer's queue included, so with a 60 s timeout a timed-out request is
-// retried at most once.
+// attempt starts more than 50 s (deadlineMs, CALL_BUDGET_MS) after the call began, time spent
+// waiting in the pacer's queue included, and each attempt's timeout is cut to what is left of
+// those 50 s. So a whole call ends within 50 s, before an AI app's own deadline (often 60 s), and
+// the caller gets this server's plain "not 'no records'" error instead of a transport error
+// (test bench, 2026-12-23: payroll calls ran to about two minutes, 60 s + retry + 60 s, and the
+// client gave up first). A timed-out request is therefore not retried. Checkbook NYC's own
+// database cancels a slow query at about 30 s (SQLSTATE 57014), so a good answer rarely needs more.
 //
 // After any 403 or 429 the whole process locks (lockUpstream): no request of any kind is sent
 // again, queued ones included, until the process is restarted. No timer, no automatic unlock.
 // A 2xx or 3xx reply that this file recognizes as the bot-challenge page (isBotCheckPage) locks
 // it the same way (BOT_CHECK_LOCKS, decided 2026-11-18, to be confirmed by the owner).
 const REQUEST_TIMEOUT_MS = 60_000;
+/** The most one tool call waits for Checkbook NYC, retries and queue time included (bench 2026-12-23). */
+const CALL_BUDGET_MS = 50_000;
 
 // ─── Rate pacing ─────────────────────────────────────────────────────────────
 
@@ -366,9 +372,10 @@ export interface RetryPolicy {
   baseDelayMs: number;
   /** Ceiling on a single backoff delay (before honoring Retry-After). */
   maxDelayMs: number;
-  /** Overall budget for SCHEDULING retries — a new attempt is not started past this. */
+  /** The whole call's budget: no attempt starts past it, and each attempt's timeout is cut to
+   * what is left of it. */
   deadlineMs: number;
-  /** Per-request timeout (AbortSignal). */
+  /** Per-request timeout (AbortSignal), before the cut to the call's budget. */
   timeoutMs: number;
 }
 
@@ -376,7 +383,7 @@ export const DEFAULT_RETRY_POLICY: RetryPolicy = {
   maxAttempts: 3,
   baseDelayMs: 500,
   maxDelayMs: 8_000,
-  deadlineMs: 120_000,
+  deadlineMs: CALL_BUDGET_MS,
   timeoutMs: REQUEST_TIMEOUT_MS,
 };
 
@@ -386,7 +393,8 @@ export interface RetryDeps {
   sleepImpl: (ms: number) => Promise<void>;
   nowImpl: () => number;
   randomImpl: () => number;
-  makeSignal: () => AbortSignal | undefined;
+  /** The attempt's AbortSignal, for a timeout of `ms`. */
+  makeSignal: (ms: number) => AbortSignal | undefined;
   /** Rate pacer. Injected as a no-op in unit tests so they need no real sleeps. Resolves to
    * the function that ends the turn (or to nothing, for a no-op). */
   paceImpl: () => Promise<ReleaseTurn | void>;
@@ -482,10 +490,10 @@ export async function fetchWithRetry(
   const now = deps.nowImpl ?? (() => clock.now());
   const wallNow = deps.nowImpl ?? Date.now;
   const random = deps.randomImpl ?? Math.random;
-  const makeSignal = deps.makeSignal ?? (() => AbortSignal.timeout(policy.timeoutMs));
+  const makeSignal = deps.makeSignal ?? ((ms: number) => AbortSignal.timeout(ms));
   const paceImpl = deps.paceImpl ?? pace;
 
-  // When the call began, before any wait in the pacer's queue (#51: the 120 s deadline counts
+  // When the call began, before any wait in the pacer's queue (#51: the call's deadline counts
   // queue time).
   const start = now();
   let lastError: unknown;
@@ -509,11 +517,17 @@ export async function fetchWithRetry(
     let pastDeadline = false;
     try {
       if (lock) throw lockedError(); // an injected pacer does not check the lock
-      // A retry that waited in the queue past the deadline is not sent (#51).
-      pastDeadline = attempt > 1 && now() - start > policy.deadlineMs;
+      // An attempt that waited in the queue past the call's budget is not sent (#51; bench
+      // 2026-12-23: the first attempt too, since the caller has likely given up by then).
+      const left = policy.deadlineMs - (now() - start);
+      pastDeadline = left <= 0;
       if (!pastDeadline) {
         try {
-          response = await fetchImpl(url, { ...init, redirect: "manual", signal: makeSignal() });
+          response = await fetchImpl(url, {
+            ...init,
+            redirect: "manual",
+            signal: makeSignal(Math.ceil(Math.min(policy.timeoutMs, left))), // a whole number of ms
+          });
         } catch (err) {
           lastError = err; // network error or per-request timeout: retryable
           lastResponse = undefined;
@@ -561,7 +575,26 @@ export async function fetchWithRetry(
   }
 
   if (lastResponse) return lastResponse; // the last attempt was a 5xx: surface it
+  if (lastError === undefined) throw timeoutError(policy.deadlineMs, false); // never sent: queue wait
+  if (isTimeout(lastError)) throw timeoutError(policy.deadlineMs, true);
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+/** An abort from AbortSignal.timeout: the attempt ran out of time. */
+function isTimeout(err: unknown): boolean {
+  return (err as { name?: unknown } | null)?.name === "TimeoutError";
+}
+
+/** The call ran out of its budget (bench 2026-12-23). Says plainly it is not "no records". */
+function timeoutError(budgetMs: number, sent: boolean): CheckbookApiError {
+  const s = Math.round(budgetMs / 1000);
+  return new CheckbookApiError(
+    (sent
+      ? `Checkbook NYC did not answer within ${s} seconds, so this server stopped waiting.`
+      : `This call waited ${s} seconds behind other requests to Checkbook NYC (one at a time, by its rate limit) and was not sent.`) +
+      ` This is not "no records": the search did not finish.`,
+    { kind: "timeout" }
+  );
 }
 
 /**
@@ -726,6 +759,8 @@ export function refusedMessage(status: number, body = "", botCheck = false): str
 /** A request that failed on the network (no reply, a timeout, or a reply cut off): one plain
  * line, never a stack or a file path (errorSummary). */
 function networkError(err: unknown): CheckbookApiError {
+  // The body still arriving when the call's budget ran out (the attempt's signal covers it).
+  if (isTimeout(err)) return timeoutError(DEFAULT_RETRY_POLICY.deadlineMs, true);
   return new CheckbookApiError(`Request to Checkbook NYC failed: ${errorSummary(err)}.`, { kind: "network" });
 }
 
@@ -747,7 +782,7 @@ export async function callCheckbookApi(req: ApiRequest): Promise<ApiSuccess> {
       body,
     }, DEFAULT_RETRY_POLICY, { botCheckOn: "api" });
   } catch (err) {
-    if (err instanceof CheckbookApiError) throw err; // locked (#51): nothing was sent
+    if (err instanceof CheckbookApiError) throw err; // locked (#51) or out of time (timeoutError)
     throw networkError(err);
   }
 
@@ -896,7 +931,7 @@ export async function smartSearch(
     status = response.status;
     html = await response.text();
   } catch (err) {
-    if (err instanceof CheckbookApiError) throw err; // locked (#51): nothing was sent
+    if (err instanceof CheckbookApiError) throw err; // locked (#51) or out of time: said plainly
     return {
       available: false,
       total: 0,

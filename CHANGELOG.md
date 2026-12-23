@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Fixes from the MCP test bench of 2026-12-23.
+
+### Fixed
+
+- `search_spending`: `spending_category` said `'c'` was capital and `'e'` expense. Checkbook
+  NYC's codes are `cc` Capital Contracts, `c` Contracts, `p` Payroll, `o` Others and `ta`
+  Trust & Agency (its own code list, read 2026-12-23). `'e'` matched nothing, so an agency
+  looked as if it had no spending, and `'c'` returned contract spending labeled as capital.
+  The parameter now takes only those codes and refuses anything else before sending.
+- `search_nycha_contracts`: with no filter, or `fiscal_year` alone, Checkbook NYC matches over
+  a million records and sends none, yet the description recommended that call. Now refused
+  with guidance, no request sent; the description says to add another filter.
+- A slow Checkbook NYC reply could outlast the AI app's own deadline (payroll calls ran about
+  two minutes: a 60 s timeout, a retry, another 60 s), so the caller saw only a transport
+  error. A whole call now waits at most 50 seconds, retries and queue time included; a
+  timed-out request is not retried; and the error says Checkbook NYC did not answer in time
+  and that this is not "no records". Shared by every tool that calls Checkbook NYC.
+- `search_contracts` with `fiscal_year`: answers carry a `note` that the amount and version
+  are that fiscal year's, which can be an older version, while spent to date is not limited
+  to that year. For the latest amount, use `get_contract`.
+
 ## [1.8.0] - 2026-11-19
 
 Adds `about_data`, the third tool BetaNYC adds to each of its MCP servers, and

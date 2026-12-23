@@ -117,6 +117,8 @@ function whatToTry(err: CheckbookApiError): string {
   switch (err.kind) {
     case "network":
       return "Try again in a minute. If it keeps failing, Checkbook NYC may be down.";
+    case "timeout":
+      return "Try a narrower search (a shorter date range, one agency, a smaller page_size), or try again later.";
     case "redirect":
       return "Wait several minutes before trying again, and do not repeat the call right away.";
     case "refused":
@@ -277,6 +279,12 @@ const RESELLER_TIP = "The vendor may be a reseller, not the product's maker.";
 const CONTRACT_FIELDS =
   "Fields: registered expense/all use prime_contract_*; registered revenue and pending use plain names (contract_id, purpose).";
 const agencyCodeSchema = z.string().optional().describe(AGENCY_CODE);
+/** Checkbook NYC's spending category codes, from its own list
+ * (https://www.checkbooknyc.com/ref_code_list/spending_category, read 2026-12-23). The old
+ * description said 'c' = capital and 'e' = expense: 'c' is Contracts and 'e' matched nothing,
+ * which read as "no spending" (test bench, 2026-12-23). "ts" (Total) is left out: the API docs
+ * say to omit the criterion for total spending. */
+export const SPENDING_CATEGORY_CODES = ["cc", "c", "p", "o", "ta"] as const;
 
 // ─── Contracts criteria (exported for tests) ─────────────────────────────────
 
@@ -506,6 +514,28 @@ export const OGE_ALL_YEARS_COLUMNS: string[] = ["apt_pin"];
 function sendsFiscalYear(criteria: Criteria[]): boolean {
   return criteria.some((c) => c.name === "fiscal_year");
 }
+
+/** A NYCHA contracts search with no filter, or fiscal_year alone, matches over a million rows
+ * (1,754,779 for FY2025; 6,799,087 with no filter) and Checkbook NYC returns none of them, a
+ * silent empty (test bench, 2026-12-23; seen again live the same day with one response column,
+ * so no column is the cause). Refused before any request. */
+export function nychaTooBroad(criteria: Criteria[]): boolean {
+  return criteria.every((c) => c.name === "fiscal_year");
+}
+const NYCHA_TOO_BROAD_RULE =
+  "fiscal_year alone (or no filter) is refused: Checkbook NYC sends no rows for it.";
+export const NYCHA_TOO_BROAD_MESSAGE =
+  "search_nycha_contracts needs at least one filter besides fiscal_year. With no filter, or fiscal_year alone, " +
+  "Checkbook NYC matches over a million NYCHA records and returns none of them, so nothing was sent. " +
+  "Add contract_id, pin, vendor_code, vendor_name, or another filter (and fiscal_year if the year matters). " +
+  "A broad filter can still hit Checkbook NYC's database time limit.";
+
+/** With fiscal_year, a registered contract's amount and version are the ones in that fiscal year,
+ * which can be an older version, while spent-to-date is not limited to that year (test bench,
+ * 2026-12-23: version 1 at $1.2M beside $2.9M spent; get_contract showed version 3 at $2.9M). */
+const FISCAL_YEAR_AMOUNTS_NOTE =
+  "With fiscal_year, each contract's amount and version are the ones in that fiscal year, which can be an older version. " +
+  "Spent to date is not limited to that year, so it can be more than the amount shown. For the latest amount, use get_contract.";
 
 /** Response columns for a NYCHA contracts search, given the criteria it sends. */
 export function nychaContractsColumns(criteria: Criteria[]): string[] {
@@ -938,7 +968,8 @@ function registerCheckbookTools(server: McpServer): void {
           contractsColumns(criteria, input.include_sub_vendors),
           criteria,
           input.page,
-          input.page_size
+          input.page_size,
+          input.status === "registered" && sendsFiscalYear(criteria) ? { note: FISCAL_YEAR_AMOUNTS_NOTE } : undefined
         );
       })
   );
@@ -1026,7 +1057,12 @@ function registerCheckbookTools(server: McpServer): void {
         amount_min: z.number().optional().describe("Minimum check amount"),
         amount_max: z.number().optional().describe("Maximum check amount"),
         expense_category: z.string().optional().describe("Expense category code"),
-        spending_category: z.string().optional().describe("'c' for capital, 'e' for expense"),
+        spending_category: z
+          .enum(SPENDING_CATEGORY_CODES)
+          .optional()
+          .describe(
+            "cc Capital Contracts, c Contracts, p Payroll, o Others, ta Trust & Agency; omit for all"
+          ),
         mwbe_category: z.string().optional().describe("M/WBE category code"),
         page: pageSchema,
         page_size: pageSizeSchema,
@@ -1288,8 +1324,8 @@ function registerCheckbookTools(server: McpServer): void {
         "(purchase-order releases, funding source, program/project). Filter by fiscal year, vendor, " +
         "purchase-order type, responsibility center, contract type, industry, amount, and date ranges " +
         "(including approved date). Results carry a year field only when you filter by fiscal_year; " +
-        "without fiscal_year they carry no year or fiscal-year field. When the year matters, filter by " +
-        "fiscal_year (one call per year). start_date, end_date, and approved_date are per record.",
+        "without fiscal_year they carry no year or fiscal-year field. " + NYCHA_TOO_BROAD_RULE + " " +
+        "start_date, end_date, and approved_date are per record.",
       inputSchema: strictSchema({
         fiscal_year: fiscalYearSchema,
         vendor_name: z.string().optional().describe(`Vendor name (contains match). ${RESELLER_TIP}`),
@@ -1327,6 +1363,7 @@ function registerCheckbookTools(server: McpServer): void {
     async (input) =>
       guard(() => {
         const criteria = nychaContractsCriteria(input);
+        if (nychaTooBroad(criteria)) throw new GuidanceError(NYCHA_TOO_BROAD_MESSAGE);
         return runSearch(
           "search_nycha_contracts",
           "Contracts_NYCHA",

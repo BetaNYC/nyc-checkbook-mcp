@@ -155,7 +155,7 @@ test("#51 the default policy retries at most twice", async () => {
   assert.equal(calls, 3);
 });
 
-test("#51 the default policy retries a timed-out request at most once (60 s timeout, 120 s deadline)", async () => {
+test("#51 the default policy does not retry a timed-out request (50 s budget for the whole call, bench 2026-12-23)", async () => {
   let clock = 0;
   let calls = 0;
   await assert.rejects(() =>
@@ -163,7 +163,7 @@ test("#51 the default policy retries a timed-out request at most once (60 s time
       nowImpl: () => clock,
       fetchImpl: async () => {
         calls++;
-        clock += 60_000; // each attempt runs the full timeout
+        clock += 50_000 - MIN_INTERVAL_MS; // the attempt runs to the end of the call's budget
         throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
       },
       sleepImpl: async (ms) => {
@@ -175,7 +175,7 @@ test("#51 the default policy retries a timed-out request at most once (60 s time
       makeSignal: () => undefined,
     })
   );
-  assert.equal(calls, 2);
+  assert.equal(calls, 1);
 });
 
 test("#51 no call asks for more than 20,000 records", async () => {

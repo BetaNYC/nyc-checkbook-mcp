@@ -503,7 +503,7 @@ test("search_nycha_contracts / search_nycedc_contracts send the shape's columns 
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
   try {
     const calls = [
-      ["search_nycha_contracts", { fiscal_year: "2025" }, "year", true],
+      ["search_nycha_contracts", { fiscal_year: "2025", vendor_name: "ACME" }, "year", true],
       ["search_nycha_contracts", { vendor_name: "ACME" }, "year", false],
       ["search_nycedc_contracts", { fiscal_year: "2025" }, "apt_pin", false],
       ["search_nycedc_contracts", { vendor_name: "ACME" }, "apt_pin", true],
