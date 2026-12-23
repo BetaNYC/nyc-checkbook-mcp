@@ -24,6 +24,10 @@ Fixes from the MCP test bench of 2026-12-23.
   error. A whole call now waits at most 50 seconds, retries and queue time included; a
   timed-out request is not retried; and the error says Checkbook NYC did not answer in time
   and that this is not "no records". Shared by every tool that calls Checkbook NYC.
+- When Checkbook NYC's database gives up on a query, the advice named `payee_name` and
+  `fiscal_year` for every tool, including ones that do not take them, and in `search_spending`
+  adding `fiscal_year` to an issue-date search is refused. It now says another filter the tool
+  takes, or a shorter date range, and names `payee_name` for `search_spending` only.
 - `search_contracts` with `fiscal_year`: answers carry a `note` that the amount and version
   are that fiscal year's, which can be an older version, while spent to date is not limited
   to that year. For the latest amount, use `get_contract`.

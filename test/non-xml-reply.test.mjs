@@ -20,7 +20,7 @@ beforeEach(() => freshUpstream());
 const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 
 const CASES = [
-  { kind: "server_timeout", body: fixture("sqlstate-timeout.txt"), type: "text/html; charset=UTF-8", what: /statement timeout\)\. Try a narrower search/ },
+  { kind: "server_timeout", body: fixture("sqlstate-timeout.txt"), type: "text/html; charset=UTF-8", what: /statement timeout\)\. Try a narrower search \(another filter this tool takes, or a shorter date range; in search_spending, a shorter payee_name\)/ },
   // Only the phrase was recorded (#8, 2026-07-28), not the full body.
   { kind: "api_rejected_request", body: "contract_includes_sub_vendors is not of data type integer", type: "text/plain", what: /rejected a value in the request/ },
   { kind: "access_challenge", body: fixture("smart-search-incapsula-403.html"), type: "text/html", what: /Stop calling Checkbook NYC/ },

@@ -651,8 +651,8 @@ export type ReplyKind = "server_timeout" | "api_rejected_request" | "access_chal
 
 const REPLY_MEANING: Record<ReplyKind, string> = {
   server_timeout:
-    "Checkbook NYC's database gave up on the query (a statement timeout). Try a narrower search, " +
-    "for example a shorter payee_name, or add a fiscal_year or date range.",
+    "Checkbook NYC's database gave up on the query (a statement timeout). Try a narrower search " +
+    "(another filter this tool takes, or a shorter date range; in search_spending, a shorter payee_name).",
   api_rejected_request:
     "The API rejected a value in the request. Check each value against the tool's parameter descriptions.",
   access_challenge:
