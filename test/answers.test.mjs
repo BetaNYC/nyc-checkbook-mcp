@@ -55,7 +55,7 @@ const ARGS = {
   search_revenue: { fiscal_year: "2025" },
   get_agency_spending: { agency_code: "858", fiscal_year: "2025" },
   search_nycedc_contracts: {},
-  search_nycha_contracts: {},
+  search_nycha_contracts: { vendor_name: "ACME" }, // fiscal_year alone or nothing is refused (bench 2026-12-23)
 };
 
 test("#52 #53 every Checkbook data answer has its source, publisher, link and a retrieval as-of", async () => {

@@ -11,6 +11,9 @@
 // 2026-11-18, review of epic #49: short hints back on the tools that need them (agency code
 // examples, vendor names, contract field names), because some AI apps ignore server
 // instructions; 23,941 characters, budget kept.
+// 2026-12-23, test bench fixes: spending_category lists Checkbook NYC's real codes (an enum),
+// and search_nycha_contracts says fiscal_year alone is refused; 24,042 characters, budget
+// raised from 24,000 to 24,100 (both are must-have hints on the tool itself).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -20,7 +23,7 @@ import { registerTools } from "../dist/tools.js";
 import { SERVER_INSTRUCTIONS } from "../dist/betanyc.js";
 import { toolListSize } from "../dist/betanyc-tools.js";
 
-const BUDGET_CHARS = 24_000;
+const BUDGET_CHARS = 24_100;
 
 test("tools/list plus server instructions stay within the size budget", async () => {
   const server = new McpServer({ name: "nyc-checkbook-mcp", version: "0" });

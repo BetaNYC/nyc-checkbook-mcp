@@ -297,7 +297,7 @@ test("#51 no retry starts more than 120 s after the call began, time waiting in 
   assert.equal(res.status, 503, "the last reply is returned as it was");
 });
 
-test("review of #65: the wait for the FIRST turn counts too: past 120 s, a 503 is not retried", async () => {
+test("review of #65, bench 2026-12-23: the wait for the FIRST turn counts too: past the deadline, nothing is sent", async () => {
   const policy = { maxAttempts: 3, baseDelayMs: 500, maxDelayMs: 8_000, deadlineMs: 120_000, timeoutMs: 60_000 };
   // Another call holds the queue for 130 s.
   const slowOther = fetchWithRetry("http://x/other", {}, policy, {
@@ -308,7 +308,8 @@ test("review of #65: the wait for the FIRST turn counts too: past 120 s, a 503 i
       return new Response(OK_XML, { status: 200 });
     },
   });
-  // This call starts now, waits about 131 s for its first turn, then gets a 503.
+  // This call starts now and waits about 131 s for its first turn: past its deadline, so the
+  // caller has likely given up. It is not sent, and the error says so (not "no records").
   let sent = 0;
   const call = fetchWithRetry("http://x/api", {}, policy, {
     sleepImpl: (ms) => clock.sleep(ms),
@@ -318,8 +319,9 @@ test("review of #65: the wait for the FIRST turn counts too: past 120 s, a 503 i
       sent++;
       return new Response("busy", { status: 503 });
     },
-  });
-  const [, res] = await Promise.all([slowOther, call]);
-  assert.equal(sent, 1, "the call began more than 120 s ago, so the 503 is not retried");
-  assert.equal(res.status, 503);
+  }).catch((e) => e);
+  const [, err] = await Promise.all([slowOther, call]);
+  assert.equal(sent, 0, "the call began more than 120 s ago, so nothing is sent");
+  assert.equal(err.kind, "timeout");
+  assert.match(err.message, /not "no records"/);
 });

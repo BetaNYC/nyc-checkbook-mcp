@@ -109,6 +109,8 @@ Search registered or pending NYC contracts with structured filters.
 | `page` | number | no | `1` | Pagination |
 | `page_size` | number | no | `50` | Results per page (max 20000) |
 
+**Amounts with `fiscal_year`:** a registered contract's amount and version are the ones in that fiscal year, which can be an older version, while spent to date is not limited to that year. So spending can look higher than the amount (seen 2026-12-23: version 1 at $1.2M beside $2.9M spent; `get_contract` showed version 3 at $2.9M). Such answers carry a `note` saying so. For the latest amount, use `get_contract`.
+
 **Known API limitation:** registered `revenue` searches with `fiscal_year` return no rows. Checkbook NYC reports a match count but sends no records, whatever columns are requested (live, 2026-10-16). The tool refuses that combination with an error and guidance, without sending a request. Search without `fiscal_year` and narrow by date range instead.
 
 Registered `expense` and `all` responses include documented WBE/EBE flags (`prime_woman_owned_business`, `prime_emerging_business`) and lineage/registration columns (`mocs_registered`, `contract_class`, `parent_contract_id`, `prime_contract_version`) in addition to the core fields.
@@ -164,12 +166,14 @@ Search NYC spending records (checks issued to vendors).
 | `amount_min` | number | no | — | Minimum check amount |
 | `amount_max` | number | no | — | Maximum check amount |
 | `expense_category` | string | no | — | Expense category code |
-| `spending_category` | string | no | — | `"c"` capital, `"e"` expense |
+| `spending_category` | string | no | — | `"cc"` Capital Contracts, `"c"` Contracts, `"p"` Payroll, `"o"` Others, `"ta"` Trust & Agency. Omit for total spending. Any other value is refused. |
 | `mwbe_category` | string | no | — | M/WBE category code |
 | `page` | number | no | `1` | Pagination |
 | `page_size` | number | no | `50` | Results per page (max 20000) |
 
 *Either `fiscal_year` or `issue_date_from` is required (enforced).
+
+The `spending_category` codes are Checkbook NYC's own ([its code list](https://www.checkbooknyc.com/ref_code_list/spending_category), read 2026-12-23). Up to version 1.8.0 the description said `"c"` was capital and `"e"` expense: `"c"` is Contracts, and `"e"` matched nothing, which read as "no spending".
 
 ```
 search_spending(agency_code="858", fiscal_year="2024")
@@ -284,7 +288,9 @@ Results carry `apt_pin` only when you do **not** filter by `fiscal_year`. The AP
 
 Search NYCHA (New York City Housing Authority) contracts (Checkbook domain `Contracts_NYCHA`), reported at release / line-item granularity (funding source, program/project, responsibility center).
 
-**Results carry a `year` field only when you filter by `fiscal_year`.** The API lists the `year` response column as valid with `fiscal_year` and rejected it on a search without (#40), so it is requested only then. Without `fiscal_year`, results carry no year or fiscal-year field. When the year matters, filter by `fiscal_year`, one call per year. Each record still has its own `start_date`, `end_date`, and `approved_date`.
+**Results carry a `year` field only when you filter by `fiscal_year`.** The API lists the `year` response column as valid with `fiscal_year` and rejected it on a search without (#40), so it is requested only then. Without `fiscal_year`, results carry no year or fiscal-year field. When the year matters, filter by `fiscal_year`, one call per year, together with another filter. Each record still has its own `start_date`, `end_date`, and `approved_date`.
+
+**Give at least one filter besides `fiscal_year`.** With no filter, or `fiscal_year` alone, Checkbook NYC matches over a million NYCHA records (1,754,779 for FY2025) and sends none of them back, whatever columns are asked for (live, 2026-12-23). The tool refuses those calls with guidance and sends no request. A broad filter, such as a common vendor name, can still hit Checkbook NYC's database time limit, which the server reports as such.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -411,7 +417,7 @@ The NYC Comptroller's office set these limits for the Checkbook NYC API. Both we
 
 **Exceeding the rate limit has consequences beyond a throttle.** The API sits behind an Imperva edge that will place a client into a blocked state that persists well past the burst that caused it, and presents as an HTTP 403 on every subsequent request, including from an ordinary browser on the same network. If you fork this server or write your own client, pace your requests.
 
-Each request times out after 60 seconds. The timeout is longer than usual on purpose: a timed-out request is retried, re-sending a slow query to an edge that blocks bursts.
+A whole tool call waits at most 50 seconds for Checkbook NYC, retries and time waiting for its turn included. Each request times out after 60 seconds or when those 50 seconds run out, whichever comes first. Many AI apps give up on a tool call after about a minute, and then show only a transport error; ending first lets the server say plainly that Checkbook NYC did not answer in time and that this is not "no records" (test bench, 2026-12-23: payroll calls ran about two minutes and the app gave up first). Checkbook NYC's own database cancels a slow query after about 30 seconds and says so, which the server reports too.
 
 | Reply | Retried? |
 |---|---|
@@ -421,9 +427,10 @@ Each request times out after 60 seconds. The timeout is longer than usual on pur
 | **The bot-check page** (a 2xx or 3xx the server recognizes as it) | **Never.** The same as a 403 or 429: the server stops until it is restarted (see below). |
 | Other 4xx | No: it is an answer. |
 | 5xx | Yes, up to 2 retries, waiting as long as `Retry-After` asks or a growing backoff. |
-| Network error or timeout | Yes, up to 2 retries, with a growing backoff. |
+| Network error | Yes, up to 2 retries, with a growing backoff, within the 50 seconds. |
+| Timeout | No: a request that timed out has used the call's 50 seconds. |
 
-Every attempt, first or retry, waits its turn in the same pacer, so a retry is never sent within 1.1 seconds of the end of the request before it. No retry starts more than 120 seconds after the call began, time spent waiting in the pacer's queue included, so a timed-out request is retried at most once.
+Every attempt, first or retry, waits its turn in the same pacer, so a retry is never sent within 1.1 seconds of the end of the request before it. No attempt, the first included, starts more than 50 seconds after the call began, time spent waiting in the pacer's queue included. A call that waited that long for its turn is not sent, and says so.
 
 **After a 403 or 429, or the bot-check page, the server stops until someone restarts it.** Checkbook NYC answers 403 or 429 when it has blocked or rate-limited your network. Sometimes it answers with its bot-check page instead, with a status of 200 or a redirect. That is the same block in another form, so it stops the server the same way. The server counts a reply as the bot-check page only when it already recognized it as one: a page with the Incapsula markers (on either path), or, from `/api`, a web page where the API's XML was expected. A plain redirect without those markers is an error, but does not stop the server. The bot-check rule was decided on 2026-11-18 and waits for the owner to confirm it (`BOT_CHECK_LOCKS` in `src/checkbook.ts`). From that moment the server process sends nothing more to Checkbook NYC: not the call that got the reply, not the calls already waiting their turn, and not any later call, from any tool. There is no timer and it never unlocks by itself. Each of those calls answers with an error that says when the block happened, that asking again will not help and could make the block last longer, and to report it to whoever runs the server, with the incident ID if Checkbook gave one. `about_data`, `about_betanyc` and `whats_changed` keep working, because they never use the network. To start again, a person checks first (has the block cleared? did something send too many requests?), then restarts the server. Decided in #51.
 
