@@ -1132,8 +1132,8 @@ function registerCheckbookTools(server: McpServer): void {
       description:
         "Search NYC payroll records by agency, job title, pay frequency, pay date, or amount range. " +
         "Requires fiscal_year or calendar_year. " +
-        "NOTE: the Checkbook NYC API does not expose employee names — payroll data is aggregated by " +
-        "agency/title/pay date. There is no employee-name search.",
+        "NOTE: no employee names, and no search by name. Each row is one unnamed payment; several can share " +
+        "an agency, title and pay date, so one is not the group's total.",
       inputSchema: strictSchema({
         fiscal_year: z
           .string()
