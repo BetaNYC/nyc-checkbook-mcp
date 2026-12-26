@@ -17,7 +17,7 @@
  * the tests validate it against the module's own outputSchema.
  *
  * WHATS-CHANGED.md, DATA-SOURCES.json and data.json ship in the npm package (package.json
- * `files`), one level above dist/. The tools read them locally and never touch the network.
+ * `files`), one level above dist/. The tools read them locally; only the notes (#73) touch the network, in the background.
  * Every Checkbook source is fetched live, so no freshness hook is needed. smart_search is off
  * unless CHECKBOOK_ENABLE_SMART_SEARCH is set (#25); when it is off, about_data says its
  * source is not available on this server instead of "fetched when you ask" (added in module 1.3.6,

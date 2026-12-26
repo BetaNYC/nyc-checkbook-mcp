@@ -1,5 +1,5 @@
 // betanyc-shared: betanyc-tools.ts v1.6.0
-// betanyc-shared-sha256: 88121bc8a0c719a565f089adbeb7fdb7a9b26f6542d2194dd28dae6a2b12c563
+// betanyc-shared-sha256: 6be3ddfa6f802a0540f2cb08d677ce24a2b5b2fe1efae63ccb6296a43d993bc1
 // Canonical copy: betanyc-ai-workspace scripts/mcp_shared/betanyc-tools.ts. Do not edit a copy
 // in a server repo; change the canonical file, re-stamp it, and copy it again.
 // Drift check: scripts/whats_changed_drift.py. Standard: platform/system/whats-changed-standard.md.
@@ -2761,7 +2761,8 @@ export interface Notices {
   poke: () => void;
   /** The read under way, if any, for tests. Resolves when it is over; never rejects. */
   settled: () => Promise<void>;
-  /** End a read under way, so it cannot keep the process open. No more reads after this. */
+  /** Give up a read under way, so it does not keep the process open. (Node may still hold a connection
+   * stuck in its TLS handshake for some seconds; ending the process here could cut off an answer.) */
   stop: () => void;
   /** The note for one answer, or "". `connect`: also what someone connecting is told. */
   forAnswer: (opts?: { connect?: boolean }) => string;
@@ -2825,7 +2826,7 @@ export function createNotices(config: NoticesConfig): Notices {
   const newVersion = (): string[] => {
     const latest = list?.latest.get(config.serverName);
     if (!latest || !isNewerVersion(latest, config.version)) return [];
-    return [`A newer version of this tool is out: ${latest}. This copy is ${config.version}. What's new: ${repoBase(config.repoUrl)}/blob/main/WHATS-CHANGED.md`];
+    return [`A newer version of this tool is out: ${latest}. This copy is ${config.version}. What's new: ${repoBase(config.repoUrl)}/blob/HEAD/WHATS-CHANGED.md`];
   };
 
   return {
@@ -2890,14 +2891,13 @@ export function withNotices<T extends TransportLike>(transport: T, notices: Noti
     asked.delete(m.id);
     const owed = connectOwed && notices.loaded();
     const note = notices.forAnswer({ connect: owed || tool === "about_betanyc" });
-    if (!note) return m;
-    let out: unknown;
+    let out: unknown = m;
     if (isPlainObject(m.result) && Array.isArray(m.result.content)) {
-      out = { ...m, result: { ...m.result, content: [...m.result.content, { type: "text", text: note }] } };
+      if (note) out = { ...m, result: { ...m.result, content: [...m.result.content, { type: "text", text: note }] } };
     } else if (isPlainObject(m.error) && typeof m.error.message === "string") {
-      out = { ...m, error: { ...m.error, message: `${m.error.message}\n\n${note}` } };
+      if (note) out = { ...m, error: { ...m.error, message: `${m.error.message}\n\n${note}` } };
     } else return m; // no place for a note: still owed
-    if (owed) connectOwed = false;
+    if (owed) connectOwed = false; // with nothing to show too: news that starts later must not pop up mid-session
     return out;
   };
 
