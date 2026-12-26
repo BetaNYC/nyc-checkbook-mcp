@@ -41,8 +41,9 @@ test("every tool's answer ends with the urgent note, and the rest of the answer 
   const a = await connect({ notes: true });
   const b = await connect({ notes: false });
   try {
-    assert.match(a.client.getInstructions(), /^own words\n\nNote from BetaNYC[\s\S]*Checkbook NYC is down\.[\s\S]*999\.0\.0[\s\S]*Open Data Week/);
-    assert.equal(b.client.getInstructions(), "own words");
+    assert.equal(a.client.getInstructions(), "own words", "notes stay out of the instructions, which outlive them");
+    const first = await a.client.callTool({ name: "about_data", arguments: {} });
+    assert.match(first.content.at(-1).text, /^Note from BetaNYC[\s\S]*Checkbook NYC is down\.[\s\S]*999\.0\.0[\s\S]*Open Data Week/);
     const { tools } = await a.client.listTools();
     assert.ok(tools.length >= 13);
     for (const { name } of tools) {
@@ -115,6 +116,35 @@ test("the real server reads the list by itself; BETANYC_NOTICES turns it down or
   assert.match(odd.err, /BETANYC_NOTICES must be all, urgent or off/);
   assert.equal(off.err, "", "off: no request, and nothing said");
   assert.doesNotMatch(off.text, /Note from BetaNYC/);
+});
+
+/** Start the built server, do `during` to it, send initialize, and hang up. Returns its answer, exit code and how long it took to end. */
+async function hangUp(fetchBody, during = () => {}) {
+  const child = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(`globalThis.fetch = ${fetchBody};`)}`, new URL("../dist/index.js", import.meta.url).pathname], { env: { ...process.env, BETANYC_NOTICES: "all" } });
+  during(child);
+  let out = "";
+  const answered = new Promise((resolve, reject) => {
+    child.stdout.on("data", (d) => { out += d; if (out.includes("\n")) resolve(); });
+    child.on("exit", (code) => reject(new Error(`ended with ${code} before it answered`)));
+  });
+  child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "t", version: "0" } } })}\n`);
+  await answered;
+  const t = Date.now();
+  const code = await new Promise((resolve) => { child.on("exit", resolve); child.stdin.end(); });
+  return { answer: JSON.parse(out), code, ms: Date.now() - t };
+}
+
+test("an AI app that closes the server's stderr still gets its answers", async () => {
+  const r = await hangUp("async () => new Response('{}')", (child) => child.stderr.destroy());
+  assert.ok(r.answer.result.serverInfo);
+  assert.equal(r.code, 0);
+});
+
+test("a download that hangs does not keep the server running after the AI app hangs up", async () => {
+  // The interval stands for the open connection: it ends only when the download is given up.
+  const r = await hangUp("(u, { signal }) => new Promise((_, no) => { const open = setInterval(() => {}, 1e6); signal.addEventListener('abort', () => { clearInterval(open); no(signal.reason); }); })", (child) => child.stderr.resume());
+  assert.equal(r.code, 0);
+  assert.ok(r.ms < 3_000, `ended after ${r.ms} ms; the download's own limit is 5,000`);
 });
 
 test("the README uses the approved words", () => {

@@ -417,7 +417,7 @@ To turn off news, set BETANYC_NOTICES to "urgent". To turn off everything, set i
 
 | `BETANYC_NOTICES` | What shows |
 |---|---|
-| `all` (normal) | Urgent notes on every answer. News and new-version notes when your AI app connects, or on the first answer after that, and in `about_betanyc` |
+| `all` (normal) | Urgent notes on every answer. News and new-version notes once each time your AI app connects, on an early answer, and in `about_betanyc` |
 | `urgent` | The same, without news |
 | `off` | Nothing, and the list is never downloaded |
 
@@ -427,7 +427,7 @@ In Claude Desktop, add it beside `command`:
 "env": { "BETANYC_NOTICES": "urgent" }
 ```
 
-The list is public: [BetaNYC/mcp-notices](https://github.com/BetaNYC/mcp-notices). While in use, the server downloads [the file](https://betanyc.github.io/mcp-notices/notices.json) from GitHub at most once an hour, in the background. As with any download, GitHub sees your internet address. A note is always a separate block after the data, and if the list cannot be read, answers are unchanged.
+The list is public: [BetaNYC/mcp-notices](https://github.com/BetaNYC/mcp-notices). While in use, the server downloads [the file](https://betanyc.github.io/mcp-notices/notices.json) from GitHub at most once an hour, in the background. As with any download, GitHub sees your internet address. A note comes after the data, never inside it, and if the list cannot be read, answers are unchanged.
 
 ---
 

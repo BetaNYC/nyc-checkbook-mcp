@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { registerTools } from "./tools.js";
 import { REPO_URL, SERVER_INSTRUCTIONS, SERVER_NAME } from "./betanyc.js";
-import { createNotices, NOTICES_EXPLAINED, withNotices } from "./betanyc-tools.js";
+import { connectNotices } from "./betanyc-tools.js";
 import { VERSION } from "./version.js";
 
 // Version comes from ./version.js (single source, read from package.json) so the
@@ -16,7 +16,5 @@ registerTools(server);
 
 // Short notes from BetaNYC (#73): read in the background, never part of the data. BETANYC_NOTICES
 // turns them down or off; off makes no request. stdout is the protocol's, so this goes to stderr.
-const notices = createNotices({ serverName: SERVER_NAME, version: VERSION, repoUrl: REPO_URL });
-if (notices.setting !== "off") process.stderr.write(`${NOTICES_EXPLAINED}\n`);
-
-await server.connect(withNotices(new StdioServerTransport(), notices));
+const transport = connectNotices(new StdioServerTransport(), { serverName: SERVER_NAME, version: VERSION, repoUrl: REPO_URL });
+await server.connect(transport);

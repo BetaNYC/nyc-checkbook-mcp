@@ -1,5 +1,5 @@
 // betanyc-shared: betanyc-tools.ts v1.6.0
-// betanyc-shared-sha256: 0747bf12575f9bafe79c77064932ec948a5cdd2484524eaf288712e30c81bbfa
+// betanyc-shared-sha256: 88121bc8a0c719a565f089adbeb7fdb7a9b26f6542d2194dd28dae6a2b12c563
 // Canonical copy: betanyc-ai-workspace scripts/mcp_shared/betanyc-tools.ts. Do not edit a copy
 // in a server repo; change the canonical file, re-stamp it, and copy it again.
 // Drift check: scripts/whats_changed_drift.py. Standard: platform/system/whats-changed-standard.md.
@@ -17,7 +17,7 @@
 //   errorSummary      one safe line from an unknown caught value (1.5.2)
 //   toolListSize      characters in tools/list plus instructions, for a size-budget test
 // From 1.6.0, short notes from BetaNYC for copies people run on their own computers:
-//   createNotices, withNotices   read the public list and add its notes to the answers
+//   connectNotices   read the public list and add its notes to the answers
 //
 // Dependency-free: only node:fs and node:url, and the global fetch for the notes. Uses no TypeScript syntax that needs transforming (no enums,
 // namespaces or parameter properties), so Node 22.18+ runs it directly by type stripping and
@@ -2617,13 +2617,13 @@ export function toolListSize(tools: readonly object[], instructions = ""): numbe
 // step 4). mcp.beta.nyc adds the same notes itself (gatekeeper/lib/notices.mjs in mcp-server), so a
 // copy running there must be started with BETANYC_NOTICES=off, or each note shows twice.
 //
-//   const notices = createNotices({ serverName, version, repoUrl });
-//   await server.connect(withNotices(new StdioServerTransport(), notices));
+//   await server.connect(connectNotices(new StdioServerTransport(), { serverName, version, repoUrl }));
 //
-// withNotices works on the messages going through the transport, not on each tool, so it covers every
+// It works on the messages going through the transport, not on each tool, so it covers every
 // tool, every error and any tool added later, for both SDK server styles. Rules it keeps: an answer
-// is never delayed, failed or changed (the note is a text block of its own, after the data); nothing
-// about the person or the question is sent; stdout is left to the protocol (messages go to stderr).
+// is never delayed or failed, and its data never changed (the note is a text block of its own, after
+// the data; a protocol error has no blocks, so there it goes after the error's message);
+// nothing about the person or the question is sent; stdout is left to the protocol (messages go to stderr).
 
 export const NOTICES_URL = "https://betanyc.github.io/mcp-notices/notices.json";
 export const NOTICES_ENV = "BETANYC_NOTICES";
@@ -2684,6 +2684,8 @@ function readNotice(n: unknown): Notice | null {
   const start = Date.parse(n.start);
   const end = Date.parse(n.end);
   if (!(start < end)) return null; // also false for NaN
+  const real = (ms: number, s: string) => new Date(ms).toISOString() === s.replace("Z", ".000Z");
+  if (!real(start, n.start) || !real(end, n.end)) return null; // February 30 parses as March 2
   return { level: n.level, servers: servers as string[], text, start, end };
 }
 
@@ -2746,6 +2748,8 @@ export interface NoticesConfig {
   url?: string;
   fetchImpl?: typeof fetch;
   now?: () => number;
+  /** A clock that only goes forward, for the hourly limit. */
+  ticks?: () => number;
   log?: (line: string) => void;
 }
 
@@ -2757,28 +2761,46 @@ export interface Notices {
   poke: () => void;
   /** The read under way, if any, for tests. Resolves when it is over; never rejects. */
   settled: () => Promise<void>;
+  /** End a read under way, so it cannot keep the process open. No more reads after this. */
+  stop: () => void;
   /** The note for one answer, or "". `connect`: also what someone connecting is told. */
   forAnswer: (opts?: { connect?: boolean }) => string;
+}
+
+let stderrGuarded = false;
+/** One line on stderr. An AI app may have closed that pipe, and an unhandled EPIPE would end the server. */
+function sayOnStderr(line: string): void {
+  if (!stderrGuarded) {
+    stderrGuarded = true;
+    process.stderr.on("error", () => {});
+  }
+  try { process.stderr.write(`${line}\n`); } catch { /* nowhere to say it */ }
 }
 
 /** The notes for one server. Makes no request until poke() is called, and none at all when the setting is off. */
 export function createNotices(config: NoticesConfig): Notices {
   const now = config.now ?? (() => Date.now());
-  const log = config.log ?? ((line: string) => void process.stderr.write(`${line}\n`));
+  const ticks = config.ticks ?? (() => performance.now());
+  const log = config.log ?? sayOnStderr;
   const { setting, problem } = noticesSetting(config.setting ?? process.env[NOTICES_ENV]);
   if (problem) log(problem);
   let list: NoticeList | null = null;
   let lastRead: number | null = null;
   let reading: Promise<void> | null = null;
+  let abort: AbortController | null = null;
+  let stopped = false;
 
   async function read(): Promise<void> {
+    abort = new AbortController();
+    const timer = setTimeout(() => abort?.abort(), NOTICES_TIMEOUT_MS); // covers the body too
+    timer.unref();
     try {
       // The global fetch is looked up at each read, so a test's stub is used.
       const res = await (config.fetchImpl ?? fetch)(config.url ?? NOTICES_URL, {
         redirect: "error",
         credentials: "omit",
         headers: { accept: "application/json", "user-agent": "betanyc-notices" }, // the same for everyone
-        signal: AbortSignal.timeout(NOTICES_TIMEOUT_MS), // covers the body too
+        signal: abort.signal,
       });
       if (!res.ok) {
         res.body?.cancel().catch(() => {});
@@ -2787,6 +2809,8 @@ export function createNotices(config: NoticesConfig): Notices {
       list = parseNotices(await readNoticesBody(res), now());
     } catch {
       // Offline, or a broken list: the last good copy stays. Nobody asked for the list, so nothing is said.
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -2808,13 +2832,17 @@ export function createNotices(config: NoticesConfig): Notices {
     setting,
     loaded: () => list !== null,
     poke() {
-      if (setting === "off" || reading) return;
-      const t = now();
-      if (lastRead !== null && t >= lastRead && t - lastRead < NOTICES_REFRESH_MS) return;
+      if (setting === "off" || reading || stopped) return;
+      const t = ticks();
+      if (lastRead !== null && t - lastRead < NOTICES_REFRESH_MS) return;
       lastRead = t;
       reading = read().finally(() => { reading = null; });
     },
     settled: () => reading ?? Promise.resolve(),
+    stop() {
+      stopped = true;
+      abort?.abort();
+    },
     forAnswer({ connect = false } = {}) {
       if (setting === "off") return "";
       const texts = [...pick("urgent"), ...(connect ? newVersion() : []), ...(connect && setting === "all" ? pick("info") : [])];
@@ -2831,48 +2859,43 @@ interface TransportLike {
   send: (...args: any[]) => Promise<void>;
 }
 
+/** Requests remembered while their answer is awaited. Only cancelled ones are never answered. */
+const NOTICES_MAX_ASKED = 1_000;
+
 /** Add the notes to what a server sends through `transport`, and return the same transport.
  *
- *   tools/call   urgent notes, as a last text block; at the end of the message when the answer is a
- *                protocol error. about_betanyc also gets the connect notes.
- *   initialize   the connect notes, at the end of the instructions.
- *
- * A server on someone's own computer starts when the AI app does, so the list is often not read yet at
- * `initialize`, and an answer never waits for it. Then the connect notes go on the first tool answer
- * after it has been read, once. */
+ * Only answers to tools/call are touched: urgent notes on every one, as a last text block, or after the
+ * message when the answer is a protocol error (it has no blocks). What someone connecting is told (news,
+ * a newer version) goes once, on the first answer after connecting for which the list has been read, and
+ * in about_betanyc. It is not put in the server's instructions: an AI app keeps those for the whole
+ * session, so a note there would stay after its end. */
 export function withNotices<T extends TransportLike>(transport: T, notices: Notices): T {
   if (notices.setting === "off") return transport;
-  const asked = new Map<unknown, { method: string; tool?: unknown }>(); // by request id
+  const asked = new Map<unknown, unknown>(); // request id -> tool name
   let connectOwed = false;
 
   const incoming = (m: unknown): void => {
-    if (!isPlainObject(m) || typeof m.method !== "string") return;
-    const params = isPlainObject(m.params) ? m.params : {};
-    if (m.method === "notifications/cancelled") asked.delete(params.requestId); // it gets no answer
-    if (m.id === undefined || (m.method !== "tools/call" && m.method !== "initialize")) return;
-    asked.set(m.id, { method: m.method, tool: params.name });
+    if (!isPlainObject(m) || m.id === undefined) return;
+    if (m.method === "initialize") connectOwed = true;
+    if (m.method !== "tools/call") return;
+    // A cancelled request is kept: the server may still answer it. The oldest make room.
+    if (asked.size >= NOTICES_MAX_ASKED) asked.delete(asked.keys().next().value);
+    asked.set(m.id, isPlainObject(m.params) ? m.params.name : undefined);
     notices.poke();
   };
 
   const outgoing = (m: unknown): unknown => {
     if (!isPlainObject(m) || m.method !== undefined || !asked.has(m.id)) return m;
-    const { method, tool } = asked.get(m.id)!;
+    const tool = asked.get(m.id);
     asked.delete(m.id);
-    if (method === "initialize") {
-      if (!isPlainObject(m.result)) return m;
-      connectOwed = !notices.loaded();
-      const note = notices.forAnswer({ connect: true });
-      if (!note) return m;
-      const own = typeof m.result.instructions === "string" ? m.result.instructions : "";
-      return { ...m, result: { ...m.result, instructions: own ? `${own}\n\n${note}` : note } };
-    }
     const owed = connectOwed && notices.loaded();
     const note = notices.forAnswer({ connect: owed || tool === "about_betanyc" });
-    let out = m;
+    if (!note) return m;
+    let out: unknown;
     if (isPlainObject(m.result) && Array.isArray(m.result.content)) {
-      if (note) out = { ...m, result: { ...m.result, content: [...m.result.content, { type: "text", text: note }] } };
+      out = { ...m, result: { ...m.result, content: [...m.result.content, { type: "text", text: note }] } };
     } else if (isPlainObject(m.error) && typeof m.error.message === "string") {
-      if (note) out = { ...m, error: { ...m.error, message: `${m.error.message}\n\n${note}` } };
+      out = { ...m, error: { ...m.error, message: `${m.error.message}\n\n${note}` } };
     } else return m; // no place for a note: still owed
     if (owed) connectOwed = false;
     return out;
@@ -2900,4 +2923,14 @@ export function withNotices<T extends TransportLike>(transport: T, notices: Noti
   });
   try { notices.poke(); } catch { /* no notes */ } // read the list as the server starts, so the first answers can carry it
   return transport;
+}
+
+/** What a server calls: createNotices and withNotices for a stdio server, with the approved explanation
+ * on stderr at each start, and no read left open when the AI app hangs up. */
+export function connectNotices<T extends TransportLike>(transport: T, config: NoticesConfig): T {
+  const notices = createNotices(config);
+  if (notices.setting === "off") return transport;
+  (config.log ?? sayOnStderr)(NOTICES_EXPLAINED);
+  process.stdin.once("end", () => notices.stop());
+  return withNotices(transport, notices);
 }
