@@ -201,7 +201,7 @@ test("the Checkbook tools still go through McpServer: its zod validation and its
 test("over stdio, the built server answers the shared tools with structuredContent", async () => {
   // No outputSchema is registered (src/betanyc.ts), so the client does not validate; the
   // answers are checked against the module's outputSchema here.
-  const transport = new StdioClientTransport({ command: process.execPath, args: ["dist/index.js"], stderr: "ignore" });
+  const transport = new StdioClientTransport({ command: process.execPath, args: ["dist/index.js"], stderr: "ignore", env: { BETANYC_NOTICES: "off" } }); // no real download
   const client = new Client({ name: "betanyc-tools-test", version: "0" });
   await client.connect(transport);
   try {

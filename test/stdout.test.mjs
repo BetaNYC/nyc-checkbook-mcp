@@ -12,6 +12,7 @@ test("#58 stdout is nothing but JSON-RPC messages", async () => {
   const guard = new URL("./helpers/no-network-child.mjs", import.meta.url).pathname;
   const child = spawn(process.execPath, ["--import", guard, new URL("../dist/index.js", import.meta.url).pathname], {
     stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, BETANYC_NOTICES: "off" }, // test/notices.test.mjs covers the notes
   });
   let out = "";
   let err = "";

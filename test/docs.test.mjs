@@ -14,8 +14,8 @@ test("every agency code WHATS-CHANGED.md tells readers to use is in the README's
   for (const code of told) assert.ok(listed.has(code), `WHATS-CHANGED.md says to use ${code}; the README table does not list it`);
 });
 
-test("the newest CHANGELOG release names the shared module version the code has", () => {
-  const release = read("CHANGELOG.md").split(/^## \[(?!Unreleased)/m)[1].split(/^### /m)[0];
+test("the newest CHANGELOG entry, released or not, names the shared module version the code has", () => {
+  const release = read("CHANGELOG.md").split(/^## \[/m)[1].split(/^### /m)[0];
   const named = [...release.matchAll(/shared module (\d+\.\d+\.\d+)/g)].map((m) => m[1]);
   assert.ok(named.length >= 1, "the intro names the shared module");
   for (const v of named) assert.equal(v, SHARED_MODULE_VERSION, `the intro says shared module ${v}`);

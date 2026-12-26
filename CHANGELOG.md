@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] — Unreleased
+
+Moves to BetaNYC's shared module 1.6.0.
+
+### Added
+
+- Short notes from BetaNYC in copies run on a person's own computer (#73), from the public list
+  [mcp-notices](https://github.com/BetaNYC/mcp-notices). Urgent notes go on every answer, errors
+  included, as a last text block (after the message when the answer is a protocol error). News and new-version notes show once per connection,
+  on the first answer after the list has been read, and in `about_betanyc`. `BETANYC_NOTICES` is `all` (the
+  default), `urgent` or `off`; `off` makes no request. The list is read in the background, at
+  most once an hour. `structuredContent` and the data text are unchanged.
+
 ## [1.9.0] - 2026-12-23
 
 Fixes from the MCP test bench of 2026-12-23. Still on BetaNYC's shared module 1.5.2.
