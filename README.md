@@ -25,6 +25,7 @@ Vibe coded with [Claude](https://claude.ai) by [BetaNYC](https://beta.nyc).
 * [Common agency codes](#common-agency-codes)
 * [Installation](#installation)
 * [Claude Desktop configuration](#claude-desktop-configuration)
+* [Notes from BetaNYC](#notes-from-betanyc)
 * [API notes and limits](#api-notes-and-limits)
 * [Getting help and the upstream project](#getting-help-and-the-upstream-project)
 * [Contributing](#contributing)
@@ -401,6 +402,32 @@ Or if installed globally:
   }
 }
 ```
+
+---
+
+## Notes from BetaNYC
+
+This tool can show short notes from BetaNYC.
+
+Urgent notes tell you when a data source is down, when maintenance is planned, or when there is a newer version. We recommend keeping these on. Without them, you may not know an answer is out of date.
+
+News notes are limited. They share BetaNYC events and calls to take part, like NYC Open Data Week.
+
+To turn off news, set BETANYC_NOTICES to "urgent". To turn off everything, set it to "off". The tool only downloads our list of notes. It never sends us your question.
+
+| `BETANYC_NOTICES` | What shows |
+|---|---|
+| `all` (normal) | Urgent notes on every answer. News and new-version notes when your AI app connects, or on the first answer after that, and in `about_betanyc` |
+| `urgent` | The same, without news |
+| `off` | Nothing, and the list is never downloaded |
+
+In Claude Desktop, add it beside `command`:
+
+```json
+"env": { "BETANYC_NOTICES": "urgent" }
+```
+
+The list is public: [BetaNYC/mcp-notices](https://github.com/BetaNYC/mcp-notices). While in use, the server downloads [the file](https://betanyc.github.io/mcp-notices/notices.json) from GitHub at most once an hour, in the background. As with any download, GitHub sees your internet address. A note is always a separate block after the data, and if the list cannot be read, answers are unchanged.
 
 ---
 
