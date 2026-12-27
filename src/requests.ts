@@ -311,16 +311,52 @@ const WORK = [
   "Boiler", "Welding", "General", "Service", "Services", "Unarmed", "Uniform", "Security", "Cablevision", "Internet", "Circuits", "Elevator", "Roof", "Roofing", "Plumbing", "Heating", "Electrical", "Asbestos", "Painting", "Cleaning",
   "Repair", "Repairs", "Replacement", "Installation", "Maintenance", "Inspection", "Testing", "Training", "Consulting", "Equipment", "Supplies", "Software", "Hardware", "Emergency", "Citywide",
 ].flatMap((w) => [w, w.toUpperCase()]).join("|");
+/** A dash or an apostrophe, also the way some titles have it: three wrong letters. */
+const DASH = "(-|–|—|\u00e2\u0080[\u0093\u0094])";
+const NAME_LETTERS = "[A-Za-z'’.\u00e2\u0080\u0099-]*";
+const SOMEONE = `[A-Z]${NAME_LETTERS}( [A-Z]${NAME_LETTERS}){1,2}`;
 export const TITLE_NAMES: readonly (readonly [string, string])[] = [
   [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*[^A-Za-z0-9]{1,6})((${WORK})( (${WORK})){0,2}[.]? *([)/&,;]|$))`, "$10\u0001$2"],
   [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*)([^A-Za-z0-9]{1,6})${NAME_WORD}( ${NAME_WORD}){0,2} *([)/&,;]|$)`, "$1$2[name left out]$4"],
   ["0\u0001", ""],
-  ["(Services: )[A-Z][a-z]+ [A-Z][a-z]+( - [A-Z]{4,}[0-9]{5,})", "$1[name left out]$2"],
+  // "Asbestos: Pat Roe - ABCDEF012345", "Special Repair Projects - Pat Roe - MSA 1234567" and "Law Dept: Pat Roe".
+  [`(: *)${SOMEONE}( *${DASH} *| *: *)((MSA |[A-Z]{3,}_?)[0-9]{4,})`, "$1[name left out]$3$5"],
+  [`((Special Repair Projects|Remediation|Healthy Homes) *${DASH} *)${SOMEONE}( *${DASH}| MSA|$)`, "$1[name left out]$5"],
   ["( [-–] *)[A-Z][a-z]+ [A-Z][.] [A-Z][a-z]+$", "$1[name left out]"],
   ["\\b([A-Z])[.]( ?)(Brighton|BRIGHTON|Jamaica|JAMAICA|Garvey|GARVEY|River|RIVER|Tremont|TREMONT|Robinson|ROBINSON|Hook|HOOK|Hood|Floor|Duty|Exhaust|THOMPSON|Ops|Office|COP|BK)\\b", "$1\u0001$2$3"],
-  ["(^|[^A-Za-z.&'’])[A-Z][.] ?([A-Z]['’])?[A-Z][A-Za-z'’]+(-[A-Z][a-z]+)?", "$1[name left out]"],
+  ["(^|[^A-Za-z.&'’])[A-Z][.] ?[.]?([A-Z]['’])?[A-Z][A-Za-z'’]+(-[A-Z][a-z]+)?", "$1[name left out]"],
   ["\u0001", "."],
 ];
+/** Places in a title where some have a person's name: two words, with none of TITLE_WORK in them. The whole title is left out then, also of some
+ * where it is not a name: nobody can tell for sure. */
+const TWO_WORDS = "([A-Za-z][A-Za-z'’\u00e2\u0080\u0099-]*[.]?,? [A-Za-z][A-Za-z'’\u00e2\u0080\u0099-]*[.]?)";
+const ANY_DASH = "(?:-|–|—|\u00e2\u0080[\u0093\u0094])";
+export const TITLE_PERSON: readonly string[] = [
+  `[(](?:[A-Za-z&/_. ]*[-_/] ?)? *${TWO_WORDS}(?:,? Jr[., ]*)? *(?:[-,/][^()]*)?[)]`,
+  `[0-9]{5,}[A-Z]? *[-_] *${TWO_WORDS} *(?:[)]|$)`,
+  `(?:${ANY_DASH}|[/:]) *${TWO_WORDS} *$`,
+  `(?:${ANY_DASH}|/) *${TWO_WORDS}(?:, |-[A-Z]+_| *- *MSA)`,
+  `(?:Consultant|${ANY_DASH}) *${TWO_WORDS} *(?:[(]|[A-Z]{5,}[0-9]{5,})`,
+  `[(] *${TWO_WORDS} *(?:[-,/]|[)])`,
+];
+export const TITLE_WORK =
+  "CONSULTANTS?|FEES?|PROGRAMS?|PROG|MGMT|MGT|MANAGE?MENT|SERVICES?|SERV|SVCS|SVCES|WORK|WORKERS?|REFINISHING|RENTAL|CAPITAL|HOUSES|HSES|INSPECTIONS?|" +
+  "INSP|INSPECT|INSTRUCTOR|LABOR|JANITORIAL|TRAINING|VARIOUS|ASBESTOS|ABATEMENT|PACKAGE|PCKG|PKG|TILES?|ASSISTANT|ADMINISTRATIVE|ADMINISTRAT(OR|ION)|" +
+  "ADMIN|SANDY|BROOKLYN|BRONX|MANHATTAN|QUEENS|QNS|BKLYN|BX|BORO|FUNDED|FUNDS?|FURNISH(ING)?|AVE|AVENUE|STREET|APARTMENTS|APTS|ISLAND|DEVELOPMENTS?|DEV|" +
+  "TOWERS?|DOORS?|TORT|FIVE|PH|SOURCE|TECH|TECHNICAL|EMERGENCY|AGREEMENT|ELEVATOR|CONTRACT|OFFICE|DELIVERY|DOUBLE|FINANCE|BATHROOM|BATHTUB|QUARTER|" +
+  "WORKSHOPS?|II|III|SEWER|HINGE|ADVISER|PACKING|REPLACEMENT|REPLACE|MAINTENANCE|PARTS|PART|MOLD|DIRECTOR|COMMUNITY|STRATEGIC|BASKETBALL|STOVES?|OPS|" +
+  "OPERATIONS|RENOVATION|THE|SUPPORT|ARTS|SUNDRY|SITES?|GROUP|COMPLIANCE|PAYROLL|DESIGN|PLANNING|ELECTRICAL|HEATING|HEATERS?|PLUMBING|LIGHTING|ROOFING|" +
+  "BOILER|CC|CCC|SC|REHABS?|ROOF|WASTE|CONCRETE|BRUSH|KNOBS|CARBON|SWITCH(ES)?|PIPES?|FIXTURE|CHILLER|CONDENSER|EXTINGUISHERS?|ITEMS|REFUSE|BAGS?|" +
+  "COUNTERTOPS|CABINETS|SUPPLIES|EQUIPMENT|EQUIP|MATERIALS?|COMPUTER|YOUTH|LEAGUE|FOOTBALL|COACH|WRITER|WRITING|LEADERSHIP|RETREAT|CAREER|MONITORING|" +
+  "PARTNERS|CLASSES|OUTREACH|THEATER|VOCAL|CASH|INVESTIGATIONS|PUMPING|PUMPS?|CONTROL|IMPROVEMENTS?|COUNSEL|DEPARTMENT|LAW|SITE|INSURANCE|PAYMENT|PENDING|" +
+  "PROCUREMENT|PROCR|DATA|SYSTEMS?|TELECOMMUNICATION|CABLING|CABLE|PHONES|CALL|SCOPE|BOND|GEN|GENERAL|CONSTR|CONST|FREE|ARCHITECTURAL|LOCATIONS|CHILDREN|" +
+  "MOU|INTER|USE|MODEL|ORDER|INCREASES?|PLAN|UNIT|PURCHASE|PLACEMENT|WINDOW|LUMBER|LAUNDRY|SOAP|BRACKETS?|PAPER|DIARY|DIARIES|RACKS|TRACKS|SEALER|SHIP|" +
+  "VACUUM|TESTER|BEEPERS|INSERTER|COMPACTOR|BROOM|RANGE|INSTALL|INSULATION|INTERCOM|INTERCOMS|REPAIR|WIRE|FLANGE|VALVES|FITTING|FUSE|TIMESWITCH|SURROUNDS|" +
+  "GASKETS|STRIKE|GUARDS|GARDENS|GARD|PLACE|ST|INC|HOLDINGS|LLC|SOFTWARE|ENHANCEMENTS|MAXIMO|HYGIENIST|RETARDANT|COMPONENTS|CERTIFIED|GRAFFITI|" +
+  "STAKEHOLDERS|NEXTGEN|TSD|CPD|PMD|LOCKBOX|DEVELOPER|LAB|RESIDENTIAL|MIXED|ATTACHED|BPA|COMBO|EAST|SIDE|ACTIVITIES|TAI|REDD|ELECTRIC|WHITNEY";
+const PERSON_RES = TITLE_PERSON.map((rx) => new RegExp(rx, "g"));
+const WORK_RE = new RegExp(`(^|[^A-Z])(${TITLE_WORK})([^A-Z]|$)`);
+const namesSomebody = (title: string) => PERSON_RES.some((rx) => [...title.matchAll(rx)].some((m) => !WORK_RE.test(m[1]!.toUpperCase())));
 /** A NYCHA vendor that is a guardian, a child, an estate or a joint payee: as personOnContract in scripts/local-data/tables.mjs, and the same text. */
 export const LEGAL_PERSON =
   "\\bAD[ .-]+LITEM\\b|\\b[A-Z] ?/ ?N ?/ ?G\\b|\\bN ?/ ?G\\b|\\b[A-Z][.]N[.]G\\b|J ?/ ?W ?/ ?O|\\bJ[.]W[.]O|\\bINFANTS?\\b|\\bA MINOR\\b|, ?MINORS?\\b|\\bMINORS?[. ]*$|[(]MINOR|\\bMINOR CHILD|\\bGUARDIANS? (OF|FOR)\\b|\\b(LEGAL|AS|NATURAL) GUARDIAN|[,(] ?GUARDIAN|\\bGUARDIANS?[. ]*$|\\bC ?/ ?O\\b|\\bESTATE OF\\b|\\bDECEASED\\b|\\bEXECUT(OR|RIX)\\b|\\bADMINISTRAT(OR|RIX) OF\\b|\\bAS ADMINISTRAT(OR|RIX)\\b|, ?ADMINISTRAT(OR|RIX)\\b|BENEFIT OF|\\bEST[.]? OF\\b|\\bC[.]O[.]|\\bF ?/ ?B ?/ ?O\\b|\\bF[.]B[.]O|\\bFBO\\b|\\bINF[.]|, ?INF\\b|\\bDEC'D";
@@ -349,7 +385,7 @@ export function withoutPrivateNotes(record: Record<string, unknown>): Record<str
   const purpose = TITLE_NAMES.reduce((t, [from, to]) => t.replace(new RegExp(from, "g"), to), String(record.purpose));
   return {
     ...record,
-    purpose: title
+    purpose: title && !namesSomebody(purpose)
       ? purpose.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+[.][A-Za-z0-9.-]+/g, "[email left out]").replace(/[(][0-9]{3}[)][-. ]*[0-9]{3}[-. ]?[0-9]{4}|\b[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}\b/g, "[phone left out]")
       : "",
   };

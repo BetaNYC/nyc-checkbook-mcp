@@ -562,6 +562,16 @@ test("NYCHA lines: an order can add up to one amount and not the other, and each
 });
 
 const TITLES = [
+  // Who asked, after a colon: any department, any dash, also one that came as three wrong letters.
+  ["Testing - Lead Hazard Control: Pat Roe-Doe - ABCDEF012345", "Testing - Lead Hazard Control: [name left out] - ABCDEF012345"],
+  ["Testing \u00e2\u0080\u0093 Law:Pat O\u00e2\u0080\u0099Roe \u00e2\u0080\u0093 ABCD0123456", "Testing \u00e2\u0080\u0093 Law:[name left out] \u00e2\u0080\u0093 ABCD0123456"],
+  ["Hope Houses \u00e2\u0080\u0093 Fire Job \u00e2\u0080\u0093 Special Repair Projects:  Pat Roe \u00e2\u0080\u0093 MSA 1234567, REQ0012345", "Hope Houses \u00e2\u0080\u0093 Fire Job \u00e2\u0080\u0093 Special Repair Projects:  [name left out] \u00e2\u0080\u0093 MSA 1234567, REQ0012345"],
+  ["Hope Houses\u00e2\u0080\u0093Special Repair Projects\u00e2\u0080\u0093Pat Roe-Doe\u00e2\u0080\u0093MSA 1234567\u00e2\u0080\u0093SNOW # 1", "Hope Houses\u00e2\u0080\u0093Special Repair Projects\u00e2\u0080\u0093[name left out]\u00e2\u0080\u0093MSA 1234567\u00e2\u0080\u0093SNOW # 1"],
+  ["Plumbing Services_(ABCDEF012345 - C. .Roe)", "Plumbing Services_(ABCDEF012345 - [name left out])"],
+  // Two words that can be a name, where some titles have one: the whole title is left out.
+  ...["Court Reporting (Pat Roe)", "Software - (Pat Roe Jr.)", "Space Analysis (ABC_N/A-Pat Roe)", "Sewer Line ( Pat Roe- Bronx Mgmt.)", "League (Pat Roe/Deputy Director, CityWide)", "ROOFING (WORDS#012345 - ROE PAT)", "Piping-012345-Pat Roe", "Kitchen Upgrade-Pat Roe",
+    "UPGRADE-ROE, PAT", "Law Dept: Pat Roe", "Software - Pat Roe, Lease Housing", "Painting - Bronx Management/Pat Roe-Doe - MSA 1234567, ABCDEF012345", "Referee Consultant Pat Roe (AB_ABCDEF012345)", "Contracts-MSA- Pat Roe ABCDEF012345", "Litigation (Pat Roe,et al. v. X, 1)"].map((t) => [t, ""]),
+  ...["Moving Services - Citywide (Labor Only)", "Sewer Work (Bronx Management)", "KITCHEN REPAIR/ROOFING MATERIAL", "Program Consultant (Com Ops Adm_COMMUN012345)", "Services: ASBESTOS - ASBEST012345", "Heating Supplies (Valves, Elbow, Coupling)", "JACKIE ROBINSON - INSTALLATION OF TILES"].map((t) => [t, t]),
   ["Modeling - A&CM Architecture & Engineering Services: Pat Roe - ACMAR062372", "Modeling - A&CM Architecture & Engineering Services: [name left out] - ACMAR062372"],
   ["BOILER REPAIR - (ABCDEF012345 - J. Doe)", "BOILER REPAIR - (ABCDEF012345 - [name left out])"],
   ["Boilers_(ABCDEF012345 - J. Doe-Roe / GHIJKL067890 - Jane Doe)", "Boilers_(ABCDEF012345 - [name left out]/ GHIJKL067890 - [name left out])"],
@@ -578,6 +588,7 @@ const TITLES = [
 test("names of NYCHA's staff are left out of titles and contract types, the same in the copy and from the API", async () => {
   const [{ TITLE_NAMES: file }, { TITLE_NAMES: live }] = [await import("../scripts/local-data/tables.mjs"), await import("../dist/requests.js")];
   assert.deepEqual(file, live);
+  for (const k of ["TITLE_PERSON", "TITLE_WORK"]) assert.deepEqual((await import("../dist/requests.js"))[k], (await import("../scripts/local-data/tables.mjs"))[k]);
   const want = TITLES.map((t) => t.at(-1)).sort();
   const d = newDir();
   try {
@@ -613,7 +624,7 @@ test("a NYCHA vendor's name that is left out of its spending is not in its contr
   const d = newDir();
   try {
     const rows = vendors.flatMap((Vendor, i) => {
-      const o = { "Contract ID": `BA${i}`, Vendor, Purpose: `Hearing Officer Services - ${Vendor.replace(/^GUARDIAN AD LITEM GAL /, "")}` };
+      const o = { "Contract ID": `BA${i}`, Vendor, Purpose: `Hearing Officer Services by ${Vendor.replace(/^GUARDIAN AD LITEM GAL /, "")}` };
       return [nycha("Agreement", o), nycha("Release", o), nycha("Line", { ...o, "Item Description": `SERVICES BY ${Vendor}` })];
     });
     const xu = { "Contract ID": "BA99", Vendor: short, Purpose: "Services by Li Xu" };

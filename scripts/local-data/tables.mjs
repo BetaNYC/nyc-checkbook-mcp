@@ -68,25 +68,61 @@ const WORK = [
   "Boiler", "Welding", "General", "Service", "Services", "Unarmed", "Uniform", "Security", "Cablevision", "Internet", "Circuits", "Elevator", "Roof", "Roofing", "Plumbing", "Heating", "Electrical", "Asbestos", "Painting", "Cleaning",
   "Repair", "Repairs", "Replacement", "Installation", "Maintenance", "Inspection", "Testing", "Training", "Consulting", "Equipment", "Supplies", "Software", "Hardware", "Emergency", "Citywide",
 ].flatMap((w) => [w, w.toUpperCase()]).join("|");
+/** A dash or an apostrophe, also the way some titles have it: three wrong letters. */
+const DASH = "(-|–|—|\u00e2\u0080[\u0093\u0094])";
+const NAME_LETTERS = "[A-Za-z'’.\u00e2\u0080\u0099-]*";
+const SOMEONE = `[A-Z]${NAME_LETTERS}( [A-Z]${NAME_LETTERS}){1,2}`;
 export const TITLE_NAMES = [
   [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*[^A-Za-z0-9]{1,6})((${WORK})( (${WORK})){0,2}[.]? *([)/&,;]|$))`, "$10\u0001$2"],
   [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*)([^A-Za-z0-9]{1,6})${NAME_WORD}( ${NAME_WORD}){0,2} *([)/&,;]|$)`, "$1$2[name left out]$4"],
   ["0\u0001", ""],
-  ["(Services: )[A-Z][a-z]+ [A-Z][a-z]+( - [A-Z]{4,}[0-9]{5,})", "$1[name left out]$2"],
+  // "Asbestos: Pat Roe - ABCDEF012345", "Special Repair Projects - Pat Roe - MSA 1234567" and "Law Dept: Pat Roe".
+  [`(: *)${SOMEONE}( *${DASH} *| *: *)((MSA |[A-Z]{3,}_?)[0-9]{4,})`, "$1[name left out]$3$5"],
+  [`((Special Repair Projects|Remediation|Healthy Homes) *${DASH} *)${SOMEONE}( *${DASH}| MSA|$)`, "$1[name left out]$5"],
   ["( [-–] *)[A-Z][a-z]+ [A-Z][.] [A-Z][a-z]+$", "$1[name left out]"],
   ["\\b([A-Z])[.]( ?)(Brighton|BRIGHTON|Jamaica|JAMAICA|Garvey|GARVEY|River|RIVER|Tremont|TREMONT|Robinson|ROBINSON|Hook|HOOK|Hood|Floor|Duty|Exhaust|THOMPSON|Ops|Office|COP|BK)\\b", "$1\u0001$2$3"],
-  ["(^|[^A-Za-z.&'’])[A-Z][.] ?([A-Z]['’])?[A-Z][A-Za-z'’]+(-[A-Z][a-z]+)?", "$1[name left out]"],
+  ["(^|[^A-Za-z.&'’])[A-Z][.] ?[.]?([A-Z]['’])?[A-Z][A-Za-z'’]+(-[A-Z][a-z]+)?", "$1[name left out]"],
   ["\u0001", "."],
 ];
+/** Places in a title where some have a person's name: two words, with none of TITLE_WORK in them. The whole title is left out then, also of some
+ * where it is not a name: nobody can tell for sure. */
+const TWO_WORDS = "([A-Za-z][A-Za-z'’\u00e2\u0080\u0099-]*[.]?,? [A-Za-z][A-Za-z'’\u00e2\u0080\u0099-]*[.]?)";
+const ANY_DASH = "(?:-|–|—|\u00e2\u0080[\u0093\u0094])";
+export const TITLE_PERSON = [
+  `[(](?:[A-Za-z&/_. ]*[-_/] ?)? *${TWO_WORDS}(?:,? Jr[., ]*)? *(?:[-,/][^()]*)?[)]`,
+  `[0-9]{5,}[A-Z]? *[-_] *${TWO_WORDS} *(?:[)]|$)`,
+  `(?:${ANY_DASH}|[/:]) *${TWO_WORDS} *$`,
+  `(?:${ANY_DASH}|/) *${TWO_WORDS}(?:, |-[A-Z]+_| *- *MSA)`,
+  `(?:Consultant|${ANY_DASH}) *${TWO_WORDS} *(?:[(]|[A-Z]{5,}[0-9]{5,})`,
+  `[(] *${TWO_WORDS} *(?:[-,/]|[)])`,
+];
+export const TITLE_WORK =
+  "CONSULTANTS?|FEES?|PROGRAMS?|PROG|MGMT|MGT|MANAGE?MENT|SERVICES?|SERV|SVCS|SVCES|WORK|WORKERS?|REFINISHING|RENTAL|CAPITAL|HOUSES|HSES|INSPECTIONS?|" +
+  "INSP|INSPECT|INSTRUCTOR|LABOR|JANITORIAL|TRAINING|VARIOUS|ASBESTOS|ABATEMENT|PACKAGE|PCKG|PKG|TILES?|ASSISTANT|ADMINISTRATIVE|ADMINISTRAT(OR|ION)|" +
+  "ADMIN|SANDY|BROOKLYN|BRONX|MANHATTAN|QUEENS|QNS|BKLYN|BX|BORO|FUNDED|FUNDS?|FURNISH(ING)?|AVE|AVENUE|STREET|APARTMENTS|APTS|ISLAND|DEVELOPMENTS?|DEV|" +
+  "TOWERS?|DOORS?|TORT|FIVE|PH|SOURCE|TECH|TECHNICAL|EMERGENCY|AGREEMENT|ELEVATOR|CONTRACT|OFFICE|DELIVERY|DOUBLE|FINANCE|BATHROOM|BATHTUB|QUARTER|" +
+  "WORKSHOPS?|II|III|SEWER|HINGE|ADVISER|PACKING|REPLACEMENT|REPLACE|MAINTENANCE|PARTS|PART|MOLD|DIRECTOR|COMMUNITY|STRATEGIC|BASKETBALL|STOVES?|OPS|" +
+  "OPERATIONS|RENOVATION|THE|SUPPORT|ARTS|SUNDRY|SITES?|GROUP|COMPLIANCE|PAYROLL|DESIGN|PLANNING|ELECTRICAL|HEATING|HEATERS?|PLUMBING|LIGHTING|ROOFING|" +
+  "BOILER|CC|CCC|SC|REHABS?|ROOF|WASTE|CONCRETE|BRUSH|KNOBS|CARBON|SWITCH(ES)?|PIPES?|FIXTURE|CHILLER|CONDENSER|EXTINGUISHERS?|ITEMS|REFUSE|BAGS?|" +
+  "COUNTERTOPS|CABINETS|SUPPLIES|EQUIPMENT|EQUIP|MATERIALS?|COMPUTER|YOUTH|LEAGUE|FOOTBALL|COACH|WRITER|WRITING|LEADERSHIP|RETREAT|CAREER|MONITORING|" +
+  "PARTNERS|CLASSES|OUTREACH|THEATER|VOCAL|CASH|INVESTIGATIONS|PUMPING|PUMPS?|CONTROL|IMPROVEMENTS?|COUNSEL|DEPARTMENT|LAW|SITE|INSURANCE|PAYMENT|PENDING|" +
+  "PROCUREMENT|PROCR|DATA|SYSTEMS?|TELECOMMUNICATION|CABLING|CABLE|PHONES|CALL|SCOPE|BOND|GEN|GENERAL|CONSTR|CONST|FREE|ARCHITECTURAL|LOCATIONS|CHILDREN|" +
+  "MOU|INTER|USE|MODEL|ORDER|INCREASES?|PLAN|UNIT|PURCHASE|PLACEMENT|WINDOW|LUMBER|LAUNDRY|SOAP|BRACKETS?|PAPER|DIARY|DIARIES|RACKS|TRACKS|SEALER|SHIP|" +
+  "VACUUM|TESTER|BEEPERS|INSERTER|COMPACTOR|BROOM|RANGE|INSTALL|INSULATION|INTERCOM|INTERCOMS|REPAIR|WIRE|FLANGE|VALVES|FITTING|FUSE|TIMESWITCH|SURROUNDS|" +
+  "GASKETS|STRIKE|GUARDS|GARDENS|GARD|PLACE|ST|INC|HOLDINGS|LLC|SOFTWARE|ENHANCEMENTS|MAXIMO|HYGIENIST|RETARDANT|COMPONENTS|CERTIFIED|GRAFFITI|" +
+  "STAKEHOLDERS|NEXTGEN|TSD|CPD|PMD|LOCKBOX|DEVELOPER|LAB|RESIDENTIAL|MIXED|ATTACHED|BPA|COMBO|EAST|SIDE|ACTIVITIES|TAI|REDD|ELECTRIC|WHITNEY";
 /** One of NYCHA's contract types ends with who asked for it. */
 const nychaType = (c) => `regexp_replace(${text(c)}, '[ ?]*created at the request of .*$', '', 'i')`;
+
+const withoutPerson = (sql) =>
+  `(select case when not list_bool_or(list_transform(${TITLE_PERSON.map((rx) => `regexp_extract_all(t, ${q(rx)}, 1)`).join(" || ")} || [''], lambda x: x <> '' and not regexp_matches(upper(x), ${q(`(^|[^A-Z])(${TITLE_WORK})([^A-Z]|$)`)}))) then t end from (select ${sql} t))`;
 
 /** NYCHA's note on what a purchase is for. On an agreement it is a title. On a purchase order staff type
  * anything there, and some notes name a tenant, so BetaNYC's copy leaves those out, and the email addresses and phone
  * numbers from the rest. Ten digits in a row stay: in the titles those are quote and contract numbers. */
-const nychaPurpose = (c, type) =>
+export const nychaPurpose = (c, type) =>
   `case when "${type}" in ('BLANKET AGREEMENT', 'PLANNED AGREEMENT') and not regexp_matches(upper("${c}"), ${q("RELOCATION SERVICES DEP|\\bATTN\\b|\\bM(R|S|RS)[.] ")}) then ` +
-  `regexp_replace(regexp_replace(${TITLE_NAMES.reduce((sql, [from, to]) => `regexp_replace(${sql}, ${q(from)}, ${q(to.replaceAll("$", "\\"))}, 'g')`, text(c))}, ${q("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+[.][A-Za-z0-9.-]+")}, '[email left out]', 'g'), ${q("[(][0-9]{3}[)][-. ]*[0-9]{3}[-. ]?[0-9]{4}|\\b[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}\\b")}, '[phone left out]', 'g') end`;
+  withoutPerson(`regexp_replace(regexp_replace(${TITLE_NAMES.reduce((sql, [from, to]) => `regexp_replace(${sql}, ${q(from)}, ${q(to.replaceAll("$", "\\"))}, 'g')`, text(c))}, ${q("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+[.][A-Za-z0-9.-]+")}, '[email left out]', 'g'), ${q("[(][0-9]{3}[)][-. ]*[0-9]{3}[-. ]?[0-9]{4}|\\b[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}\\b")}, '[phone left out]', 'g')`) + " end";
 
 /** Kinds of citywide contract, from the document code. */
 const KINDS = { CT1: "contract", CTR: "contract", CTA1: "order", MA1: "master", MMA1: "master", MAR: "master", DO1: "delivery_order", RCT1: "revenue" };
@@ -460,7 +496,7 @@ export const TABLES = {
       "a vendor whose name is left out, or a child, a guardian, an estate or a joint payee, got through": `vendor is not null and (name_left_out or ${shapeOnContract("vendor")})`,
       "no note of a purchase order, email address or phone number got through": "purpose is not null and (purchase_order_type = 'PURCHASE ORDER' or contains(purpose, '@') and regexp_matches(purpose, '@[A-Za-z]+[.]') or regexp_matches(purpose, '(^|[^0-9])[0-9]{3}[^0-9A-Za-z]{1,3}[0-9]{3}[^0-9A-Za-z]?[0-9]{4}([^0-9]|$)'))",
       // Another way than the one that took the names out.
-      "a staff member's name got through": "regexp_matches(contract_type, '(?i)(request of|created by|attn)') or regexp_matches(purpose, '[A-Z]{4,}[0-9]{6} *[-–] *[A-Z][.] ?[A-Z][a-z]+')",
+      "a staff member's name got through": "regexp_matches(contract_type, '(?i)(request of|created by|attn)') or regexp_matches(purpose, '[A-Z]{4,}[0-9]{6} *[-–] *[A-Z][.] ?[A-Z][a-z]+') or regexp_matches(purpose, ': *[A-Z][a-z]+ [A-Z][A-Za-z-]+[^A-Za-z0-9]{1,5}(MSA |[A-Z]{4,})[0-9]{5}')",
       "every contract has its amount": "kind = 'contract' and current_amount is null",
     },
   },
