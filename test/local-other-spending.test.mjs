@@ -5,6 +5,7 @@ import { DuckDBInstance } from "@duckdb/node-api";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { build, newDir, removeDir } from "./helpers/local-data.mjs";
+import { NYCHA_SPENDING } from "../dist/local-other-spending.js";
 import { buildContracts, buildOtherSpending, buildTable, nycedcCheck, nychaCheck, PEOPLE, withCopies } from "./helpers/local-tables.mjs";
 
 let dir;
@@ -47,6 +48,33 @@ test("NYCHA: each line's own share is added up, once, and voided checks are left
     ]) assert.equal((await ask("search_spending", { entity: "nycha", ...args })).json.total_records, n, JSON.stringify(args));
     assert.equal(calls.length, 0);
   });
+});
+
+test("NYCHA: every total, group and amount filter uses the line's share, never the whole check it repeats", async () => {
+  const d = newDir();
+  try {
+    build(d);
+    // One check of $1,000 in two lines, and a voided check of $500.
+    const line = (n, spent, o) => nychaCheck({ "Line Number": n, "Check Amount": "1000.00", "Amount Spent": spent, ...o });
+    buildTable(d, "spending-nycha", [line("1", "999.00"), line("2", "1.00"), line("1", "500.00", { "Document ID": "V", "Check Amount": "500.00", "Check Status": "VOIDED" })]);
+    await withCopies(d, async ({ ask }) => {
+      const sum = async (args) => (await ask("sum_spending", { entity: "nycha", ...args })).json;
+      const all = { records: 2, amount_spent: "1000.00" };
+      const bys = Object.keys(NYCHA_SPENDING.groups);
+      assert.ok(bys.length > 5);
+      for (const group_by of bys) {
+        const r = await sum({ group_by });
+        assert.deepEqual(r.totals, all, group_by);
+        assert.deepEqual(r.groups.map(({ [group_by]: _, ...rest }) => rest), [all], group_by);
+      }
+      assert.deepEqual((await ask("search_spending", { entity: "nycha" })).json.totals, all);
+      assert.deepEqual((await sum({ amount_min: 1000 })).totals, { records: 0, amount_spent: "0.00" }, "no line has a share of $1,000, though the check does");
+      assert.deepEqual((await sum({ amount_max: 1 })).totals, { records: 1, amount_spent: "1.00" });
+      assert.match((await sum({ amount_min: 1 })).note, /amount_min and amount_max look at amount_spent, the line's share, not the whole check/);
+    });
+  } finally {
+    removeDir(d);
+  }
 });
 
 test("NYCHA: dates outside the years in the file are refused, never answered with $0", async () => {
