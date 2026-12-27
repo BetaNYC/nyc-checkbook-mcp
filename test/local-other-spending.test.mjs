@@ -122,6 +122,25 @@ test("NYCHA: no person's name is in the file or an answer", async () => {
   db.closeSync();
 });
 
+test("NYCHA: a payee on a contract is named, but a guardian ad litem and two people joined by OR", async () => {
+  const d = newDir();
+  const hidden = ["GUARDIAN AD LITEM GAL PAT ROE", "Pat Roe, Guardian ad Litem", "PAT ROE GUARDIAN-AD-LITEM INC", "PAT T ROE OR KIM DOE", "Pat Roe or Kim Doe", "PAT OR KIM ROE", "PAT ROE AND/OR KIM ROE"];
+  const named = ["GUARDIAN GATE CO. INC.", "GUARDIAN ALARM", "PAT ROE", "PAT ROE AND KIM ROE", "ORDER OR ELSE INC", "PAT ROE OR KIM ROE LLC", "PAINT OR PAPER SERVICES", "THIS OR THAT", "DOOR WORKS", "ACME AD AGENCY", "24 OR MORE LOCKS"];
+  try {
+    buildTable(d, "spending-nycha", [...hidden, ...named].map((Vendor, i) => nychaCheck({ "Document ID": `C${i}`, Vendor, "Check Amount": "10.00" })));
+    await withCopies(d, async ({ ask }) => {
+      const r = await ask("search_spending", { entity: "nycha", page_size: 100 });
+      const shown = r.json.records.map((x) => x.payee_name);
+      assert.deepEqual(shown.filter((n) => n !== "Name left out by BetaNYC: may be a person").sort(), [...named].sort());
+      assert.equal(shown.length, hidden.length + named.length);
+      assert.equal((await ask("sum_spending", { entity: "nycha" })).json.totals.amount_spent, `${10 * shown.length}.00`);
+      assert.equal((await ask("search_spending", { entity: "nycha", payee_name: "litem" })).json.total_records, 0);
+    });
+  } finally {
+    removeDir(d);
+  }
+});
+
 test("the City's spending: a whole payee name, and guidance for what only the others have", async () => {
   await withCopies(dir, async ({ ask, calls }) => {
     assert.equal((await ask("sum_spending", { payee_name: "acme" })).json.checks > (await ask("sum_spending", { payee_name: "acme inc", payee_match: "exact" })).json.checks, true);

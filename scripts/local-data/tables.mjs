@@ -162,8 +162,13 @@ const businessOnly =
 const OWNER_AND_COMPANY = "^[^0-9]*[/+;:(] *[A-Z]";
 /** The category in capitals, with one space for whatever is between its words: "Self-Sufficiency" is SELF SUFFICIENCY. */
 const category = `trim(regexp_replace(upper(coalesce("Expense Category", '')), '[^A-Z0-9]+', ' ', 'g'))`;
+/** A payee on a contract is a vendor, so it is named, but for these two: somebody a court named to act for another person, and two people joined by OR,
+ * at least three words in all, with no number and no word of a business or an organization. */
+const AD_LITEM = "\\bGUARDIANS?[ .-]+AD[ .-]+LITEM\\b";
+const TWO_BY_OR = "^[A-Z.,'-]+( [A-Z.,'-]+)+ (AND ?/ ?|& ?/ ?)?OR [A-Z.,'-]+( [A-Z.,'-]+)*$|^[A-Z.,'-]+ (AND ?/ ?|& ?/ ?)?OR [A-Z.,'-]+( [A-Z.,'-]+)+$";
+const personOnContract = `(regexp_matches(${vendor}, ${q(AD_LITEM)}) or regexp_matches(${vendor}, ${q(TWO_BY_OR)}) and not regexp_matches(${vendor}, ${q(ORGANIZATION_ENDING + "|" + BUSINESS_WORD)}))`;
 const nychaNamed =
-  `"Spending Category" = 'Contracts' or "Vendor" in ('N/A', 'N/A(Privacy/Security)') ` +
+  `"Spending Category" = 'Contracts' and not ${personOnContract} or "Vendor" in ('N/A', 'N/A(Privacy/Security)') ` +
   `or trim(upper("Vendor")) in (${KNOWN_ORGANIZATIONS.map(q).join(", ")}) ` +
   // Of the payments that go to people, only a public body's own, and nobody paid from a tenant's savings or a stipend.
   `and (not regexp_matches(${category}, ${q(TO_PEOPLE)}) or not regexp_matches(${category}, 'SELF ?SUFF|STIPEND|\\b(FSS|F S S)\\b') and regexp_matches(${vendor}, '^(NEW YORK CITY|NYC|NEW YORK STATE|NYS|BRIDGES AND TUNNELS)( |$)')) ` +
@@ -578,7 +583,7 @@ export const TABLES = {
     order: "fiscal_year, spending_category, payee_name, issue_date, document_id",
     yearly: "Year",
     input: {
-      // Whoever is paid on a contract is named; Section 8's landlords have a stricter rule.
+      // Almost everyone paid on a contract is named; Section 8's landlords have a stricter rule.
       "a line is both a contract's and Section 8's": `"Spending Category" = 'Contracts' and "Section 8" = 'Y'`,
       "a check is dated in another year than its file's": `year("Issue Date"::date) <> "Year"::integer`,
       "another column repeats a name that is left out": `not coalesce(${nychaNamed}, false) and ${nameRepeated}`,
