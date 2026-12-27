@@ -105,6 +105,9 @@ export const otherSpendingShape = {
   spending_category: z.enum([...SPENDING_CATEGORY_CODES, "s8"]).optional().describe("cc Capital Contracts, c Contracts, p Payroll, o Others, ta Trust & Agency, s8 Section 8 (nycha only); omit for all"),
   keyword: z.string().optional().describe("nycedc and nycha only: words in the expense category (nycedc: also the contract's purpose and budget name; nycha: also the note on what the purchase was for, the funding source, responsibility center, program or project)"),
 };
+export const allFieldsShape = {
+  all_fields: z.boolean().optional().describe("true adds the rest of the file's fields to each record, such as department and capital project, or for nycha the invoice and line numbers. An answer of one record has them without it. Not with live=true"),
+};
 /** Page size where a copy answers: the copy's own limit, and the API's. */
 export const copyPageSizeSchema = pageSizeSchema.describe(`Results per page (default: 50, max: ${LOCAL_PAGE_MAX}, or ${MAX_RECORDS_PER_CALL} with live=true)`);
 /** A filter the API takes as a code, and the copy as a code or a name. */

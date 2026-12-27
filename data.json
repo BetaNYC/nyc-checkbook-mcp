@@ -274,9 +274,9 @@
         }
       ],
       "provenance": [
-        "BetaNYC modified this data: joined it with other data, reshaped it, left some fields out, left some records out, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
+        "BetaNYC modified this data: joined it with other data, reshaped it, left some records out, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
         "BetaNYC downloaded all years of spending from Checkbook NYC's data feeds page as files and built one file from them. The server answers from that file. Each answer gives the day of the download, the fiscal years in the file, and how many downloads were joined to make it.",
-        "Modified by BetaNYC: BetaNYC's first file, from December 2026, was joined from two downloads by check amount, because one of them was missing 8,000,000 records; where they overlap they match. BetaNYC added a 3-digit code to agency names and M/WBE categories where it could confirm the code, left some fields out, and sorted the records. No amounts were changed and no records were removed. sum_spending adds up the checks and leaves out sub-vendor records, because they repeat money already in the prime vendor's checks; it shows how much it left out."
+        "Modified by BetaNYC: BetaNYC's first file, from December 2026, was joined from two downloads by check amount, because one of them was missing 8,000,000 records; where they overlap they match. BetaNYC added a 3-digit code to agency names and M/WBE categories where it could confirm the code, and sorted the records. Every field of the download is kept, with the spaces after No trimmed; a list shows the main ones, and all_fields=true shows them all. No amounts were changed and no records were removed. sum_spending adds up the checks and leaves out sub-vendor records, because they repeat money already in the prime vendor's checks; it shows how much it left out."
       ],
       "page": [
         {
@@ -303,10 +303,6 @@
         {
           "@type": "Activity",
           "label": "reshaped"
-        },
-        {
-          "@type": "Activity",
-          "label": "fields-removed"
         },
         {
           "@type": "Activity",
@@ -386,7 +382,7 @@
       "provenance": [
         "BetaNYC modified this data: reshaped it and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
         "BetaNYC downloaded all years of NYCEDC spending from Checkbook NYC's data feeds page and built one file from the download. The server answers from that file, and each answer gives the day of the download.",
-        "Modified by BetaNYC: BetaNYC wrote the download into a smaller file. No amounts were changed. The server adds up records."
+        "Modified by BetaNYC: BetaNYC wrote the download into a smaller file with every field. A list shows the main ones, and all_fields=true shows them all. No amounts were changed. The server adds up records."
       ],
       "page": [
         {
@@ -482,9 +478,9 @@
         }
       ],
       "provenance": [
-        "BetaNYC modified this data: joined it with other data, reshaped it, left some fields out, left some records out, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
-        "BetaNYC downloaded one file per year from Checkbook NYC's data feeds page and joined them into one file. The server answers from that file, and each answer gives the day of the download.",
-        "Modified by BetaNYC: BetaNYC joined the yearly files; left out invoice numbers, the numbers of an invoice's lines and the mark that says a payment is Section 8's (the spending category says it too, but for 251 lines in the category Other); and marked the checks that were voided, which no answer lists or adds up. Payees and the notes on what each purchase was for are as Checkbook NYC publishes them. No amounts were changed: every check that was not voided equals the sum of its lines. The server adds up each line's own share of its check."
+        "BetaNYC modified this data: joined it with other data, reshaped it, left some records out, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
+        "BetaNYC downloaded one file per year from Checkbook NYC's data feeds page and joined them into one file. The server answers from that file, and each answer gives the day of the download, or the first and the last day.",
+        "Modified by BetaNYC: BetaNYC joined the yearly files and marked the checks that were voided, which no answer lists or adds up. Payees and the notes on what each purchase was for are as Checkbook NYC publishes them. Every field of the files is kept; a list shows the main ones, and all_fields=true shows them all. No amounts were changed: every check that was not voided equals the sum of its lines. The server adds up each line's own share of its check."
       ],
       "page": [
         {
@@ -511,10 +507,6 @@
         {
           "@type": "Activity",
           "label": "reshaped"
-        },
-        {
-          "@type": "Activity",
-          "label": "fields-removed"
         },
         {
           "@type": "Activity",

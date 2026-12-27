@@ -6,7 +6,7 @@
  * answers) lives with that table: src/local-spending.ts, src/local-contracts.ts.
  *
  * On disk, one folder per table, which this server only reads:
- *   DATA_DIR/<table>/current.json                  {format, table, file, rows, data_date, sha256, downloads}
+ *   DATA_DIR/<table>/current.json                  {format, table, file, rows, data_date, sha256, downloads}, and for some edition and data_date_to
  *   DATA_DIR/<table>/<table>-<data_date>-<first 8 of sha256>.parquet
  * To replace a table, add the new data file, then replace current.json by a rename
  * (scripts/local-data/ does both). While questions come in, the server looks at current.json every few minutes.
@@ -80,6 +80,8 @@ export interface LocalTable {
   rows: number;
   /** The day the data was downloaded from its publisher, YYYY-MM-DD. */
   dataDate: string;
+  /** The last of those days, when the downloads were made on more than one: dataDate is the first. */
+  dataDateTo?: string;
   sha256: string;
   /** How many of the publisher's downloads were joined to make the file. */
   downloads: number;
@@ -136,14 +138,19 @@ export function parseCurrent(text: string, table: string, today: Date = new Date
   if (!isDate(j.data_date)) throw new Error("current.json has no usable data_date");
   // One day of room, for a server in another time zone.
   if (Date.parse(j.data_date) > today.getTime() + 86_400_000) throw new Error("current.json has a data_date in the future");
+  const to = j.data_date_to;
+  if (to !== undefined && (!isDate(to) || to <= j.data_date || Date.parse(to) > today.getTime() + 86_400_000)) throw new Error("current.json has no usable data_date_to");
   if (typeof j.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(j.sha256)) throw new Error("current.json has no usable sha256");
   if (!Number.isSafeInteger(j.downloads) || (j.downloads as number) < 1) throw new Error("current.json has no usable downloads count");
   // The name repeats the date and the hash, so a changed date does not pass, and it is a bare
   // name, so current.json can never point outside its own folder.
   const file = `${table}-${j.data_date}-${j.sha256.slice(0, 8)}.parquet`;
   if (j.file !== file) throw new Error("current.json's file name does not match its data_date and sha256");
-  return { name: table, file, rows: j.rows as number, dataDate: j.data_date, sha256: j.sha256, downloads: j.downloads as number, facts: [] };
+  return { name: table, file, rows: j.rows as number, dataDate: j.data_date, ...(to === undefined ? {} : { dataDateTo: to }), sha256: j.sha256, downloads: j.downloads as number, facts: [] };
 }
+
+/** The day of the download, or the first and the last. */
+export const downloadedOn = (t: Pick<LocalTable, "dataDate" | "dataDateTo">) => (t.dataDateTo ? `${t.dataDate} to ${t.dataDateTo}` : t.dataDate);
 
 interface Slot {
   spec: LocalTableSpec;
@@ -299,11 +306,11 @@ export class LocalStore {
       const next = parseCurrent(await readFile(join(await this.root(), name, "current.json"), "utf8"), name, undefined, slot.spec.edition);
       const now = slot.table;
       // The file name holds the date and the hash.
-      const same = now && next.file === now.file && next.sha256 === now.sha256 && next.rows === now.rows && next.downloads === now.downloads;
+      const same = now && next.file === now.file && next.sha256 === now.sha256 && next.rows === now.rows && next.downloads === now.downloads && next.dataDateTo === now.dataDateTo;
       if (!same) {
         slot.table = await this.verify(slot.spec, next);
         if (slot.problem !== undefined) slot.said.clear(); // it works again: a later problem is news
-        this.say(slot, `using ${next.file} (${next.rows} rows, downloaded ${next.dataDate})`);
+        this.say(slot, `using ${next.file} (${next.rows} rows, downloaded ${downloadedOn(next)})`);
       }
       slot.problem = undefined;
       slot.unfinished = false;

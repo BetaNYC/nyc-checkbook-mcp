@@ -4,9 +4,9 @@
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { DEFAULT_COLUMNS, type Criteria } from "./checkbook.js";
-import { aboutCopy, LOCAL_PAGE_MAX, LocalStoreError, NotInCopyError, SUM_GROUPS, checkFilters, coverage, type LocalSpending, type SumGroup } from "./local-spending.js";
+import { aboutCopy, LOCAL_PAGE_MAX, LocalStoreError, REST_FIELDS, NotInCopyError, SUM_GROUPS, checkFilters, coverage, type LocalSpending, type SumGroup } from "./local-spending.js";
 import type { LocalRow, LocalStore } from "./local-store.js";
-import { aboutNames, aboutTable, copyGroups, copyPage, copySums, checkLiveRanges, checkValues, hasContract, isKnownName, liveLimits, openEnds, type CopyTable, type NamesMet } from "./local-tables.js";
+import { aboutNames, aboutTable, copyGroups, copyPage, copySums, checkLiveRanges, checkValues, hasContract, isKnownName, liveLimits, openEnds, TEXT, type CopyTable, type NamesMet } from "./local-tables.js";
 import { BLANK, BUDGET_TABLES, largestOf, sumsOf, type SimpleTable } from "./local-budget.js";
 import { NYCEDC_SPENDING, NYCHA_SPENDING, OTHER_SPENDING_TABLES } from "./local-other-spending.js";
 import {
@@ -56,16 +56,17 @@ export async function spendingPage(
   local: LocalSpending | undefined,
   tool: string,
   criteria: Criteria[],
-  input: { page: number; page_size: number; live?: boolean },
+  input: { page: number; page_size: number; live?: boolean; all_fields?: boolean },
   signal: AbortSignal | undefined,
   extra?: Record<string, unknown>
 ): Promise<CallToolResult> {
   const { page, page_size } = input;
   const live = async (note?: Record<string, unknown>) => {
     if (criteria.some((c) => c.name === "payee_name_exact")) throw new GuidanceError(`${note ? `${String(note.answered_by).replace(/^Checkbook NYC's live API: /, "").replace(/\.$/, "")}, and ` : ""}Checkbook NYC's live API cannot match a whole payee name. Leave out payee_match.`);
-    return runSearch(tool, "Spending", DEFAULT_COLUMNS["Spending"], criteria, page, page_size, { ...extra, ...note }, local && signal);
+    return runSearch(tool, "Spending", DEFAULT_COLUMNS["Spending"], criteria, page, page_size, { ...extra, ...note, ...(input.all_fields ? { fields_note: "all_fields works only with BetaNYC's copy. These are the fields this server asks the live API for." } : {}) }, local && signal);
   };
   if (!local) return live();
+  if (input.live && input.all_fields) throw new GuidanceError("all_fields works only with BetaNYC's copy. Leave out live=true.");
   checkFilters(criteria); // before choosing a side: a value that is wrong on both is never sent on
   const names = criteria.filter((c) => Object.hasOwn(SPENDING_CODES, c.name) && !SPENDING_CODES[c.name].test(c.value ?? "")).map((c) => c.name);
   if (names.length) throw new GuidanceError(`${tool} takes ${names.join(" and ")} only as a code, not a name. Use the code, or leave it out: sum_spending can group by it and lists the names.`);
@@ -79,7 +80,7 @@ export async function spendingPage(
         `page_size can be at most ${LOCAL_PAGE_MAX.toLocaleString("en-US")} from BetaNYC's copy. Use page_size=${LOCAL_PAGE_MAX} and page through, or use sum_spending for totals${criteria.some((c) => c.name === "payee_name_exact") ? "" : ", or send live=true for Checkbook NYC's live API (up to 20,000)"}.`
       );
     }
-    found = await local.search(criteria, page, page_size, signal);
+    found = await withRest(input.all_fields, (all) => local.search(criteria, page, page_size, signal, all), (r) => r.total);
   } catch (err) {
     // A canceled question sends nothing to Checkbook NYC.
     if (signal?.aborted) throw new LocalStoreError("canceled", "the question was canceled");
@@ -103,11 +104,25 @@ export async function spendingPage(
       showing: showing(total, page, page_size, records.length, LOCAL_PAGE_MAX),
       order: "newest first, then largest first",
       ...(records.some((r) => r.sub_vendor === "Yes") ? { sub_vendor_note: SUB_VENDOR_NOTE } : {}),
+      ...moreFields(REST_FIELDS, records),
       records,
     },
     table
   );
 }
+
+/** A list has the main fields. The one record a search finds, and every record when all_fields asks, has them all. */
+async function withRest<T>(asked: boolean | undefined, search: (all: boolean) => Promise<T>, totalOf: (r: T) => number): Promise<T> {
+  const found = await search(asked === true);
+  if (asked !== undefined || totalOf(found) !== 1) return found;
+  return search(true).catch((e) => {
+    if (e instanceof LocalStoreError && e.problem !== "canceled") return found; // busy, say: the main fields are still an answer
+    throw e;
+  });
+}
+/** Says which fields a list leaves out, and how to get them. */
+const moreFields = (rest: readonly string[], records: readonly LocalRow[]): Record<string, unknown> =>
+  records.length && !(rest[0] in records[0]) ? { more_fields: `Each record also has ${rest.join(", ")}. Add all_fields=true to see them.` } : {};
 
 /** What the spending tools take as a code only, and how such a code looks. A name is never sent to the API as one. */
 const SPENDING_CODES: Readonly<Record<string, RegExp>> = { agency_code: /^\d{3}$/, mwbe_category: /^[\d~]+$/, expense_category: /^(\S{1,4}|\d+)$/ };
@@ -583,6 +598,7 @@ const payeeAsked = (criteria: readonly Criteria[]) => {
 };
 
 interface SimpleInput {
+  all_fields?: boolean;
   entity?: "city" | "nycha" | "nycedc";
   keyword?: string;
   group_by?: string;
@@ -602,7 +618,11 @@ async function simpleFromCopy(store: LocalStore, def: SimpleTable, tool: string,
   const base = { criteria: [...openEnds(criteria, { ...input }), ...valueCriteria({ keyword: input.keyword }, { keyword: "keyword" })], only: "true", page, pageSize, measures: sumsOf(def), kind: "'record'", ...payeeAsked(criteria) };
   const found = by
     ? await copySums(store, def, { ...base, by, sums: def.sums, blank: def.blank, blankName: BLANK, largest: largestOf(def) }, signal)
-    : await copyPage(store, def, { ...base, columns: def.columns, order: def.order, day: def.day, countsOnly: totalsOnly }, signal);
+    : await withRest(
+        totalsOnly || !def.rest ? false : input.all_fields,
+        (all) => copyPage(store, def, { ...base, columns: [def.columns, ...(all ? (def.rest ?? []).map((c) => TEXT(c)) : [])].join(", "), order: def.order, day: def.day, countsOnly: totalsOnly }, signal),
+        (r) => (r.records.length === 1 ? Number(r.counts[0]?.n) : 0)
+      );
   const { kind: _kind, n, ...totals } = noBlanks(found.counts[0] ?? {});
   if ("groups" in found) found.groups = found.groups.map(noBlanks);
   const note = def.adding(found.table);
@@ -625,7 +645,7 @@ async function simpleFromCopy(store: LocalStore, def: SimpleTable, tool: string,
             }
           : groupFields(by, found.total, page, pageSize, found.groups)
         : "records" in found && !totalsOnly
-          ? { ...pageFields(Number(n ?? 0), page, pageSize, found.records.length), order: def.says, records: found.records }
+          ? { ...pageFields(Number(n ?? 0), page, pageSize, found.records.length), order: def.says, ...(def.rest ? moreFields(def.rest, found.records) : {}), records: found.records }
           : {}),
     },
     { ...found.table, def }

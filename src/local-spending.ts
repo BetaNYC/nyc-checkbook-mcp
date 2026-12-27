@@ -30,6 +30,13 @@ export const SPENDING_TABLE: LocalTableSpec = {
     budget_code: "VARCHAR",
     industry: "VARCHAR",
     is_sub_vendor: "BOOLEAN",
+    department: "VARCHAR",
+    associated_prime_vendor: "VARCHAR",
+    capital_project: "VARCHAR",
+    woman_owned_business: "VARCHAR",
+    emerging_business: "VARCHAR",
+    mocs_registered: "VARCHAR",
+    sub_contract_reference_id: "VARCHAR",
   },
   // In this order for knownIn().
   facts: [
@@ -227,6 +234,8 @@ const RECORD_COLUMNS = [
   "fiscal_year::varchar as fiscal_year", TEXT("budget_code"),
   "case when is_sub_vendor then 'Yes' else 'No' end as sub_vendor",
 ].join(", ");
+/** The file's other fields: in an answer of one record, or when all_fields asks. They would make every list half as long again. */
+export const REST_FIELDS = ["agency_code", "department", "expense_category_code", "industry", "associated_prime_vendor", "sub_contract_reference_id", "capital_project", "woman_owned_business", "emerging_business", "mocs_registered"] as const;
 
 /** Which names a payee_name filter met. */
 const payeeOf = (criteria: readonly Criteria[]) => criteria.find((c) => c.name === "payee_name" || c.name === "payee_name_exact")?.value;
@@ -285,7 +294,7 @@ export class LocalSpending {
   constructor(readonly store: LocalStore) {}
 
   /** One page of checks, newest first, with the total. */
-  async search(criteria: readonly Criteria[], page: number, pageSize: number, signal?: AbortSignal): Promise<LocalSearch> {
+  async search(criteria: readonly Criteria[], page: number, pageSize: number, signal?: AbortSignal, all = false): Promise<LocalSearch> {
     const order = "order by issue_date desc, check_amount desc, row_no";
     const offset = (page - 1) * pageSize;
     if (!Number.isSafeInteger(offset)) throw new BadFilterError("page is too large.");
@@ -298,7 +307,7 @@ export class LocalSpending {
         {
           sql:
             `with page as materialized (select row_no from t where ${where} ${order} limit ${pageSize} offset ${offset}) ` +
-            `select ${RECORD_COLUMNS} from t where ${where} and row_no in (select row_no from page) ` +
+            `select ${[RECORD_COLUMNS, ...(all ? REST_FIELDS.map(TEXT) : [])].join(", ")} from t where ${where} and row_no in (select row_no from page) ` +
             "order by t.issue_date desc, t.check_amount desc, t.row_no",
           values,
         },

@@ -93,8 +93,8 @@ function callsFor({ name, inputSchema: { properties: props = {}, required = [] }
   const all = Object.fromEntries(Object.entries(props).map(([k, s]) => [k, good(k, s)]));
   const need = Object.fromEntries(required.map((k) => [k, all[k]]));
   const year = "fiscal_year" in props ? { fiscal_year: "2025" } : {};
-  // keyword is for NYCEDC and NYCHA only: a call of its own below, so the City's keep their coverage.
-  if (/spending$/.test(name)) for (const k of ["entity", "keyword"]) delete all[k];
+  // keyword is for NYCEDC and NYCHA only, and all_fields not with live: calls of their own below, so the City's keep their coverage.
+  if (/spending$/.test(name)) for (const k of ["entity", "keyword", "all_fields"]) delete all[k];
   const { vendor_name: _, ...most } = all; // search_contracts refuses a vendor name
   const out = [
     args({}),
@@ -106,6 +106,7 @@ function callsFor({ name, inputSchema: { properties: props = {}, required = [] }
     args(`{"__proto__":{"bogus":1},"constructor":1}`),
   ];
   if ("entity" in props) out.push(args({ entity: "nycha" }), args({ entity: "nycha", keyword: "red hook" }), args({ entity: "nycedc", keyword: "ferry" }));
+  if ("all_fields" in props) out.push(args({ ...need, ...year, all_fields: true }));
   if ("page" in props) out.push(args({ ...need, ...year, page: 0, page_size: 20001 }), args({ ...need, ...year, page: 1.5, page_size: null }));
   if (!wide) return out;
   out.push(args("null"), args("[]"), args(`"x"`), args("7"), `{"name":${n},"arguments":{},"task":{"ttl":1000}}`, `{"name":${n},"arguments":{},"_meta":{"progressToken":1}}`);

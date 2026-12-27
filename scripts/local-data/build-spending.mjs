@@ -85,7 +85,9 @@ try {
       "Spending Category" spending_category, "Document ID" document_id, "M/WBE Category" mwbe_category,
       ${cases('"M/WBE Category"', Object.entries(MWBE))} mwbe_category_code, "Fiscal year"::smallint fiscal_year,
       "Budget Code" budget_code, "Department" department, "Industry" industry,
-      "Associated Prime Vendor" associated_prime_vendor, "Sub Vendor" = 'Yes' is_sub_vendor
+      "Associated Prime Vendor" associated_prime_vendor, "Sub Vendor" = 'Yes' is_sub_vendor,
+      "Capital Project" capital_project, trim("Woman Owned Business") woman_owned_business, trim("Emerging Business") emerging_business,
+      "MOCS Registered" mocs_registered, "Sub Contract Reference ID" sub_contract_reference_id
     from ${from} order by fiscal_year, agency, payee_name, issue_date)
     to ${q(tmp)} (format parquet, compression zstd, row_group_size 122880)`);
 

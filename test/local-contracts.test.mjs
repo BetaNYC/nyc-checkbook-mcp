@@ -548,13 +548,18 @@ test("NYCHA's contracts are as Checkbook NYC publishes them, in the file, its an
   const d = newDir();
   try {
     const common = (i) => ({ "Contract ID": `X${i}`, Vendor: PUBLISHED[i][0], "Purchase Order Type": PUBLISHED[i][1], Purpose: PUBLISHED[i][2], "Contract Type": TYPE });
-    buildTable(d, "contracts-nycha", PUBLISHED.flatMap((p, i) => [nycha("Agreement", common(i)), nycha("Line", { ...common(i), "Release Number": "-", "Item Description": p[3], "Responsibility Center": OFFICE })]));
+    buildTable(d, "contracts-nycha", PUBLISHED.flatMap((p, i) => [nycha("Agreement", common(i)), nycha("Release", common(i)), nycha("Line", { ...common(i), "Release Number": "-", "Item Description": p[3], "Responsibility Center": OFFICE })]));
     await withTools(async ({ ask }) => {
       const shown = (r) => r.json.records.map((x) => [x.vendor, x.purchase_order_type, x.purpose, x.item_description]).sort();
       const lines = await ask("search_nycha_contracts", { records: "lines" });
       assert.deepEqual(shown(lines), [...PUBLISHED].sort());
       for (const x of lines.json.records) assert.deepEqual([x.contract_type, x.responsibility_center], [TYPE, OFFICE]);
       assert.doesNotMatch(lines.text, /left out (names|by BetaNYC)|name left out|may be a person/i);
+      for (const records of ["contracts", "releases"]) {
+        const found = (await ask("search_nycha_contracts", { records })).json.records;
+        assert.deepEqual(found.map((x) => [x.vendor, x.purchase_order_type, x.purpose]).sort(), PUBLISHED.map((p) => p.slice(0, 3)).sort(), records);
+        for (const x of found) assert.equal(x.contract_type, TYPE);
+      }
       for (const [vendor, , purpose] of PUBLISHED) {
         assert.equal((await ask("search_nycha_contracts", { vendor_name: vendor, vendor_match: "exact" })).json.total_records, 1, vendor);
         assert.equal((await ask("search_nycha_contracts", { purpose })).json.total_records, 1, purpose);

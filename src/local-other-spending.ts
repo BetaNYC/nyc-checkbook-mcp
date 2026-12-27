@@ -21,7 +21,7 @@ export const NYCEDC_SPENDING: SimpleTable = {
     name: "spending-nycedc",
     columns: {
       ...each("SMALLINT", "fiscal_year"),
-      ...each("VARCHAR", "payee_name", "contract_id", "entity_contract_number", "commodity_line", "contract_purpose", "budget_name", "capital_project", "expense_category", "expense_category_code", "spending_category"),
+      ...each("VARCHAR", "payee_name", "department", "contract_id", "entity_contract_number", "commodity_line", "contract_purpose", "budget_name", "capital_project", "other_government_entities", "expense_category", "expense_category_code", "spending_category"),
       ...each(DEC, "check_amount"),
     },
     facts: lookupFacts({ fiscal_year: null, expense_category: "expense_category_code" }),
@@ -46,6 +46,7 @@ export const NYCEDC_SPENDING: SimpleTable = {
     expense_category: { sql: "expense_category" }, budget_name: { sql: "budget_name" },
   },
   columns: ["payee_name", "contract_id", "contract_purpose", "check_amount", "fiscal_year", "expense_category", "spending_category", "budget_name", "capital_project", "commodity_line", "entity_contract_number"].map((c) => TEXT(c)).join(", "),
+  rest: ["department", "other_government_entities", "expense_category_code"],
   order: "t.fiscal_year desc, t.check_amount desc",
   says: "newest year first, then largest first",
   sums: ["check_amount"],
@@ -59,7 +60,7 @@ export const NYCHA_SPENDING: SimpleTable = {
     columns: {
       ...each("SMALLINT", "fiscal_year"),
       ...each("DATE", "issue_date"),
-      ...each("VARCHAR", "document_id", "payee_name", "purpose", "spending_category", "check_status", "contract_id", "purchase_order_type", "release_number", "industry", "funding_source", "responsibility_center", "expense_category", "expense_category_code", "program", "project"),
+      ...each("VARCHAR", "document_id", "payee_name", "purpose", "spending_category", "check_status", "contract_id", "purchase_order_type", "release_number", "industry", "funding_source", "responsibility_center", "expense_category", "expense_category_code", "program", "project", "invoice_number", "line_number", "distribution_line_number", "section_8"),
       ...each("BOOLEAN", "is_void"),
       ...each(DEC, "amount_spent", "check_amount"),
     },
@@ -71,7 +72,7 @@ export const NYCHA_SPENDING: SimpleTable = {
   note:
     "It has years {years}; NYCHA's fiscal year is the calendar year. One record is one line of an invoice: check_amount is the whole check, repeated on each of its lines, and amount_spent is the line's own share. " +
     "Checks later voided are left out. purpose is NYCHA's own note on what the purchase was for.",
-  changes: "joined one Checkbook NYC download per year into one file; marked voided checks, which no answer lists or adds up; left out invoice numbers, invoice line numbers and the Section 8 mark; no amounts changed",
+  changes: "joined one Checkbook NYC download per year into one file; marked voided checks, which no answer lists or adds up; no amounts changed",
   leaveOut: "is_void",
   filters: {
     fiscal_year: yearIn("fiscal_year"),
@@ -89,6 +90,7 @@ export const NYCHA_SPENDING: SimpleTable = {
     spending_category: { sql: "spending_category" }, expense_category: { sql: "expense_category" }, industry: { sql: "industry" }, funding_source: { sql: "funding_source" }, responsibility_center: { sql: "responsibility_center" },
   },
   columns: ["payee_name", "purpose", "contract_id", "amount_spent", "check_amount", "issue_date", "document_id", "check_status", "spending_category", "expense_category", "industry", "funding_source", "responsibility_center", "program", "project", "purchase_order_type", "release_number", "fiscal_year"].map((c) => TEXT(c)).join(", "),
+  rest: ["invoice_number", "line_number", "distribution_line_number", "section_8", "expense_category_code"],
   order: "t.issue_date desc, t.amount_spent desc nulls last",
   day: "t.issue_date",
   says: "newest first, then largest first",

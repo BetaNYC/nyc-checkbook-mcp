@@ -164,6 +164,10 @@ test("review of #65: the API sources' detail says values are trimmed, not 'every
     assert.match(s.changes.detail, /Records are not left out or reordered/, s.id);
   }
   assert.match(answerProvenance("search_spending").text, /spaces trimmed from the ends of values/);
+  // Nothing in a NYCHA copy is hidden because it names a person, and its entry does not say so.
+  const nycha = DS.sources.filter((s) => /^nycha-.*-copy$/.test(s.id));
+  assert.equal(nycha.length, 4);
+  for (const s of nycha) assert.doesNotMatch(JSON.stringify(s), /(names?|notes?|titles?|payees?|vendors?|managers?)[^.;]{0,40} (is|are|was|were) (left out|removed|hidden|blank)|(left out|removed|hid|hides|blanked)[^.;]{0,40} (names?|notes?|titles?|payees?|vendors?|managers?)|may be a person/i, s.id);
 });
 
 test("review of #65: smart_search's label says it leaves results out, and how it changes them", () => {

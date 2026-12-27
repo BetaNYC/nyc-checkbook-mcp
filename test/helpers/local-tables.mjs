@@ -19,14 +19,14 @@ export const toCsv = (table, rows, columns = TABLES[table].columns) =>
   [columns, ...rows.map((r) => columns.map((h) => r[h] ?? ""))].map((l) => l.map((v) => `"${v.replaceAll('"', '""')}"`).join(",")).join("\n") + "\n";
 
 /** Builds one table into `dir`. */
-export function buildTable(dir, table, rows, { date = "2026-12-20", expect = rows.length, columns, second, again, downloads = new Set(rows.map((r) => r[TABLES[table].yearly] ?? "")).size } = {}) {
+export function buildTable(dir, table, rows, { date = "2026-12-20", expect = rows.length, columns, second, again, args = [], downloads = new Set(rows.map((r) => r[TABLES[table].yearly] ?? "")).size } = {}) {
   const work = newDir();
   try {
     const input = join(work, "in.csv");
     writeFileSync(input, toCsv(table, rows, columns));
     const input2 = join(work, "in2.csv");
     if (second) writeFileSync(input2, toCsv(table, second, [...TABLES[table].columns, "Surprise"]));
-    execFileSync(process.execPath, [BUILD, "--table", table, "--input", input, ...(second ? ["--input", input2] : []), ...(again ? ["--input", relative(process.cwd(), input)] : []), "--out", dir, "--data-date", date, "--expect-rows", String(expect), "--downloads", String(downloads), "--memory", "500MB", "--threads", "1"], { stdio: ["ignore", "ignore", "pipe"] });
+    execFileSync(process.execPath, [BUILD, "--table", table, "--input", input, ...(second ? ["--input", input2] : []), ...(again ? ["--input", relative(process.cwd(), input)] : []), "--out", dir, "--data-date", date, "--expect-rows", String(expect), "--downloads", String(downloads), "--memory", "500MB", "--threads", "1", ...args], { stdio: ["ignore", "ignore", "pipe"] });
   } finally {
     removeDir(work);
   }

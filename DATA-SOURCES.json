@@ -100,11 +100,10 @@
         "steps": [
           "merged",
           "reshaped",
-          "fields-removed",
           "filtered",
           "counted"
         ],
-        "detail": "BetaNYC's first file, from December 2026, was joined from two downloads by check amount, because one of them was missing 8,000,000 records; where they overlap they match. BetaNYC added a 3-digit code to agency names and M/WBE categories where it could confirm the code, left some fields out, and sorted the records. No amounts were changed and no records were removed. sum_spending adds up the checks and leaves out sub-vendor records, because they repeat money already in the prime vendor's checks; it shows how much it left out."
+        "detail": "BetaNYC's first file, from December 2026, was joined from two downloads by check amount, because one of them was missing 8,000,000 records; where they overlap they match. BetaNYC added a 3-digit code to agency names and M/WBE categories where it could confirm the code, and sorted the records. Every field of the download is kept, with the spaces after No trimmed; a list shows the main ones, and all_fields=true shows them all. No amounts were changed and no records were removed. sum_spending adds up the checks and leaves out sub-vendor records, because they repeat money already in the prime vendor's checks; it shows how much it left out."
       },
       "verify_at": "https://www.checkbooknyc.com/",
       "freshness": {
@@ -165,7 +164,7 @@
           "reshaped",
           "counted"
         ],
-        "detail": "BetaNYC wrote the download into a smaller file. No amounts were changed. The server adds up records."
+        "detail": "BetaNYC wrote the download into a smaller file with every field. A list shows the main ones, and all_fields=true shows them all. No amounts were changed. The server adds up records."
       },
       "verify_at": "https://www.checkbooknyc.com/",
       "freshness": {
@@ -214,17 +213,16 @@
       },
       "source_url": "https://www.checkbooknyc.com/data-feeds",
       "official": true,
-      "how_gathered": "BetaNYC downloaded one file per year from Checkbook NYC's data feeds page and joined them into one file. The server answers from that file, and each answer gives the day of the download.",
+      "how_gathered": "BetaNYC downloaded one file per year from Checkbook NYC's data feeds page and joined them into one file. The server answers from that file, and each answer gives the day of the download, or the first and the last day.",
       "changes": {
         "changed": true,
         "steps": [
           "merged",
           "reshaped",
-          "fields-removed",
           "filtered",
           "counted"
         ],
-        "detail": "BetaNYC joined the yearly files; left out invoice numbers, the numbers of an invoice's lines and the mark that says a payment is Section 8's (the spending category says it too, but for 251 lines in the category Other); and marked the checks that were voided, which no answer lists or adds up. Payees and the notes on what each purchase was for are as Checkbook NYC publishes them. No amounts were changed: every check that was not voided equals the sum of its lines. The server adds up each line's own share of its check."
+        "detail": "BetaNYC joined the yearly files and marked the checks that were voided, which no answer lists or adds up. Payees and the notes on what each purchase was for are as Checkbook NYC publishes them. Every field of the files is kept; a list shows the main ones, and all_fields=true shows them all. No amounts were changed: every check that was not voided equals the sum of its lines. The server adds up each line's own share of its check."
       },
       "verify_at": "https://www.checkbooknyc.com/",
       "freshness": {

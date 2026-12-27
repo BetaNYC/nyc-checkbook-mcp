@@ -41,6 +41,9 @@ Moves to BetaNYC's shared module 1.6.0.
   with `keyword`. NYCEDC's payments are in the City's spending too, and answers say so. NYCHA adds up
   each line's own share and leaves voided checks out. Its years are 2010 to 2026.
   `payee_match="exact"` matches a whole payee name.
+- The spending copies keep every field of the download, invoice numbers too. A list shows the main ones;
+  `all_fields=true` on `search_spending` and `get_agency_spending` shows them all, and an answer of one record has
+  them without it. A copy made from downloads of two days gives both (`data_date_to` in `current.json`).
 - Names, titles and notes are as Checkbook NYC publishes them, in the copies and in live answers: BetaNYC
   mirrors the public record and hides nothing because it names a person.
   The four NYCHA files are edition 2 (`edition` in `current.json`); an older file is refused, and the search goes

@@ -8,7 +8,7 @@
  * answered with "no records", and a filter is never dropped.
  */
 import type { Criteria } from "./checkbook.js";
-import type { LocalQuery, LocalRow, LocalStore, LocalTable, LocalTableSpec } from "./local-store.js";
+import { downloadedOn, type LocalQuery, type LocalRow, type LocalStore, type LocalTable, type LocalTableSpec } from "./local-store.js";
 
 /** Days after which an answer says the copy is old. */
 export const LOCAL_OLD_AFTER_DAYS = 14;
@@ -496,8 +496,8 @@ export function aboutTable(def: CopyTable, table: LocalTable, live: string, now:
   const days = copyAgeDays(table, now);
   const from =
     days > LOCAL_OLD_AFTER_DAYS
-      ? `This copy is old: BetaNYC downloaded ${def.title} on ${table.dataDate}, ${days} days ago, so anything newer is missing.`
-      : `From BetaNYC's copy of ${def.title}, downloaded ${table.dataDate}. Anything added since then is not in it.`;
+      ? `This copy is old: BetaNYC downloaded ${def.title} on ${downloadedOn(table)}, ${days} days ago, so anything newer is missing.`
+      : `From BetaNYC's copy of ${def.title}, downloaded ${downloadedOn(table)}. Anything added since then is not in it.`;
   const years = (table.facts[0] ?? []).filter((r) => r.k === def.years).map((r) => String(r.n)).sort();
   return `${from} ${def.note.replace("{years}", `${years[0]} to ${years.at(-1)}`)} ${live}`.trim();
 }

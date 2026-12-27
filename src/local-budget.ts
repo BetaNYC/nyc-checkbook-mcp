@@ -19,6 +19,8 @@ const names = (column: string, what: string) => codeOrName(column, null, what);
 /** One listing and one way to add it up. */
 export interface SimpleTable extends CopyTable {
   columns: string;
+  /** The file's other fields: in an answer of one record, or when all_fields asks. */
+  rest?: readonly string[];
   order: string;
   /** See PageRequest. */
   day?: string;

@@ -38,7 +38,7 @@ const SMART_SEARCH_CHANGES =
  * other than spending, which one it is. */
 export type AnswerCopy = Pick<LocalTable, "dataDate" | "downloads"> & { def?: Pick<CopyTable, "source" | "changes"> };
 const spendingCopyChanges = ({ downloads: n }: AnswerCopy) =>
-  `${n === 1 ? "made a smaller file from a Checkbook NYC download" : `joined ${n === 2 ? "two" : n} Checkbook NYC downloads into one file`}; added agency codes; left some fields out; sorted the records; no amounts changed`;
+  `${n === 1 ? "made a smaller file from a Checkbook NYC download" : `joined ${n === 2 ? "two" : n} Checkbook NYC downloads into one file`}; added agency codes; sorted the records; no amounts changed`;
 const spendingSumChanges = ({ downloads: n }: AnswerCopy) =>
   `added up the checks in a file ${n === 1 ? "made from a Checkbook NYC download" : `joined from ${n === 2 ? "two" : n} Checkbook NYC downloads`}; left out sub-vendor records, which repeat money already in the prime vendor's checks`;
 const CHANGES_BY_SOURCE: Record<string, string> = {

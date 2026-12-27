@@ -460,13 +460,14 @@ What to know about the answers:
 * **Sums can include checks dated after the download.** Checkbook NYC lists some checks a few days ahead. The answer says so.
 * **Sums leave out sub-vendor records**, because their money is already in the checks to the prime vendor. The answer shows how much was left out. `search_spending` lists them, marked `sub_vendor: "Yes"`.
 * **Pages hold at most 1,000 records**, newest first.
+* **A list has the main fields; `all_fields=true` gives them all.** The copies keep every field of the download. An answer of one record has them all without asking. The City's others: `agency_code`, `department`, `expense_category_code`, `industry`, `associated_prime_vendor`, `sub_contract_reference_id`, `capital_project`, `woman_owned_business`, `emerging_business` and `mocs_registered`. NYCEDC's: `department`, `other_government_entities` and `expense_category_code`. NYCHA's: `invoice_number`, `line_number`, `distribution_line_number`, `section_8` and `expense_category_code`. Not with `live=true`.
 * **Some codes and dates are not in the copy**, for example agency `826`, or days after the download. A search with one of those goes to the live API, and the answer says so; a sum says what to do instead. If the file is missing or damaged, searches go to the live API too.
 * **Amounts are in whole cents.** `amount_min=99.95` works; `amount_min=99.955` is refused, not rounded, with `live=true` too.
 * **When the server is busy, is still checking the file, or a question is too big, you get a plain error**, not a wrong or empty answer.
 
 ### NYCEDC and NYCHA spending
 
-`search_spending` and `sum_spending` take three more inputs, and answer for the Economic Development Corporation and the Housing Authority from their own files:
+`search_spending` and `sum_spending` take these inputs too, and answer for the Economic Development Corporation and the Housing Authority from their own files:
 
 | Parameter | What it does |
 |---|---|
@@ -476,7 +477,7 @@ What to know about the answers:
 
 * **NYCEDC's payments are in the City's spending too.** Never add the two together. The file has fiscal years, and no dates.
 * **NYCHA's records are lines of an invoice.** `check_amount` is the whole check, repeated on each line; `amount_spent` is the line's own share, and the one added up. Checks that were voided are left out. NYCHA's fiscal year is the calendar year, and `s8` is its Section 8 rent. Checkbook NYC's file marks almost no check as voided before July 2019, so sums for earlier dates can include some; the answers say so. Most checks of 2010 to 2012 have the status `RECONCILED UNACCOUNTED`, and none later; the file does not say what it means, and they are counted.
-* **Names and notes are as Checkbook NYC publishes them.** `payee_name` can be a person, and `purpose` is NYCHA's own note on what the purchase was for. `N/A` and `N/A(Privacy/Security)` are Checkbook NYC's own words, for payees its file does not name. BetaNYC left out the invoice numbers, the numbers of an invoice's lines, and the file's Section 8 mark (`spending_category` says it too, but for 251 lines in the category Other).
+* **Names and notes are as Checkbook NYC publishes them.** `payee_name` can be a person, and `purpose` is NYCHA's own note on what the purchase was for. `N/A` and `N/A(Privacy/Security)` are Checkbook NYC's own words, for payees its file does not name. The file's own Section 8 mark is `section_8`: `spending_category` says the same, but for 251 lines in the category Other.
 
 ### Contracts
 
@@ -568,7 +569,7 @@ The other files come from the same page, with every column. Unzip the download f
 node scripts/local-data/build-table.mjs --table contracts --input 'download/*.csv' --out DATA_DIR --data-date 2026-12-26 --expect-rows 5943769
 ```
 
-`--table` is `contracts` (registered City contracts), `contracts-pending`, `contracts-nycedc`, `contracts-nycha`, `budget`, `budget-nycha`, `revenue`, `revenue-nycha`, `spending-nycedc` or `spending-nycha`. Budget, revenue and NYCHA spending come as one download per year: repeat `--input` or use a glob, and give their number as `--downloads`. `--expect-rows` is the count the site gave for the download. The script stops at a value, a category or a column it does not know, and checks the rows and every amount column, by kind of record, against the download. The same download always makes the same file, with the same hash in its name. The NYCHA files are edition 2: the server refuses one built before names and notes were kept, so build those again when you update.
+`--table` is `contracts` (registered City contracts), `contracts-pending`, `contracts-nycedc`, `contracts-nycha`, `budget`, `budget-nycha`, `revenue`, `revenue-nycha`, `spending-nycedc` or `spending-nycha`. Budget, revenue and NYCHA spending come as one download per year: repeat `--input` or use a glob, and give their number as `--downloads`. If they were made on more than one day, `--data-date` is the first and `--data-date-to` the last; answers give both. `--expect-rows` is the count the site gave for the download. The script stops at a value, a category or a column it does not know, and checks the rows and every amount column, by kind of record, against the download. The same download always makes the same file, with the same hash in its name. The NYCHA files are edition 2: the server refuses one built before names and notes were kept, so build those again when you update.
 
 The spending script stops at an agency name it does not know. Add the name to `scripts/local-data/agency-codes.json`: under its code if you can confirm it, otherwise under `unresolved`. The budget and revenue tables stop the same way: add the spelling to `agency-codes.json`, or to `NO_CODE` in `scripts/local-data/tables.mjs` if it has no code.
 

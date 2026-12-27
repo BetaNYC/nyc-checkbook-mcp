@@ -34,7 +34,7 @@ import {
 } from "./requests.js";
 import {
   pageSchema, pageSizeSchema, fiscalYearSchema, AGENCY_CODE, VENDOR_NAME_TIP, RESELLER_TIP, CONTRACT_FIELDS, agencyCodeSchema, liveSchema, CONTRACTS_COPY_TIP,
-  ENTITY_COPY_TIP, COPY_TIP, cityCopyShape, nychaCopyShape, nycedcCopyShape, budgetCopyShape, revenueCopyShape, BUDGET_COPY_TIP, SPENDING_GROUPS, otherSpendingShape,
+  ENTITY_COPY_TIP, COPY_TIP, cityCopyShape, nychaCopyShape, nycedcCopyShape, budgetCopyShape, revenueCopyShape, BUDGET_COPY_TIP, SPENDING_GROUPS, otherSpendingShape, allFieldsShape,
   copyPageSizeSchema, codeFilter, categorySchema, ifCopy, spendingFilters, copyFilters, VENDOR_ALIAS_HINT, strictSchema,
 } from "./schemas.js";
 import {
@@ -459,6 +459,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           page: pageSchema,
           page_size: local ? copyPageSizeSchema : pageSizeSchema,
           ...liveShape,
+          ...ifCopy(local, allFieldsShape),
           ...ifCopy(others, otherSpendingShape),
         }),
       },
@@ -621,6 +622,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           page: pageSchema,
           page_size: local ? copyPageSizeSchema : pageSizeSchema,
           ...liveShape,
+          ...ifCopy(local, allFieldsShape),
         }),
       },
       async (input, { signal }) =>

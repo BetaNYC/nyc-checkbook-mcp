@@ -417,6 +417,7 @@ export const TABLES = {
     select: {
       fiscal_year: '"Fiscal year"::smallint',
       payee_name: text("Payee Name"),
+      department: text("Department"),
       contract_id: '"Contract ID"',
       entity_contract_number: text("Entity Contract #"),
       commodity_line: text("Commodity Line"),
@@ -465,6 +466,10 @@ export const TABLES = {
       expense_category_code: text("Expense Category Code"),
       program: text("Program"),
       project: text("Project"),
+      invoice_number: text("Invoice Number"),
+      line_number: text("Line Number"),
+      distribution_line_number: text("Distribution Line Number"),
+      section_8: '"Section 8"',
     },
     money: ["amount_spent", "check_amount"],
     order: "fiscal_year, spending_category, payee_name, issue_date, document_id",

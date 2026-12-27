@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { build, newDir, removeDir } from "./helpers/local-data.mjs";
+import { build, newDir, removeDir, row } from "./helpers/local-data.mjs";
 import { NYCHA_SPENDING } from "../dist/local-other-spending.js";
 import { buildContracts, buildOtherSpending, buildTable, nycedcCheck, nychaCheck, PEOPLE, withCopies } from "./helpers/local-tables.mjs";
 
@@ -118,9 +118,85 @@ test("NYCHA: payees and what each purchase was for are as Checkbook NYC publishe
   const c = await db.connect();
   const rows = (await c.runAndReadAll(`select * from read_parquet('${join(dir, "spending-nycha", current.file)}')`)).getRowObjectsJson();
   assert.equal(rows.length, 9 + PEOPLE.length);
-  assert.ok(!("invoice_number" in rows[0]) && !("name_left_out" in rows[0]));
+  assert.ok(!("name_left_out" in rows[0]));
+  assert.deepEqual(rows.filter((r) => r.document_id === "D1").map((r) => [r.invoice_number, r.line_number, r.distribution_line_number, r.section_8]), [["I1", "1", "1", "N"], ["I1", "2", "1", "N"]]);
   c.closeSync();
   db.closeSync();
+});
+
+test("a note with a phone number and an email is kept on a purchase order too", async () => {
+  const d = newDir();
+  try {
+    const Purpose = "PAINT call 212-555-0100 or lee.worker@nycha.example.gov";
+    buildTable(d, "spending-nycha", [nychaCheck({ Purpose, "Amount Spent": "30.00" })]);
+    await withCopies(d, async ({ ask }) => {
+      const r = (await ask("search_spending", { entity: "nycha", keyword: "lee.worker" })).json;
+      assert.deepEqual(r.records.map((x) => [x.purchase_order_type, x.purpose]), [["PURCHASE ORDER", Purpose]]);
+    });
+  } finally {
+    removeDir(d);
+  }
+});
+
+test("a list has the main fields and says how to get the rest; one record, or all_fields, has them all", async () => {
+  const d = newDir();
+  try {
+    build(d, { rows: [row({ "Capital Project": "P9", "Woman Owned Business": "No ", "Emerging Business": "Yes", "MOCS Registered": "Yes", "Sub Contract Reference ID": "001" }), row({ "Payee Name": "TWO INC" }), row({ "Payee Name": "TWO INC" })] });
+    buildOtherSpending(d);
+    await withCopies(d, async ({ ask, calls }) => {
+      const REST = {
+        city: { agency_code: "056", department: "OTPS", expense_category_code: "1000", industry: "Goods", associated_prime_vendor: "N/A", sub_contract_reference_id: "001", capital_project: "P9", woman_owned_business: "No", emerging_business: "Yes", mocs_registered: "Yes" },
+        nycedc: { department: "NYCEDC", other_government_entities: "NEW YORK CITY ECONOMIC DEVELOPMENT CORPORATION", expense_category_code: "2201" },
+        nycha: { invoice_number: "I1", line_number: "1", distribution_line_number: "1", section_8: "N", expense_category_code: "1" },
+      };
+      const one = { city: { fiscal_year: "2025", payee_name: "acme" }, nycedc: { entity: "nycedc", keyword: "pier" }, nycha: { entity: "nycha", payee_name: "roofco" } };
+      const many = { city: { fiscal_year: "2025" }, nycedc: { entity: "nycedc" }, nycha: { entity: "nycha" } };
+      for (const [who, rest] of Object.entries(REST)) {
+        const keys = Object.keys(rest);
+        const has = (r) => keys.filter((k) => k in r).length;
+        const single = (await ask("search_spending", one[who])).json;
+        assert.equal(single.records.length, 1);
+        assert.deepEqual(Object.fromEntries(keys.map((k) => [k, single.records[0][k]])), rest, who);
+        assert.ok(!("more_fields" in single));
+        const list = (await ask("search_spending", many[who])).json;
+        assert.ok(list.records.length > 1 && list.records.every((r) => has(r) === 0), who);
+        assert.equal(list.more_fields, `Each record also has ${keys.join(", ")}. Add all_fields=true to see them.`);
+        const all = (await ask("search_spending", { ...many[who], all_fields: true })).json;
+        assert.ok(all.records.length === list.records.length && all.records.every((r) => has(r) === keys.length) && !("more_fields" in all), who);
+        // The last page of a longer list can hold one record, and is still a list.
+        assert.equal(has((await ask("search_spending", { ...many[who], page_size: 1 })).json.records[0]), 0);
+        assert.equal(has((await ask("search_spending", { ...one[who], all_fields: false })).json.records[0]), 0);
+        // No field of the file is missing from an answer with them all, but BetaNYC's own marks.
+        const table = { city: "spending", nycedc: "spending-nycedc", nycha: "spending-nycha" }[who];
+        const { file } = JSON.parse(readFileSync(join(d, table, "current.json"), "utf8"));
+        const c = await (await DuckDBInstance.create(":memory:")).connect();
+        const columns = (await c.runAndReadAll(`describe select * from read_parquet('${join(d, table, file)}')`)).getRowObjectsJson().map((r) => r.column_name);
+        c.closeSync();
+        assert.deepEqual(columns.filter((k) => !(k in all.records[0])).sort(), { city: ["is_sub_vendor", "mwbe_category_code"], nycedc: [], nycha: ["is_void"] }[who]);
+      }
+      assert.ok("department" in (await ask("get_agency_spending", { agency_code: "056", fiscal_year: "2025", all_fields: true })).json.records[0]);
+      for (const k of ["sum_spending"]) assert.equal((await ask(k, { fiscal_year: "2025", all_fields: true })).error, true, "a sum has no records to add fields to");
+      assert.equal(calls.length, 0);
+      assert.match((await ask("search_spending", { fiscal_year: "2025", all_fields: true, live: true })).text, /all_fields works only with BetaNYC's copy\. Leave out live=true/);
+      assert.equal(calls.length, 0);
+      assert.match((await ask("search_spending", { fiscal_year: "1999", all_fields: true })).json.fields_note, /all_fields works only with BetaNYC's copy/);
+      assert.equal(calls.length, 1);
+    });
+  } finally {
+    removeDir(d);
+  }
+});
+
+test("downloads made on two days: the file and every answer give both", async () => {
+  const d = newDir();
+  try {
+    buildTable(d, "spending-nycha", [nychaCheck({ "Amount Spent": "30.00" })], { args: ["--data-date-to", "2026-12-21"] });
+    assert.equal(JSON.parse(readFileSync(join(d, "spending-nycha", "current.json"), "utf8")).data_date_to, "2026-12-21");
+    await withCopies(d, async ({ ask }) => assert.match((await ask("sum_spending", { entity: "nycha" })).json.answered_by, /downloaded (.* on )?2026-12-20 to 2026-12-21[.,]/));
+    for (const to of ["2026-12-20", "2026-12-19", "2026-02-30", "2099-01-01"]) assert.throws(() => buildTable(d, "spending-nycha", [nychaCheck({ "Amount Spent": "30.00" })], { args: ["--data-date-to", to] }), /--data-date-to/);
+  } finally {
+    removeDir(d);
+  }
 });
 
 test("the City's spending: a whole payee name, and guidance for what only the others have", async () => {
