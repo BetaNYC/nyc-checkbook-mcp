@@ -111,14 +111,14 @@ const KNOWN_ORGANIZATIONS = JSON.parse(readFileSync(new URL("./nycha-organizatio
 /** Signs of a person, or of a payment to more than one payee. The last two: somebody who works alone, such as an arbitrator, and a letter the rules below cannot read. */
 const PERSON =
   "[A-Z]/N/G|\\bN/G\\b|INFANT|\\bINF\\b|\\bMINOR\\b|J/W/O|GUARDIAN|BENEFIT OF|ESTATE OF|DECEASED|ADMINISTRAT(OR|RIX)|EXECUT(OR|RIX)|INDIVIDUALLY|C/O|F/?B/?O|A/K/A|ATTORNEY|ATTYS?\\b|\\bESQ|\\b(MR|MRS|MS|MISS|DR)[. ]|" +
-  "\\b(AS|AND|OR|MBR|MEMBER|MGR|MANAGER|OWNER|TRUSTEE|TRUST|PRES|PRESIDENT|AGENT|SOLE|PROP|PROPRIETOR|HUSBAND|WIFE|DBA|PTR|PTRS|ET AL|FAMILY|MARSHAL|SHERIFF)\\b|D/B/A|&.*\\b(LLP|PLLC|P[.]?C)\\b|\\b(ARBITRATOR|MEDIATOR|REFEREE)\\b|\\bON BEHALF|\\b(M[.]N[.]G|J[.]W[.]O|F[.]B[.]O|O[.]B[.]O|D[.]B[.]A|C[.]O)[.]|[^ -~]";
+  "\\b(AS|AND|OR|MBR|MEMBER|MGR|MANAGER|OWNER|TRUSTEE|TRUST|PRES|PRESIDENT|AGENT|SOLE|PROP|PROPRIETOR|HUSBAND|WIFE|DBA|PTR|PTRS|ET AL|FAMILY|MARSHAL|SHERIFF)\\b|D/B/A|&.*\\b(LLP|PLLC|P[.]?C)\\b|\\b(ARBITRATOR|MEDIATOR|REFEREE)\\b|\\bON BEHALF|\\b(M[.]N[.]G|J[.]W[.]O|F[.]B[.]O|O[.]B[.]O|D[.]B[.]A)\\b|\\bC[.]O[.]|[^ -~]";
 /** Two or more words, then a mark that can join a person to a company: "PAT ROE/ROE CONSULTING INC". Many companies have one too, so those BetaNYC
  * read are on the list; a new one stays without a name until somebody reads it. Section 8's rule covers this another way. */
-const JOINED = "^[^ ,&]+[ ,]+[^ ,&].*([/+;:(]| - |-.* (INC|LLC|CORP|CO)\\b.*(INC|LLC|CORP)\\b)|/ ?[A-Z'.-]+ [A-Z]|, *[A-Z'.-]+ .*\\b(LLP|PLLC)\\b";
+const JOINED = "^[^ ,&]+[ ,]+[^ ,&].*([/+;:(]| -|- |-.* (INC|LLC|CORP|CO)\\b.*(INC|LLC|CORP)\\b)|/ ?[A-Z'.-]+ [A-Z]|, *[A-Z'.-]+ .*\\b(LLP|PLLC)\\b";
 const JOINED_AND = "^[^ ,&]+[ ,]+[^ ,&].*&";
 const AND_TRADE = "^[^&]*& (ASSOCIATES|SONS|MANAGEMENT|HEATING)\\b[^&]*$";
 /** Kinds of payment that go to people: no payee of these is named, whatever the name says. */
-const TO_PEOPLE = "^(ACCRUED CONTINGENCY LIABILITY|TEMPORARY STAFF|LOCAL CARFARE)|STIPEND|SELF SUFF|\\bFSS\\b|SETTLEMENT";
+const TO_PEOPLE = "^(ACCRUED CONTINGENCY LIABILITY|TEMPORARY STAFF|LOCAL CARFARE)|STIPEND|SELF SUFF|\\b(FSS|F S S)\\b|SETTLEMENT";
 /** Section 8 pays many small landlords whose company is their own name with REALTY LLC after it, or only LLC. So one
  * of their companies is named only when its name has a number or one of these words, AND what is left without these
  * words, the ones in the next list and, after a number, the ones of an address, cannot be somebody: at most one word,
@@ -140,9 +140,8 @@ const without = (sql, words) => `regexp_replace(${sql}, ${q(words)}, ' ', 'g')`;
 const vendor = `trim(regexp_replace(upper("Vendor"), '[ _]+', ' ', 'g'))`;
 /** The name with the numbers that touch a word taken off: "ROE2", "2ROE" and "P2 ROE" have the word ROE. A name that starts with a number is an
  * address, whose "3B" is an apartment and not an initial. */
-const apart =
-  `case when regexp_matches("Vendor", '^ *[0-9]') then regexp_replace(regexp_replace(regexp_replace(${vendor}, '([A-Z]{2,})[0-9]+', '\\1 ', 'g'), '[0-9]+([A-Z]{2,})', ' \\1', 'g'), '\\b([A-Z])[0-9]+ ([A-Z]{2,})', '\\1 \\2', 'g') ` +
-  `else regexp_replace(${vendor}, '[0-9]+', ' ', 'g') end`;
+const unstuck = `regexp_replace(regexp_replace(regexp_replace(${vendor}, '([A-Z]{2,})[0-9]+', '\\1 ', 'g'), '[0-9]+([A-Z]{2,})', ' \\1', 'g'), '\\b([A-Z])[0-9]+ ([A-Z]{2,})', '\\1 \\2', 'g')`;
+const apart = `case when regexp_matches("Vendor", '^ *[0-9]') then ${unstuck} else regexp_replace(${vendor}, '[0-9]+', ' ', 'g') end`;
 const nameWords = without(without(without(apart, "'S\\b"), BUSINESS_WORD), NOT_A_NAME);
 /** A word that could be read aloud, so part of a name, and an initial: two of the first, or one of each, can be somebody. */
 const WORD = "\\b([A-Z]+[AEIOUY]|[A-Z]*[AEIOUY][A-Z]+|NG)\\b";
@@ -152,16 +151,18 @@ const INITIALS = `^ *[B-DF-HJ-NP-TV-XZ]{2} .*${WORD}`;
 const STREET_OR_PLACE = "^(ST|MT|BK|BX|NW|SW|NY) |\\b(AVE|AVENUE|STREET|ST|BLVD|BOULEVARD|ROAD|RD|PLACE|[0-9]+)\\b";
 /** Words of NOT_A_NAME that are surnames too, right after a first name or an initial, or before one and a comma. */
 const PLACE_SURNAME =
-  "(EAST|WEST|NORTH|SOUTH|EASTERN|GRAND|CORNER|BRIDGE|LOW|MASTER|TOWN|SHORE|SENIOR|YORK|CHURCH|HOUSE|BEDFORD|CROWN|HAVEN|FORDHAM|TREMONT|BRIGHTON|RIDGEWOOD|KINGSBRIDGE|LAURELTON|ELMHURST|WOODSIDE|EASTCHESTER|JAMAICA|ISLAND|STATEN|ASTORIA|MANHATTAN|FAR|CITY|OCEAN)";
+  "(EAST|WEST|NORTH|SOUTH|EASTERN|GRAND|CORNER|BRIDGE|LOW|MASTER|TOWN|SHORE|SENIOR|YORK|CHURCH|HOUSE|BEDFORD|CROWN|HAVEN|FORDHAM|TREMONT|BRIGHTON|RIDGEWOOD|KINGSBRIDGE|LAURELTON|ELMHURST|WOODSIDE|EASTCHESTER|JAMAICA|ISLAND|STATEN|ASTORIA|MANHATTAN|FAR|CITY|OCEAN|URBAN)";
 const PLACE_PERSON = `^([A-Z]+[AEIOUY]|[A-Z]*[AEIOUY][A-Z]+|[A-Z][.]?)( [A-Z][.]?)? ${PLACE_SURNAME}\\b|^${PLACE_SURNAME}, ?[A-Z]+`;
 const businessOnly =
-  `(not regexp_matches(${apart}, ${q(PLACE_PERSON)}) and (not regexp_matches(${nameWords}, ${q(INITIALS)}) or regexp_matches(${vendor}, ${q(STREET_OR_PLACE)})) and regexp_matches(upper("Vendor"), ${q("[0-9]|" + BUSINESS_WORD)}) and not regexp_matches(case when regexp_matches("Vendor", '^ *[0-9]') then ${without(without(without(apart, PLACE), BUSINESS_WORD), NOT_A_NAME)} else ${nameWords} end, ${q(SOMEBODY)}))`;
+  `(not regexp_matches(trim(regexp_replace(${unstuck}, '[ .]+', ' ', 'g')), ${q(PLACE_PERSON)}) and (not regexp_matches(${nameWords}, ${q(INITIALS)}) or regexp_matches(${vendor}, ${q(STREET_OR_PLACE)})) and regexp_matches(upper("Vendor"), ${q("[0-9]|" + BUSINESS_WORD)}) and not regexp_matches(case when regexp_matches("Vendor", '^ *[0-9]') then ${without(without(without(apart, PLACE), BUSINESS_WORD), NOT_A_NAME)} else ${nameWords} end, ${q(SOMEBODY)}))`;
+/** The category in capitals, with one space for whatever is between its words: "Self-Sufficiency" is SELF SUFFICIENCY. */
+const category = `trim(regexp_replace(upper(coalesce("Expense Category", '')), '[^A-Z0-9]+', ' ', 'g'))`;
 const nychaNamed =
   `"Spending Category" = 'Contracts' or "Vendor" in ('N/A', 'N/A(Privacy/Security)') ` +
   `or trim(upper("Vendor")) in (${KNOWN_ORGANIZATIONS.map(q).join(", ")}) ` +
   // Of the payments that go to people, only a public body's own, and nobody paid from a tenant's savings or a stipend.
-  `and (not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}) or not regexp_matches(upper("Expense Category"), 'SELF SUFF|STIPEND|\\bFSS\\b') and regexp_matches(${vendor}, '^(NEW YORK CITY|NYC|NEW YORK STATE|NYS|BRIDGES AND TUNNELS)( |$)')) ` +
-  `or not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}) and regexp_matches(${vendor}, ${q(ORGANIZATION_ENDING)}) and not regexp_matches(${vendor}, ${q(PERSON)}) ` +
+  `and (not regexp_matches(${category}, ${q(TO_PEOPLE)}) or not regexp_matches(${category}, 'SELF SUFF|STIPEND|\\b(FSS|F S S)\\b') and regexp_matches(${vendor}, '^(NEW YORK CITY|NYC|NEW YORK STATE|NYS|BRIDGES AND TUNNELS)( |$)')) ` +
+  `or not regexp_matches(${category}, ${q(TO_PEOPLE)}) and regexp_matches(${vendor}, ${q(ORGANIZATION_ENDING)}) and not regexp_matches(${vendor}, ${q(PERSON)}) ` +
   `and ("Spending Category" <> 'Section 8' and "Section 8" <> 'Y' and not regexp_matches(${vendor}, ${q(JOINED)}) and (not regexp_matches(${vendor}, ${q(JOINED_AND)}) or regexp_matches(${vendor}, ${q(AND_TRADE)})) or ${businessOnly})`;
 /** For a NYCHA line: whether its order's lines add up to the order's own amount, give or take a dollar of rounding.
  * Some orders have one line two times, each with the whole amount, so a sum of their lines is too high. An order is a
@@ -175,12 +176,14 @@ const linesAddUp = (amount) => {
 /** A voided check is in the file as its own lines and again as VOIDED ones with the amount below zero, sometimes in another category. By number and
  * amount: a few numbers are on two payments, and voiding one leaves the other. */
 const NYCHA_VOID = `"Check Status" = 'VOIDED' or (coalesce("Document ID", '') not in ('', '-', 'N/A') and bool_or("Check Status" = 'VOIDED') over (partition by "Document ID", abs(${money("Check Amount")})))`;
-/** Whether another column has a payee's name: as it is written, or all of its words in any order. */
+/** Whether another column has a payee's name: as it is written, or two or more words of it, all of them or those of one of its payees, in any order.
+ * One of its payees is not looked for in a name with a word of a place or an office. */
 const NYCHA_KEPT = ["Contract ID", "Release Number", "Industry", "Funding Source", "Responsibility Center", "Expense Category", "Expense Category Code", "Program", "Project", "Purchase Order Type", "Document ID"];
 const wordsOf = (sql) => `regexp_split_to_array(upper(coalesce(${sql}, '')), '[^A-Z0-9]+')`;
-const vendorWords = `list_filter(${wordsOf('"Vendor"')}, lambda w: length(w) > 1)`;
+const payees = `list_filter(list_transform(list_append(case when regexp_matches(upper("Vendor"), '\\b(PLAZA|AREA|DEPT|DEPARTMENT|DIVISION|OFFICE|STREET|AVE|AVENUE)\\b') then [] else regexp_split_to_array(upper("Vendor"), ' (AND|OR|OF|FOR|AS|A|AN|LEGAL GUARDIAN) |[&/;+]') end, upper("Vendor")), lambda p: list_filter(${wordsOf("p")}, lambda w: length(w) > 1)), lambda p: len(p) > 1)`;
 const nameRepeated =
-  `(length("Vendor") > 4 and contains(upper(concat_ws('|', ${NYCHA_KEPT.map((c) => `"${c}"`).join(", ")})), upper(trim("Vendor"))) or len(${vendorWords}) > 1 and (${NYCHA_KEPT.map((c) => `list_has_all(${wordsOf(`"${c}"`)}, ${vendorWords})`).join(" or ")}))`;
+  `(length("Vendor") > 4 and contains(upper(concat_ws('|', ${NYCHA_KEPT.map((c) => `"${c}"`).join(", ")})), upper(trim("Vendor"))) or ` +
+  `len(list_filter(${payees}, lambda p: ${NYCHA_KEPT.map((c) => `list_has_all(${wordsOf(`"${c}"`)}, p)`).join(" or ")})) > 0)`;
 
 export const TABLES = {
   contracts: {
@@ -572,7 +575,7 @@ export const TABLES = {
       "a check is dated in another year than its file's": `year("Issue Date"::date) <> "Year"::integer`,
       "another column repeats a name that is left out": `not coalesce(${nychaNamed}, false) and ${nameRepeated}`,
       // A number can be on two payments, of two amounts. With one amount too, nothing could tell their lines apart.
-      "one check number and amount has two payees or two dates": `"Document ID" not in ('', '-', 'N/A') and ("Document ID", "Check Amount") in (select ("Document ID", "Check Amount") from DOWNLOAD group by "Document ID", "Check Amount" having count(distinct coalesce("Vendor", '')) > 1 or count(distinct "Issue Date") > 1)`,
+      "one check number and amount has two payees or two dates": `"Document ID" not in ('', '-', 'N/A') and ("Document ID", ${money("Check Amount")}) in (select ("Document ID", ${money("Check Amount")}) from DOWNLOAD group by "Document ID", ${money("Check Amount")} having count(distinct coalesce("Vendor", '')) > 1 or count(distinct "Issue Date") > 1)`,
       "a payroll line has only its check's amount": `"Spending Category" = 'Payroll' and coalesce("Amount Spent", '-') not in ('-', '')`,
       "every line but payroll's has its check's number": `"Spending Category" <> 'Payroll' and coalesce("Document ID", '') in ('', '-', 'N/A')`,
     },
