@@ -28,7 +28,7 @@ const DS_TEXT = readFileSync(new URL("../DATA-SOURCES.json", import.meta.url), "
 const API_TOPICS = ["spending", "contracts", "budget", "payroll", "revenue", "nycedc-contracts", "nycha-contracts"];
 
 /** The topics about a local copy, each after the live one it stands in for. */
-const COPIES = { spending: ["spending-copy"], contracts: ["contracts-copy", "contracts-pending-copy"], "nycedc-contracts": ["nycedc-contracts-copy"], "nycha-contracts": ["nycha-contracts-copy"], budget: ["budget-copy", "nycha-budget-copy"], revenue: ["revenue-copy", "nycha-revenue-copy"] };
+const COPIES = { spending: ["spending-copy", "nycedc-spending-copy", "nycha-spending-copy"], contracts: ["contracts-copy", "contracts-pending-copy"], "nycedc-contracts": ["nycedc-contracts-copy"], "nycha-contracts": ["nycha-contracts-copy"], budget: ["budget-copy", "nycha-budget-copy"], revenue: ["revenue-copy", "nycha-revenue-copy"] };
 /** Every tool the server can have: sum_spending needs a local spending copy (#32). */
 async function listedToolNames() {
   const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });

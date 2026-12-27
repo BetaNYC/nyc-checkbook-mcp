@@ -95,6 +95,8 @@ test("sub-vendors: their own names, categories, amounts and status, and beside t
     assert.equal(g.json.counts[0].current_amount, "101.00", "a subcontract the download repeats is counted once");
     for (const [mwbe_category, n] of [["2", 1], ["9", 2], ["women (non-minority)", 2], ["7", 1]]) assert.equal((await ask("search_contracts", { records: "sub_vendors", mwbe_category })).json.total_records, n, mwbe_category);
     assert.equal((await ask("search_contracts", { records: "sub_vendors", fiscal_year: "2026" })).json.total_records, 3, "a missing registration date comes from the contract");
+    for (const args of [{ award_method: "SOLE SOURCE" }, { contract_type: "PROGRAMS" }]) assert.equal((await ask("search_contracts", { records: "sub_vendors", ...args })).json.total_records, 3, "and so do its award method and type");
+    assert.equal((await ask("search_contracts", { records: "sub_vendors", mwbe_category: "Black American + Women (Non-Minority)" })).json.total_records, 1, "a label a group shows can be searched");
     assert.ok(g.json.notes.some((n) => /rejected or canceled/.test(n)));
     assert.equal((await ask("search_contracts", { records: "sub_vendors", group_by: "prime_vendor" })).json.groups[0].prime_vendor, "Acme Builders");
     const w = await ask("search_contracts", { contract_id: "CT185020250000002", include_sub_vendors: true });
@@ -147,11 +149,17 @@ test("a contract is found by its number whatever kind it is; one the copy lacks 
     for (const [args, says] of [
       [{ contract_id: "CT105620279999999", group_by: "vendor" }, /no such contract\. It may be newer than the copy: leave out group_by/], [{ contract_id: "CT105620250000001", category: "revenue" }, /not a revenue contract/],
       [{ records: "delivery_orders", category: "revenue" }, /Revenue contracts have no delivery orders/], [{ records: "delivery_orders", fiscal_year: "2025", amount_min: 1 }, /fiscal_year and amount_min cannot be used/],
+      [{ records: "delivery_orders", group_by: "fiscal_year" }, /group_by="fiscal_year" cannot be used/], [{ status: "pending", registration_date_from: "2026-01-01", contract_includes_sub_vendors: 1 }, /registration_date_from and contract_includes_sub_vendors are only for registered/],
+      [{ received_date_from: "2026-01-01" }, /received_date_from is only for pending/],
     ]) assert.match((await ask("search_contracts", args)).text, says);
     assert.match((await ask("get_contract", { contract_id: "CT105620250000001", category: "revenue" })).text, /not a revenue contract/);
     assert.equal(calls.length, 0);
     for (const tool of ["search_nycha_contracts", "search_nycedc_contracts"]) assert.match((await ask(tool, { contract_id: "PO9999999999" })).json.answered_by, /no such contract/);
-    assert.equal(calls.length, 2);
+    assert.match((await ask("search_nycedc_contracts", { entity_contract_number: "E99" })).json.answered_by, /no such contract/);
+    assert.equal(calls.length, 3);
+    // A revenue contract's number asks the API's revenue list, whatever the category says.
+    for (const tool of ["get_contract", "search_contracts"]) await ask(tool, { contract_id: "RCT199999999999999" });
+    assert.ok(calls.slice(3).every((body) => body.includes("<value>revenue</value>")));
     calls.length = 0;
     for (const tool of ["get_contract", "search_contracts"]) {
       const r = await ask(tool, { contract_id: "CT105620279999999" });
@@ -169,8 +177,8 @@ test("what only the live API can answer goes there and says so; what only the co
       ["search_contracts", { award_method: "zz" }, /no award method "zz"/],
       ["search_contracts", { contract_includes_sub_vendors: 0 }, /knows only contract_includes_sub_vendors=1/],
       ["search_contracts", { registration_date_from: "2026-12-21" }, /downloaded on 2026-12-20/],
-      ["search_contracts", { fiscal_year: "2028" }, /before year 2028/],
-      ["search_nycha_contracts", { fiscal_year: "2028", pin: "1" }, /before year 2028/],
+      ["search_contracts", { fiscal_year: "2028" }, /has nothing for year 2028: its last is 2026/],
+      ["search_nycha_contracts", { fiscal_year: "2028", pin: "1" }, /has nothing for year 2028: its last is 2027/],
       ["search_nycha_contracts", { vendor_code: "9", fiscal_year: "2025" }, /cannot filter by vendor_code/],
       ["search_nycedc_contracts", { expense_category: "1" }, /cannot filter by expense_category/],
     ]) {
@@ -183,6 +191,7 @@ test("what only the live API can answer goes there and says so; what only the co
     for (const [args, says] of [
       [{ vendor_name: "acme", vendor_code: "0001" }, /cannot filter by vendor_code\. Leave that filter out/],
       [{ vendor_code: "0001", agency_code: "Police Department" }, /cannot filter by vendor_code, and the live API takes agency_code only as a code, not a name/],
+      [{ live: true, agency_code: "police department" }, /only as a code/],
       [{ live: true, award_method: "SOLE SOURCE" }, /^Error: The live API takes award_method only as a code/],
       [{ vendor_name: "acme", live: true }, /vendor_name works only with BetaNYC's copy/],
       [{ vendor_name: "acme", group_by: "agency", live: true }, /vendor_name and group_by work only/],
@@ -197,6 +206,7 @@ test("what only the live API can answer goes there and says so; what only the co
       assert.equal(r.error, true, JSON.stringify(args));
       assert.match(r.text, says);
     }
+    for (const args of [{ industry: "Repair", vendor_code: "9" }, { industry: "repair", live: true }]) assert.match((await ask("search_nycha_contracts", args)).text, /live API takes industry only as a code/, "a short name the copy knows");
     assert.equal(calls.length, n);
     const live = await ask("search_contracts", { fiscal_year: "2025", live: true });
     assert.equal(calls.length, n + 1);
@@ -245,12 +255,13 @@ test("NYCHA: contracts, releases and lines are never added together", async () =
 test("NYCEDC: contracts are counted once, and amounts are not added up", async () => {
   await withTools(async ({ ask, calls }) => {
     const r = (await ask("search_nycedc_contracts", { vendor_name: "skanska" })).json;
-    assert.deepEqual(r.counts, { contracts: 1, commodity_lines: 2 });
+    assert.deepEqual(r.counts, { contracts: 1, master_agreements: 0, commodity_lines: 2 });
     assert.equal(r.total_records, 2);
     assert.match(r.answered_by, /do not add them up/);
     const g = (await ask("search_nycedc_contracts", { group_by: "vendor" })).json;
-    assert.deepEqual(g.groups.map((x) => [x.vendor, x.contracts, x.lines]), [["Skanska USA", 1, 2], ["To Be Announced", 1, 1]]);
-    assert.deepEqual((await ask("search_nycedc_contracts", { fiscal_year: "2025" })).json.counts, { contracts: 1, commodity_lines: 2 });
+    assert.deepEqual(g.groups.map((x) => [x.vendor, x.contracts, x.lines]), [["Skanska USA", 1, 2], ["To Be Announced", 1, 1], ["Master Co", 0, 1]]);
+    assert.deepEqual((await ask("search_nycedc_contracts", {})).json.counts, { contracts: 2, master_agreements: 1, commodity_lines: 4 }, "master agreements apart");
+    assert.deepEqual((await ask("search_nycedc_contracts", { fiscal_year: "2025" })).json.counts, { contracts: 1, master_agreements: 0, commodity_lines: 2 });
     assert.equal(calls.length, 0);
   });
 });
@@ -305,7 +316,8 @@ test("the build script stops at a value it cannot read exactly, a new column, or
     refuses([city({ "Document Code": "ZZ9" })], /ZZ9/);
     refuses([city()], /1 rows; expected 2/, { expect: 2 });
     refuses([city()], /New: Surprise/, { columns: [...Object.keys(city()), "Prime Contract Expense Category", "Prime Contract APT PIN", "% Other Spending", "Prime OCA Number", "Surprise"] });
-    refuses([city(), sub({ "Sub Vendor M/WBE Category": "Non-M/WBE" }), sub({ "Sub Contract Current Amount": "41.00" })], /repeats of a subcontract say the same/);
+    for (const other of [{ "Sub Contract Current Amount": "41.00" }, { "Sub Contract Original Amount": "150.00" }]) refuses([city(), sub(), sub(other)], /1 repeated records do not say the same, for example CT185020250000002 001/);
+    assert.throws(() => buildTable(d, "contracts-nycha", [nycha("Agreement"), nycha("Agreement", { "Contract Current Amount": "99999.99" })]), (e) => /do not say the same/.test(String(e.stderr)));
     assert.throws(() => buildTable(d, "contracts-nycha", [nycha("Agreement", { "Number of Releases": "2.6" })]), (e) => /Number of Releases: 1 records, for example "2\.6"/.test(String(e.stderr)));
     assert.throws(() => buildTable(d, "contracts-nycedc", [edc({ "Spent to date": "" })]), (e) => /Spent to date/.test(String(e.stderr)));
     assert.throws(() => buildTable(d, "contracts-pending", [pending({ "Received Date": "" })]), (e) => /Received Date/.test(String(e.stderr)));
@@ -315,4 +327,21 @@ test("the build script stops at a value it cannot read exactly, a new column, or
   } finally {
     removeDir(d);
   }
+});
+
+test("a question canceled while it waits for its turn at the live API sends nothing", async () => {
+  await withTools(async ({ client, ask, calls }) => {
+    await ask("search_contracts", { vendor_code: "0001" }); // the next request must wait a second for its turn
+    assert.equal(calls.length, 1);
+    for (const [name, args] of [
+      ["search_contracts", { vendor_code: "0002" }], ["get_contract", { contract_id: "CT105620279999999" }], ["search_nycha_contracts", { vendor_code: "9" }], ["search_nycedc_contracts", { expense_category: "1" }],
+    ]) {
+      const c = new AbortController();
+      const p = client.callTool({ name, arguments: args }, undefined, { signal: c.signal });
+      setTimeout(() => c.abort(), 150); // past the copy, still in line
+      await assert.rejects(p);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal(calls.length, 1);
+  });
 });

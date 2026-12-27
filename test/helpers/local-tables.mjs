@@ -66,7 +66,7 @@ export const CITY = [
   // The same subcontract again, word for word, and once more under a second M/WBE category.
   sub(), sub({ "Sub Vendor M/WBE Category": "Women (Non-Minority)" }),
   // A sub-vendor row without the registration date its contract has.
-  sub({ "Sub Vendor": "NO DATE LLC", "Sub Contract Reference ID": "003", "Prime Contract Registration Date": "", "Sub Vendor M/WBE Category": "Non-M/WBE", "Sub Contract Current Amount": "1.00", "Sub Vendor Paid To Date": "0.00" }),
+  sub({ "Sub Vendor": "NO DATE LLC", "Sub Contract Reference ID": "003", "Prime Contract Registration Date": "", "Prime Contract Award Method": "", "Prime Contract Type": "OTHERS", "Sub Vendor M/WBE Category": "Non-M/WBE", "Sub Contract Current Amount": "1.00", "Sub Vendor Paid To Date": "0.00" }),
   delivery(1),
   delivery(2, { "Prime Vendor": "OTHER CO" }),
   city({ "Document Code": "RCT1", "Prime Contract ID": "RCT184620250000005", "Prime Contracting Agency": "Department of Parks and Recreation", "Prime Vendor": "HOT DOG STAND", "Prime Contract Current Amount": "11.00", "Prime Vendor Spend to Date": "0.00" }),
@@ -98,12 +98,12 @@ export const nycha = (kind, o = {}) => {
 export function buildContracts(dir) {
   buildTable(dir, "contracts", CITY);
   buildTable(dir, "contracts-pending", [pending(), pending({ "Contract ID": "CTR10220270000001", Version: "3", "Received Date": "2026-12-10" }), pending({ "Contract ID": "CT110220270000003", "Document Code": "CT1", "Current Amount": "5.00", Purpose: "COFFEE", "Parent Contract ID": "MA1X" }), pending({ "Contract ID": "RCT184620270000002", "Document Code": "RCT1", Agency: "Department of Parks and Recreation" })]);
-  buildTable(dir, "contracts-nycedc", [edc(), edc({ "Commodity Line": "2" }), edc({ "Contract ID": "CTA180120230000002", "Start Date": "2022-01-01", "Prime Vendor": "To Be Announced" })]);
+  buildTable(dir, "contracts-nycedc", [edc({ "Contract ID": "MMA180120200000009", "Document Code": "MMA1", "Entity Contract #": "E9", "Start Date": "2020-01-01", "Prime Vendor": "Master Co" }), edc(), edc({ "Commodity Line": "2" }), edc({ "Contract ID": "CTA180120230000002", "Start Date": "2022-01-01", "Prime Vendor": "To Be Announced" })]);
   buildTable(dir, "contracts-nycha", [
     nycha("Agreement"), nycha("Release"), nycha("Line"), nycha("Line", { "Line Number": "2", "Line Invoiced Amount": "" }),
     nycha("Agreement", { "Contract ID": "PO1000002", "Purchase Order Type": "PURCHASE ORDER", "Start Date": "-", "End Date": "-", "Approved Date": "03/01/2025", "Contract Current Amount": "5.00", Vendor: "ACME INC" }),
     nycha("Agreement", { "Contract ID": "PO1000002", "Purchase Order Type": "PURCHASE ORDER", "Start Date": "-", "End Date": "-", "Approved Date": "03/01/2025", "Contract Current Amount": "5.00", Vendor: "ACME INC" }), // twice in the download
-    nycha("Agreement", { "Contract ID": "BA2000003", "Start Date": "01/01/2027", "Contract Current Amount": "1.00", Vendor: "FUTURE CO" }), // starts after the download
+    nycha("Agreement", { "Contract ID": "BA2000003", "Start Date": "01/01/2027", "Contract Current Amount": "1.00", Vendor: "FUTURE CO", Industry: "Repair" }), // starts after the download
   ]);
 }
 
@@ -155,6 +155,7 @@ export function buildBudgets(dir) {
   buildTable(dir, "budget", [
     budget(), budget({ Year: "2024", Adopted: "7.00", Modified: "7.00" }), budget({ Agency: "Department of Education", "Budget Name": "LIBRARY BOOKS", "Expense Category": "BOOKS", Modified: "500.00" }), budget({ Agency: "GENERAL RESERVE", Department: "RESERVE", "Cash Expense": "-0.10" }),
     budget({ Agency: "OFFICE OF CRIMINAL JUSTICE", "Budget Code": "M511" }), budget({ Agency: "Bronx Community Board #1", "Budget Code": "0100", Modified: "3.00" }), budget({ Agency: "Bronx Community Board # 1", "Budget Code": "0100", Modified: "4.00" }),
+    budget({ Agency: "Office of Administrative Trials & Hearings", Year: "2024", Department: "RENT", "Expense Category": "Books", Modified: "6.00", Adopted: "0.00", Committed: "0.00", Encumbered: "0.00", "Cash Expense": "0.00" }), // spelled only this way
   ]);
   buildTable(dir, "budget-nycha", [nychaBudget(), nychaBudget({ Year: "2024", Adopted: "0.00", Modified: "0.00", Remaining: "" })]);
   buildTable(dir, "revenue", [
@@ -163,4 +164,28 @@ export function buildBudgets(dir) {
     revenue({ "Fiscal Year": "2023", Recognized: "0.00", "Fund Class": "Capital Fund" }),
   ]);
   buildTable(dir, "revenue-nycha", [nychaRevenue(), nychaRevenue({ "Budget Fiscal Year": "2024", Recognized: "1.00" })]);
+}
+
+export const nycedcCheck = (o = {}) => ({
+  "Budget Name": "FERRY", "Capital Project": "P1", "Check Amount": "100.00", "Commodity Line": "1", "Contract ID": "CTA180120250000001", "Contract Purpose": "BOATS", Department: "NYCEDC", "Entity Contract #": "E1",
+  "Expense Category": "EQUIPMENT", "Expense Category Code": "2200", "Fiscal year": "2025", "Other Government Entities": "NEW YORK CITY ECONOMIC DEVELOPMENT CORPORATION", "Payee Name": "Skanska USA", "Spending Category": "Capital Contracts", ...o,
+});
+export const nychaCheck = (o = {}) => ({
+  Year: "2025", "Issue Date": "2025-03-04", "Document ID": "D1", "Section 8": "N", "Purchase Order Type": "PURCHASE ORDER", "Contract ID": "PO1000002", "Release Number": "-", "Invoice Number": "I1", "Line Number": "1", "Distribution Line Number": "1",
+  "Check Status": "RECONCILED", "Check Amount": "30.00", "Amount Spent": "10.00", Vendor: "Pat Smith", Purpose: "SOAP", "Spending Category": "Contracts", Industry: "Repair", "Funding Source": "GENERAL FUND", "Responsibility Center": "RED HOOK EAST",
+  "Expense Category Code": "54766", "Expense Category": "SUPPLIES", Program: "DEFAULT", Project: "DEFAULT", ...o,
+});
+const other = (o) => nychaCheck({ "Spending Category": "Other", "Contract ID": "-", ...o });
+/** NYCEDC's and NYCHA's spending. */
+export function buildOtherSpending(dir) {
+  buildTable(dir, "spending-nycedc", [nycedcCheck(), nycedcCheck(), nycedcCheck({ "Fiscal year": "2024", "Payee Name": "SKANSKA USA BUILDING", "Check Amount": "-5.00", "Spending Category": "Contracts", "Budget Name": "PIER" })]);
+  buildTable(dir, "spending-nycha", [
+    nychaCheck(), nychaCheck({ "Line Number": "2", "Amount Spent": "20.00" }), // one check of $30, two lines
+    // A voided check: its lines, and the VOIDED ones that take it back.
+    nychaCheck({ "Document ID": "D2", "Check Amount": "500.00", "Amount Spent": "500.00", "Check Status": "NEGOTIABLE" }), nychaCheck({ "Document ID": "D2", "Check Amount": "-500.00", "Amount Spent": "-", "Check Status": "VOIDED" }),
+    nychaCheck({ "Document ID": "N/A", "Check Amount": "70.00", "Amount Spent": "-", "Check Status": "PAID", Vendor: "N/A", "Spending Category": "Payroll", "Contract ID": "-", Year: "2024", "Issue Date": "2024-01-05" }),
+    other({ "Document ID": "D3", Vendor: "Robin Jones", "Amount Spent": "1.00", "Expense Category": "FAM SELF SUFF CREDITS RESERVE" }), other({ "Document ID": "D4", Vendor: "ALEX & JO DOE", "Amount Spent": "2.00", "Expense Category": "TEMPORARY STAFF & STIPENDS" }),
+    other({ "Document ID": "D5", Vendor: "CONSOLIDATED EDISON CO OF NY INC", "Amount Spent": "3.00" }), other({ "Document ID": "D6", "Spending Category": "Section 8", "Section 8": "Y", Vendor: "N/A(Privacy/Security)", "Amount Spent": "4.00" }),
+    other({ "Document ID": "D7", "Spending Category": "Section 8", "Section 8": "Y", Vendor: "Sam Landlord", "Amount Spent": "5.00" }),
+  ]);
 }

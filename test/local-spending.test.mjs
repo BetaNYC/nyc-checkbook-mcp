@@ -273,7 +273,9 @@ test("about_data gives the copy's date, or says there is no copy on this server"
   await withTools(local(), async ({ ask, client }) => {
     await ask("search_spending", { fiscal_year: "2025" });
     const s = (await client.callTool({ name: "about_data", arguments: { topic: "sum_spending" } })).structuredContent.sources;
-    assert.deepEqual(s.map((x) => [x.topic, x.as_of]), [["spending-copy", "2026-12-20"]]);
+    assert.deepEqual(s.slice(0, 1).map((x) => [x.topic, x.as_of]), [["spending-copy", "2026-12-20"]]);
+    // sum_spending can also add up NYCEDC's and NYCHA's, where there are copies of those (#81).
+    assert.deepEqual(s.slice(1).map((x) => x.topic), ["nycedc-spending-copy", "nycha-spending-copy"]);
   });
   await withTools(undefined, async ({ client }) => {
     const s = (await client.callTool({ name: "about_data", arguments: { topic: "spending-copy" } })).structuredContent.sources;

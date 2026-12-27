@@ -93,16 +93,17 @@ export const exact = (column: string): Filter => (c, { p }) => `${column} = ${p(
 /** Any case, the whole value. */
 export const sameText = (column: string): Filter => (c, { p }) => `upper(${column}) = upper(${p(c.value ?? "")})`;
 /** A code the copy knows, or a name written in full. A name with a code finds every spelling of it. */
-export const codeOrName = (column: string, codeColumn: string | null, what: string): Filter => (c, { p, lookup }) => {
+export const codeOrName = (column: string, codeColumn: string | null, what: string, canGroup = true): Filter => (c, { p, lookup }) => {
   const v = c.value ?? "";
-  const known = lookup(column);
+  // `agency_name` beside `agency`: the one name groups use, which no record may spell that way.
+  const known = [...lookup(column), ...lookup(`${column}_name`)];
   if (codeColumn && known.some((k) => k.code === v)) return `${codeColumn} = ${p(v)}`;
   const code = known.find((k) => k.name?.toUpperCase() === v.toUpperCase())?.code;
   if (codeColumn && code) return `${codeColumn} = ${p(code)}`;
   if (known.some((k) => k.name?.toUpperCase() === v.toUpperCase())) return `upper(${column}) = upper(${p(v)})`;
   throw new NotInCopyError(
     `BetaNYC's copy has no ${what} "${v.slice(0, 60)}"`,
-    `Write the ${what} ${codeColumn ? "code, or its name" : "name"} as the records show it, or leave it out and group by it to see them all.`
+    `Write the ${what} ${codeColumn ? "code, or its name" : "name"} as the records show it, or leave it out${canGroup ? " and group by it to see them all" : ""}.`
   );
 };
 /** A year the file has. One it lacks is the live API's, and so is one before the first of `from`:
@@ -132,6 +133,8 @@ export const oneOfSeveral = (column: string, codeColumn: string, what: string): 
   const v = c.value ?? "";
   const has = (text: string | null) => (text ?? "").toUpperCase().split(" + ").includes(v.toUpperCase());
   const known = lookup(column);
+  // The whole text of a record that has several, as a group shows it.
+  if (known.some((k) => k.name?.toUpperCase() === v.toUpperCase())) return v.includes(" + ") ? `upper(${column}) = upper(${p(v)})` : `list_contains(string_split(upper(${column}), ' + '), upper(${p(v)}))`;
   const by = known.some((k) => has(k.code)) ? codeColumn : known.some((k) => has(k.name)) ? column : undefined;
   if (!by) throw new NotInCopyError(`BetaNYC's copy has no ${what} "${v.slice(0, 60)}"`, `Write the ${what} code, or its name, as the records show it, or leave it out and group by it to see them all.`);
   return `list_contains(string_split(upper(${by}), ' + '), upper(${p(v)}))`;
@@ -166,7 +169,7 @@ export function openEnds(criteria: readonly Criteria[], input: Readonly<Record<s
 export const yearFrom = (sql: string): Filter => (c, { p, table, lookup }) => {
   const v = c.value ?? "";
   if (!/^\d{4}$/.test(v)) throw new BadFilterError('fiscal_year must be a 4-digit year, for example "2025".');
-  if (Number(v) > Number(lookup("last year")[0]?.name)) throw new NotInCopyError(`BetaNYC's copy was downloaded on ${table.dataDate}, before year ${v}`, "Ask about an earlier year.");
+  if (Number(v) > Number(lookup("last year")[0]?.name)) throw new NotInCopyError(`BetaNYC's copy, downloaded on ${table.dataDate}, has nothing for year ${v}: its last is ${lookup("last year")[0]?.name}`, "Ask about an earlier year.");
   return `${sql} = ${p(v)}::integer`;
 };
 
@@ -198,6 +201,10 @@ export function whereOf(def: CopyTable, table: LocalTable, criteria: readonly Cr
 
 /** The matching rows, as something to select from. */
 const matching = (def: CopyTable, where: string) => (def.over ? `(select *, ${def.over} from t where ${where}) t where true` : `t where ${where}`);
+
+/** Whether the copy in use has this as a name in that column. */
+export const isKnownName = (table: LocalTable | undefined, column: string, value: string): boolean =>
+  (table?.facts[0] ?? []).some((r) => (r.k === column || r.k === `${column}_name`) && String(r.n).toUpperCase() === value.toUpperCase());
 
 /** Text of a column as an answer gives it: "" for none, as from the API. */
 export const TEXT = (column: string, as = column) => `coalesce(${column}::varchar, '') as ${as}`;
@@ -269,14 +276,16 @@ export async function copyGroups(
 ): Promise<CopyGroups> {
   const offset = offsetOf(r.page, r.pageSize);
   const g = def.groups[r.by];
+  // Names that differ only in case are one group, as they are one name to the filters.
+  const [key, label] = g.byTime ? [g.sql, "g"] : [`upper(${g.sql})`, "label"];
   const { table, results } = await store.ask(def.spec.name, (t) => {
     const { where, values } = whereOf(def, t, r.criteria);
     return [
       { sql: `select ${r.kind} as kind, count(*) as n, ${r.measures} from ${matching(def, where)} group by 1 order by 1`, values },
-      { sql: `select count(*) k from (select ${g.sql} g from t where ${where} and ${r.only} group by 1)`, values },
+      { sql: `select count(*) k from (select ${key} g from t where ${where} and ${r.only} group by 1)`, values },
       {
         sql:
-          `select coalesce(g::varchar, '') as "group", * exclude (g) from (select ${g.sql} g, ${r.groupMeasures} from ${matching(def, where)} and ${r.only} group by 1) ` +
+          `select coalesce(${label}::varchar, '') as "group", * exclude (g, label) from (select ${key} g, max(${g.sql}) as label, ${r.groupMeasures} from ${matching(def, where)} and ${r.only} group by 1) ` +
           `order by ${g.byTime ? "g nulls last" : `${r.largest}, g nulls last`} limit ${r.pageSize} offset ${offset}`,
         values,
       },
@@ -287,8 +296,8 @@ export async function copyGroups(
 }
 
 /** Whether the copy has a contract with this number, whatever the other filters are. */
-export async function hasContract(store: LocalStore, def: CopyTable, contract_id: string, signal?: AbortSignal): Promise<boolean> {
-  const { results } = await store.ask(def.spec.name, () => [{ sql: "select count(*) n from t where contract_id = $1", values: [contract_id] }], signal);
+export async function hasContract(store: LocalStore, def: CopyTable, number: string, signal?: AbortSignal, column: "contract_id" | "entity_contract_number" = "contract_id"): Promise<boolean> {
+  const { results } = await store.ask(def.spec.name, () => [{ sql: `select count(*) n from t where ${column} = $1`, values: [number] }], signal);
   return Number(results[0][0].n) > 0;
 }
 

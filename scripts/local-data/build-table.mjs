@@ -68,6 +68,12 @@ try {
   const wrong = rules.flatMap((r, i) => (odd[`n${i}`] === "0" ? [] : [`${r.column}: ${odd[`n${i}`]} records, for example ${JSON.stringify(odd[`x${i}`])}`]));
   if (wrong.length) fail(`values this script does not know how to read: ${wrong.join("; ")}`);
 
+  for (const { where, by, mayDiffer } of def.repeats ?? []) {
+    const same = def.columns.filter((k) => !by.includes(k) && !mayDiffer.includes(k)).map((k) => `coalesce("${k}", '')`).join(", ");
+    const [bad] = await all(`select count(*) n, any_value(id) x from (select concat_ws(' ', ${by.map((k) => `"${k}"`).join(", ")}) id from ${from} where ${where} group by ${by.map((k) => `"${k}"`).join(", ")} having count(*) > 1 and count(distinct (${same})) > 1)`);
+    if (bad.n !== "0") fail(`${bad.n} repeated records do not say the same, for example ${bad.x}`);
+  }
+
   const tmp = join(work, "table.parquet");
   await c.run(`copy (select ${Object.entries(def.select).map(([name, sql]) => `${sql} as ${name}`).join(",\n      ")}
     from ${from} order by ${def.order})
@@ -84,7 +90,7 @@ try {
   const rows = b.reduce((n, r) => n + Number(r.n), 0);
   if (rows !== Number(o["expect-rows"])) fail(`${rows} rows; expected ${o["expect-rows"]}`);
   for (const [what, sql] of Object.entries(def.rules ?? {})) {
-    const [{ n }] = await all(`select count(*) n from read_parquet(${q(tmp)}) where ${sql.replaceAll("FILE", q(tmp))}`);
+    const [{ n }] = await all(`select count(*) n from read_parquet(${q(tmp)}) where ${sql}`);
     if (n !== "0") fail(`${n} records break this rule: ${what}`);
   }
   c.closeSync();

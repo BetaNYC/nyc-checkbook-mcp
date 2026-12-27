@@ -16,7 +16,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { build, newDir, removeDir } from "./local-data.mjs";
-import { buildBudgets, buildContracts } from "./local-tables.mjs";
+import { buildBudgets, buildContracts, buildOtherSpending } from "./local-tables.mjs";
 
 export const FIXTURE = new URL("../fixtures/wire.jsonl", import.meta.url);
 export const ENTRY = fileURLToPath(new URL("../../dist/index.js", import.meta.url));
@@ -227,6 +227,7 @@ export async function play(entry = ENTRY, { wide = false } = {}) {
     build(dir);
     buildContracts(dir);
     buildBudgets(dir);
+    buildOtherSpending(dir);
     const runs = RUNS(dir);
     const out = [];
     // A few servers at a time.
