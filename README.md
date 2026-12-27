@@ -26,7 +26,7 @@ Vibe coded with [Claude](https://claude.ai) by [BetaNYC](https://beta.nyc).
 * [Installation](#installation)
 * [Claude Desktop configuration](#claude-desktop-configuration)
 * [Notes from BetaNYC](#notes-from-betanyc)
-* [BetaNYC's copy of the spending data](#betanycs-copy-of-the-spending-data)
+* [BetaNYC's copies of the data](#betanycs-copies-of-the-data)
 * [API notes and limits](#api-notes-and-limits)
 * [Getting help and the upstream project](#getting-help-and-the-upstream-project)
 * [Contributing](#contributing)
@@ -54,7 +54,7 @@ Note that the API is rate-limited to **one request per second**. This server enf
 
 ## What it does
 
-Exposes 13 tools over MCP. One of them, `smart_search`, is off unless the server is started with the environment variable `CHECKBOOK_ENABLE_SMART_SEARCH` set to `1` or `true`. While it is off, it sends nothing and answers that it is disabled, pointing to the structured tools. A server set up with [BetaNYC's copy of the spending data](#betanycs-copy-of-the-spending-data) has one more, `sum_spending`.
+Exposes 13 tools over MCP. One of them, `smart_search`, is off unless the server is started with the environment variable `CHECKBOOK_ENABLE_SMART_SEARCH` set to `1` or `true`. While it is off, it sends nothing and answers that it is disabled, pointing to the structured tools. A server set up with [BetaNYC's copies of the data](#betanycs-copies-of-the-data) has one more, `sum_spending`, and its contracts, budget and revenue tools can count and add up. Contracts can be searched by vendor name, and budget, revenue and spending have NYCHA's too, and spending NYCEDC's.
 
 | Tool | Description |
 |---|---|
@@ -72,11 +72,11 @@ Exposes 13 tools over MCP. One of them, `smart_search`, is off unless the server
 | `about_betanyc` | Who built this server, where to report a bug in this server or ask for a new feature, and BetaNYC's links |
 | `about_data` | Where each kind of data comes from, from [DATA-SOURCES.json](DATA-SOURCES.json): the publisher, whether it is an official record, how current it is, terms and credit line, where to check a figure and where to report an error (filter by topic or tool name) |
 
-Every answer names its source and publisher, links to the Checkbook NYC API page, and gives the time it was fetched (a `source` object and a line after the JSON). An answer from [BetaNYC's copy of the spending data](#betanycs-copy-of-the-spending-data) links to the data feeds page and gives the day of the download instead. `about_data` says BetaNYC modified this data (it turns XML into JSON, asks for fewer fields and trims spaces from values), so that line says so too: "BetaNYC modified this data: … This copy should not be considered the official record. Fetched … Official record: …". Every list says which records it holds, of how many, and which `page` to ask for next (a `showing` sentence).
+Every answer names its source and publisher, links to the Checkbook NYC API page, and gives the time it was fetched (a `source` object and a line after the JSON). An answer from one of [BetaNYC's copies](#betanycs-copies-of-the-data) links to the data feeds page and gives the day of the download instead. `about_data` says BetaNYC modified this data (it turns XML into JSON, asks for fewer fields and trims spaces from values), so that line says so too: "BetaNYC modified this data: … This copy should not be considered the official record. Fetched … Official record: …". Every list says which records it holds, of how many, and which `page` to ask for next (a `showing` sentence).
 
 Every tool only reads data, and says so to your AI app: each declares MCP tool annotations (`readOnlyHint: true`; `openWorldHint: true` on the Checkbook tools, which call the live API).
 
-> **Finding a vendor by name?** The contracts API filters vendors only by `vendor_code` (there is no name lookup). Use `search_spending(payee_name="…")` to find checks paid to a named vendor. Note that many NYC contracts are held by resellers, so a software/product name may not match the contract's own vendor.
+> **Finding a vendor by name?** On a server with BetaNYC's copy of the contracts, use `search_contracts(vendor_name="…")`. Without one: the contracts API filters vendors only by `vendor_code` (there is no name lookup). Use `search_spending(payee_name="…")` to find checks paid to a named vendor. Note that many NYC contracts are held by resellers, so a software/product name may not match the contract's own vendor.
 
 ---
 
@@ -94,8 +94,8 @@ Search registered or pending NYC contracts with structured filters.
 | `category` | string | no | `expense` | `expense`, `revenue`, or `all` |
 | `fiscal_year` | string | no | — | e.g. `"2024"` |
 | `agency_code` | string | no | — | 3-digit code, e.g. `"858"` for OTI/DoITT |
-| `vendor_name` | string | no | — | **Not a supported contracts filter** — the Checkbook API has no vendor-name parameter and no name→code lookup. Supplying it returns actionable guidance (use `vendor_code`, or `search_spending(payee_name=…)` for name search). |
-| `vendor_code` | string | no | — | Vendor ID code (the only vendor filter for contracts) |
+| `vendor_name` | string | no | — | On a server with [BetaNYC's copy](#betanycs-copies-of-the-data): the vendor's name, or part of it. Elsewhere **not a supported contracts filter**: the Checkbook API has no vendor-name parameter and no name→code lookup. Supplying it returns actionable guidance (use `vendor_code`, or `search_spending(payee_name=…)` for name search). |
+| `vendor_code` | string | no | — | Vendor ID code (the live API's only vendor filter for contracts) |
 | `contract_id` | string | no | — | e.g. `"CT185820201424467"` |
 | `amount_min` | number | no | — | Minimum current contract amount |
 | `amount_max` | number | no | — | Maximum current contract amount |
@@ -107,11 +107,16 @@ Search registered or pending NYC contracts with structured filters.
 | `mwbe_category` | string | no | — | M/WBE category code |
 | `industry` | string | no | — | Industry code |
 | `contract_type` | string | no | — | Contract type code |
+| `purpose` | string | no | — | Words in the contract's purpose |
+| `pin` | string | no | — | Contract PIN |
+| `registration_date_from` / `registration_date_to` | string | no | — | YYYY-MM-DD, registered contracts only |
+| `received_date_from` / `received_date_to` | string | no | — | YYYY-MM-DD, pending contracts only |
+| `contract_includes_sub_vendors` | number | no | — | `1` for contracts with sub-vendors, registered contracts only |
 | `include_sub_vendors` | boolean | no | `false` | Append sub-vendor / subcontractor detail columns (`sub_vendor`, `sub_vendor_mwbe_category`, `sub_contract_current_amount`, …) to the response. Registered `expense` or `all` only; ignored for `pending` and for `category="revenue"`, whose domains list no sub-vendor columns. |
 | `page` | number | no | `1` | Pagination |
 | `page_size` | number | no | `50` | Results per page (max 20000) |
 
-**Amounts with `fiscal_year`:** a registered contract's amount and version are the ones in that fiscal year, which can be an older version, while spent to date is not limited to that year. So spending can look higher than the amount (seen 2026-12-23: version 1 at $1.2M beside $2.9M spent; `get_contract` showed version 3 at $2.9M). Such answers carry a `note` saying so. For the latest amount, use `get_contract`.
+**Amounts with `fiscal_year`, from the live API:** a registered contract's amount and version are the ones in that fiscal year, which can be an older version, while spent to date is not limited to that year. So spending can look higher than the amount (seen 2026-12-23: version 1 at $1.2M beside $2.9M spent; `get_contract` showed version 3 at $2.9M). Such answers carry a `note` saying so. For the latest amount, use `get_contract`.
 
 **Known API limitation:** registered `revenue` searches with `fiscal_year` return no rows. Checkbook NYC reports a match count but sends no records, whatever columns are requested (live, 2026-10-16). The tool refuses that combination with an error and guidance, without sending a request. Search without `fiscal_year` and narrow by date range instead.
 
@@ -171,10 +176,10 @@ Search NYC spending records (checks issued to vendors).
 | `spending_category` | string | no | — | `"cc"` Capital Contracts, `"c"` Contracts, `"p"` Payroll, `"o"` Others, `"ta"` Trust & Agency. Omit for total spending. Any other value is refused. |
 | `mwbe_category` | string | no | — | M/WBE category code |
 | `page` | number | no | `1` | Pagination |
-| `page_size` | number | no | `50` | Results per page (max 20000; 1000 from [BetaNYC's copy](#betanycs-copy-of-the-spending-data)) |
+| `page_size` | number | no | `50` | Results per page (max 20000; 1000 from [BetaNYC's copy](#betanycs-copies-of-the-data)) |
 | `live` | boolean | no | — | Only on a server with BetaNYC's copy: `true` asks the live API |
 
-*Either `fiscal_year` or `issue_date_from` is required (enforced).
+*Either `fiscal_year` or `issue_date_from` is required (enforced). On a server with BetaNYC's copies, `entity="nycedc"` and `entity="nycha"` need neither.
 
 The `spending_category` codes are Checkbook NYC's own ([its code list](https://www.checkbooknyc.com/ref_code_list/spending_category), read 2026-12-23). Up to version 1.8.0 the description said `"c"` was capital and `"e"` expense: `"c"` is Contracts, and `"e"` matched nothing, which read as "no spending".
 
@@ -252,7 +257,7 @@ All spending for a specific agency in a fiscal year.
 | `agency_code` | string | yes | — | 3-digit agency code, e.g. `"858"` for OTI |
 | `fiscal_year` | string | yes | — | e.g. `"2025"` |
 | `page` | number | no | `1` | Pagination |
-| `page_size` | number | no | `50` | Results per page (max 20000; 1000 from [BetaNYC's copy](#betanycs-copy-of-the-spending-data)) |
+| `page_size` | number | no | `50` | Results per page (max 20000; 1000 from [BetaNYC's copy](#betanycs-copies-of-the-data)) |
 | `live` | boolean | no | — | Only on a server with BetaNYC's copy: `true` asks the live API |
 
 ```
@@ -294,7 +299,7 @@ Search NYCHA (New York City Housing Authority) contracts (Checkbook domain `Cont
 
 **Results carry a `year` field only when you filter by `fiscal_year`.** The API lists the `year` response column as valid with `fiscal_year` and rejected it on a search without (#40), so it is requested only then. Without `fiscal_year`, results carry no year or fiscal-year field. When the year matters, filter by `fiscal_year`, one call per year, together with another filter. Each record still has its own `start_date`, `end_date`, and `approved_date`.
 
-**Give at least one filter besides `fiscal_year`.** With no filter, or `fiscal_year` alone, Checkbook NYC matches over a million NYCHA records (1,754,779 for FY2025) and sends none of them back, whatever columns are asked for (live, 2026-12-23). The tool refuses those calls with guidance and sends no request. A broad filter, such as a common vendor name, can still hit Checkbook NYC's database time limit, which the server reports as such.
+**When the live API answers, give at least one filter besides `fiscal_year`** (BetaNYC's local copy needs none). With no filter, or `fiscal_year` alone, Checkbook NYC matches over a million NYCHA records (1,754,779 for FY2025) and sends none of them back, whatever columns are asked for (live, 2026-12-23). The tool refuses those calls with guidance and sends no request. A broad filter, such as a common vendor name, can still hit Checkbook NYC's database time limit, which the server reports as such.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -434,9 +439,13 @@ The list is public: [BetaNYC/mcp-notices](https://github.com/BetaNYC/mcp-notices
 
 ---
 
-## BetaNYC's copy of the spending data
+## BetaNYC's copies of the data
 
-A server can answer spending questions from a file instead of the live API. This is **off** unless `CHECKBOOK_LOCAL_DATA_DIR` is set, and nothing in this package downloads the file. When it is off, the only difference is that `about_data` lists the copy as not available on this server. Contracts, budget, revenue and payroll always come from the live API.
+A server can answer spending, contracts, budget and revenue questions from files instead of the live API. This is **off** unless `CHECKBOOK_LOCAL_DATA_DIR` is set, and nothing in this package downloads the files. When it is off, the only difference is that `about_data` lists the copies as not available on this server. Payroll always comes from the live API.
+
+Each table is its own file and works without the others. If one is missing or damaged, its questions go to the live API, and the answers say so. NYCHA's budget and revenue, and NYCEDC's and NYCHA's spending, have no live version in this server, so there you get a plain error.
+
+### Spending
 
 With the file, `search_spending` and `get_agency_spending` answer from it, and one more tool is listed:
 
@@ -455,12 +464,73 @@ What to know about the answers:
 * **Amounts are in whole cents.** `amount_min=99.95` works; `amount_min=99.955` is refused, not rounded, with `live=true` too.
 * **When the server is busy, is still checking the file, or a question is too big, you get a plain error**, not a wrong or empty answer.
 
+### NYCEDC and NYCHA spending
+
+`search_spending` and `sum_spending` take three more inputs, and answer for the Economic Development Corporation and the Housing Authority from their own files:
+
+| Parameter | What it does |
+|---|---|
+| `entity` | `city` (normal), `nycedc` or `nycha`. This server cannot ask the live API for the last two |
+| `payee_match` | `contains` (normal, and safer) or `exact`: the whole payee name, in any case. For all three. One payee can be under several names; each answer lists the names it counted, or the ones an exact match left out |
+| `keyword` | `nycedc` and `nycha` only: words in the expense category (`nycedc`: also the contract's purpose and budget name; `nycha`: also the funding source, responsibility center, program or project) |
+
+* **NYCEDC's payments are in the City's spending too.** Never add the two together. The file has fiscal years, and no dates.
+* **NYCHA's records are lines of an invoice.** `check_amount` is the whole check, repeated on each line; `amount_spent` is the line's own share, and the one added up. Checks that were voided are left out. NYCHA's fiscal year is the calendar year, and `s8` is its Section 8 rent.
+* **Names of people are left out of the NYCHA copy.** Checkbook NYC's file names some, such as tenants in a savings program, children in court settlements and paid workers. BetaNYC's copy names a payee only when it is paid on a contract, when the name ends the way only an organization's does (`INC`, `LLC`, `HOUSING AUTHORITY`), or when it is on a short list of governments, unions and companies. A Section 8 landlord's company is not named when its name could be its owner's: it needs a number or a word such as `REALTY`, and no more than one word that is not a business or place word. The others show as "Name left out by BetaNYC: may be a person". Their money is counted, and no search finds them by name. `N/A` and `N/A(Privacy/Security)` are different: Checkbook NYC itself does not give those names. What each purchase was for and invoice numbers are left out too.
+
+### Contracts
+
+With the files, `search_contracts`, `get_contract`, `search_nycha_contracts` and `search_nycedc_contracts` answer from them, and take a few more inputs:
+
+| Parameter | Tools | What it does |
+|---|---|---|
+| `vendor_name` | the three searches | Part of the vendor's name, in any case. The live contracts API has nothing like it for City contracts |
+| `vendor_match` | the three searches | `contains` (normal, and safer) or `exact`: the whole name, in any case. One vendor can be under several names, such as with and without `INC.`; when a search joins more than one name, the answer lists them (at most 10), and an exact match lists the names it left out |
+| `group_by` | the three searches | Counts and adds up instead of listing: by `vendor`, `agency`, `award_method`, `fiscal_year` and more. `page_size` is then how many groups |
+| `records` | `search_contracts` | `contracts` (normal), `delivery_orders` or `sub_vendors` |
+| `records` | `search_nycha_contracts` | `contracts` (normal), `releases` or `lines` |
+| `parent_contract_id` | `search_contracts` | The orders under a master agreement |
+| `live` | all four | `true` asks the live API |
+
+What to know about the answers:
+
+* **Each contract is counted once.** The live API counts versions of a contract, so its totals are higher.
+* **Repeats are left out.** The download has about 1,900 subcontracts more than once, the same but for the M/WBE category. Each is counted once, with all its categories, and a search for one category finds it. A pending contract can have several versions: it is counted once, and its latest version that matches is added up.
+* **Kinds of record are never added together.** `counts` lists contracts, master agreements and the orders under them apart. A master agreement's amount is a ceiling, and what was spent on it is mostly the same money as on the orders under it, though the two can differ. Other kinds that match are named in `also_match_but_not_counted`: 5.6 million delivery orders, sub-vendor records, revenue contracts.
+* **The file has no year.** `fiscal_year` is BetaNYC's own reading, and each answer says so: for the City, contracts registered from July 1 to June 30; for NYCHA, the calendar year of the approval (or of the start, where there is no approval date); for NYCEDC, contracts that start in the City's fiscal year. `live=true` gives Checkbook NYC's own list.
+* **Days from start to registration** are given for each City contract that has both dates, with the middle value (the median) for the ones that match.
+* **NYCEDC contracts are nearly all orders under a master agreement**; the few master agreements are counted apart. **Their amounts are not added up**, because each line of a contract carries amounts for about the whole contract.
+* **Codes or names.** Award methods, contract types, industries, agencies and M/WBE categories can be a code or the name the records show. NYCHA's can only be names. A code of three characters or more always has a digit here: `RFP` is taken for a name. Vendor codes are not in the files, so a search with one goes to the live API.
+* **A contract the copy does not have** is looked up in the live API.
+* **Notes on NYCHA purchase orders are left out**, because some name a tenant or a worker. Agreements keep their titles, without most staff names, email addresses and phone numbers, and lines keep their item descriptions.
+* **Some NYCHA orders' lines do not add up to the order.** With `records="lines"`, the sums leave out the lines of those orders, and `lines_left_out_of_current_amount` and `lines_left_out_of_invoiced_amount` say how many. Each line listed says `current_amount_adds_up` and `invoiced_amount_adds_up`.
+* **A name match is not proof** that two records are the same company or group.
+
+### Budget and revenue
+
+With the files, `search_budget` and `search_revenue` answer from them, with totals for the records that match, and take a few more inputs:
+
+| Parameter | What it does |
+|---|---|
+| `entity` | `city` (normal) or `nycha`, the Housing Authority. This server asks the live API only for the City's |
+| `keyword` | Words in the names: department, budget name, expense category, or revenue category, class or source |
+| `group_by` | Totals by year, agency, department, category and more, instead of records. `page_size` is then how many groups |
+| `live` | `true` asks the live API |
+
+What to know about the answers:
+
+* **City revenue: only `recognized` is added up.** Each record is one amount. Its adopted and modified budgets are the whole revenue line's, repeated on each record or left blank. Adding those up would count the same budget thousands of times.
+* **Two years for revenue.** `budget_fiscal_year` is the year the money was budgeted for, `fiscal_year` the year it was recorded. They give different totals. The files start with budget year 2011, so a total by the year recorded leaves out amounts for older budget years, which changes 2011 by billions. Use `budget_fiscal_year` for whole years.
+* **City budget totals include money that moves between agencies**, so they are higher than the City's own budget total.
+* **NYCHA's expense budget amounts, adopted and modified, are all 0 from 2024 on** in Checkbook NYC's own file. What NYCHA spent is there. Its revenue has only the budget year. NYCHA's fiscal year is the calendar year.
+* **Names, not codes.** Agencies can be a code or a name. Departments and revenue categories, classes and sources are names in the files; a search with a code goes to the live API. A name is never sent there as a code.
+
 ### Settings
 
 | Variable | Normal | What it does |
 |---|---|---|
 | `CHECKBOOK_LOCAL_DATA_DIR` | not set | The folder with the data. The server only reads it |
-| `CHECKBOOK_LOCAL_MEMORY` | `128MB` | The query engine's memory limit. The whole process needs more: in a test with 40 questions at once it peaked about 120 to 155 MB above a server without the copy for sums and normal pages, and about 320 MB above for 1,000-record pages |
+| `CHECKBOOK_LOCAL_MEMORY` | `128MB` | The query engine's memory limit. The whole process needs more: in a test with 40 questions at once it peaked about 120 to 155 MB above a server without the copy for sums and normal pages, and about 320 MB above for 1,000-record pages. All the files share this one limit: with every table, 30 mixed questions at once peaked no higher |
 | `CHECKBOOK_LOCAL_THREADS` | `1` | Threads for one question |
 
 The query engine, [DuckDB](https://duckdb.org/), is not installed with this package. Install both together, in a folder of your own:
@@ -478,11 +548,11 @@ npm install @duckdb/node-api@2.0.1-r.2
 
 Do not install the engine inside the package's own folder with `--omit=dev`: npm leaves it out and does not say so.
 
-If the server cannot use the copy, it says why in its log (stderr): the engine is missing, there is no file, or the file does not match its checksum. It checks when it starts, and again when spending questions come in, and writes each reason once. People who ask see only that the copy is not available.
+If the server cannot use the copy, it says why in its log (stderr): the engine is missing, there is no file, or the file does not match its checksum. It checks when it starts, and again when questions come in, and writes each reason once. People who ask see only that the copy is not available.
 
 Two questions run at a time; up to 40 wait, at most 20 seconds each. A big question can use up to 256 MB in the system's temporary folder while it runs.
 
-### Building and replacing the file
+### Building and replacing the files
 
 From a clone of this repository, after `npm install`:
 
@@ -492,7 +562,15 @@ node scripts/local-data/build-spending.mjs --input spending.parquet --out DATA_D
 
 The input is Checkbook NYC's own [spending download](https://www.checkbooknyc.com/data-feeds), as CSV or Parquet. `--downloads` is how many downloads were joined to make it: 1 for a plain download. The script first checks every amount, date, year and category as Checkbook NYC wrote it, and stops at one it cannot read exactly. Then it checks the copy's records and dollars against the input, writes `DATA_DIR/spending/spending-<date>-<hash>.parquet`, and only then points `DATA_DIR/spending/current.json` at it. A running server notices within about five minutes of use, checks the new file in full, and switches without a restart. If the check fails it keeps the file it has. Point `CHECKBOOK_LOCAL_DATA_DIR` at the folder itself: if it is a link, moving the link has no effect until a restart. Never edit a data file in place: the server refuses a file that changed after it was checked. Leave the older file in place for a while, for questions still running.
 
-The script stops at an agency name it does not know. Add the name to `scripts/local-data/agency-codes.json`: under its code if you can confirm it, otherwise under `unresolved`.
+The other files come from the same page, with every column. Unzip the download first:
+
+```bash
+node scripts/local-data/build-table.mjs --table contracts --input 'download/*.csv' --out DATA_DIR --data-date 2026-12-26 --expect-rows 5943769
+```
+
+`--table` is `contracts` (registered City contracts), `contracts-pending`, `contracts-nycedc`, `contracts-nycha`, `budget`, `budget-nycha`, `revenue`, `revenue-nycha`, `spending-nycedc` or `spending-nycha`. Budget, revenue and NYCHA spending come as one download per year: repeat `--input` or use a glob, and give their number as `--downloads`. `--expect-rows` is the count the site gave for the download. The script stops at a value, a category or a column it does not know, and checks the rows and every amount column, by kind of record, against the download.
+
+The spending script stops at an agency name it does not know. Add the name to `scripts/local-data/agency-codes.json`: under its code if you can confirm it, otherwise under `unresolved`. The budget and revenue tables stop the same way: add the spelling to `agency-codes.json`, or to `NO_CODE` in `scripts/local-data/tables.mjs` if it has no code.
 
 ---
 
@@ -609,8 +687,8 @@ Text several tools share (agency code examples, the fiscal year, vendor names, c
 
 - `src/index.ts` starts the server and registers tools
 - `src/checkbook.ts` holds the API client, request pacing, XML construction, and response parsing
-- `src/tools.ts` holds tool definitions, schemas, and criteria mapping
-- `src/local-store.ts` opens BetaNYC's local copy of a table, by name, and runs questions on it within fixed limits; `src/local-spending.ts` is the spending table: its filters and sums
+- `src/tools.ts` defines the tools and answers every call; `src/schemas.ts` has the inputs they share, `src/requests.ts` the criteria and columns sent to the API, `src/answers.ts` the source, link and date on every answer and the words of errors, and `src/copy-answers.ts` the answers from the local copies
+- `src/local-store.ts` opens BetaNYC's local copy of a table, by name, and runs questions on it within fixed limits; `src/local-spending.ts` is the spending table, `src/local-contracts.ts` the contracts tables, `src/local-budget.ts` budget and revenue, `src/local-other-spending.ts` NYCEDC and NYCHA spending, and `src/local-tables.ts` what tables other than spending share
 - `src/betanyc.ts` adds `whats_changed`, `about_betanyc` and `about_data`, the three tools BetaNYC adds to each of its MCP servers, from `src/betanyc-tools.ts`. That file, `scripts/whats_changed.py`, `scripts/tests/catalog_validate.py` and `scripts/mcp_shared/` are copies of shared files in BetaNYC's workspace: never edit them here
 - `DATA-SOURCES.json` says where each kind of data comes from; `about_data` answers from it. `data.json` is generated from it with `python3 scripts/whats_changed.py about-data catalog DATA-SOURCES.json`: never edit it by hand
 

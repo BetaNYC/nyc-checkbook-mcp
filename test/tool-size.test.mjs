@@ -14,6 +14,8 @@
 // 2026-12-23, test bench fixes: spending_category lists Checkbook NYC's real codes (an enum),
 // and search_nycha_contracts says fiscal_year alone is refused; 24,042 characters, budget
 // raised from 24,000 to 24,100 (both are must-have hints on the tool itself).
+// 2026-12-27, #77: about_data lists four more topics, one per local copy; 24,157 characters, budget
+// raised from 24,100 to 24,300. #80: four more; #81: two more; 24,267 characters, 24,500.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -23,7 +25,7 @@ import { registerTools } from "../dist/tools.js";
 import { SERVER_INSTRUCTIONS } from "../dist/betanyc.js";
 import { toolListSize } from "../dist/betanyc-tools.js";
 
-const BUDGET_CHARS = 24_100;
+const BUDGET_CHARS = 24_500;
 
 test("tools/list plus server instructions stay within the size budget", async () => {
   const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });

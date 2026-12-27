@@ -1,0 +1,526 @@
+/**
+ * What the server sends Checkbook NYC's API: the criteria and columns of each kind of search, and the
+ * search itself. src/checkbook.ts does the sending.
+ */
+
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { callCheckbookApi, DEFAULT_COLUMNS, MAX_RECORDS_PER_CALL, type Criteria, type DataDomain } from "./checkbook.js";
+import { textResult, showing } from "./answers.js";
+
+// ─── Criteria construction ───────────────────────────────────────────────────
+
+/** Map of input field name → API criteria name, applied for truthy values. */
+export function valueCriteria(
+  input: Record<string, unknown>,
+  map: Record<string, string>
+): Criteria[] {
+  const out: Criteria[] = [];
+  for (const [key, name] of Object.entries(map)) {
+    const v = input[key];
+    if (v !== undefined && v !== "") {
+      out.push({ name, type: "value", value: String(v) });
+    }
+  }
+  return out;
+}
+
+/** Build a range criterion if either bound is provided; missing bounds get defaults. */
+export function rangeCriterion(
+  name: string,
+  start: string | number | undefined,
+  end: string | number | undefined,
+  defaultStart: string,
+  defaultEnd: string
+): Criteria | undefined {
+  const s = start === undefined || start === "" ? undefined : String(start);
+  const e = end === undefined || end === "" ? undefined : String(end);
+  if (s === undefined && e === undefined) return undefined;
+  return { name, type: "range", start: s ?? defaultStart, end: e ?? defaultEnd };
+}
+
+// ─── Shared search runner ────────────────────────────────────────────────────
+
+
+/** Rows get_contract asks for (one per contract version or line). */
+export const GET_CONTRACT_MAX = 10;
+
+
+export async function runSearch(
+  tool: string,
+  domain: DataDomain,
+  columns: string[],
+  criteria: Criteria[],
+  page: number,
+  page_size: number,
+  extra?: Record<string, unknown>,
+  canceled?: AbortSignal,
+  /** A change to each record, and what the answer says of it. */
+  edit?: { row: (record: Record<string, unknown>) => Record<string, unknown>; says: string }
+): Promise<CallToolResult> {
+  // The API accepts up to 20,000 records per call (confirmed by the
+  // Comptroller's office, 2026-07-28). We previously clamped to 1,000, which
+  // silently capped anyone asking for more and wasted the 1 req/sec budget by
+  // forcing extra calls. Same bug class as New-York-City-Budget#42.
+  const pageSize = Math.min(page_size, MAX_RECORDS_PER_CALL);
+  const result = await callCheckbookApi({
+    type_of_data: domain,
+    records_from: (page - 1) * pageSize + 1,
+    max_records: pageSize,
+    criteria,
+    response_columns: columns,
+  }, canceled);
+
+  // No `error` field here: callCheckbookApi THROWS on any upstream failure
+  // (issue #21), which guard() turns into an isError result. So total_records is
+  // only ever reported for a genuine success — a real 0 means "no matching
+  // records", never "the request failed".
+  return textResult(tool, {
+    ...extra,
+    total_records: result.total_records,
+    page,
+    page_size: pageSize,
+    has_more: result.total_records > page * pageSize,
+    showing: showing(result.total_records, page, pageSize, result.records.length),
+    records: edit ? result.records.map(edit.row) : result.records,
+  }, undefined, edit?.says);
+}
+
+// ─── Contracts criteria (exported for tests) ─────────────────────────────────
+
+// Request-parameter names accepted by the citywide Registered Contracts domain.
+// Transcribed from the CheckbookNYC API config requestParameters for
+// contracts_active_expense / contracts_active_expense_all_years
+// (NYCComptroller/Checkbook, source/.../checkbook_api/src/config/contracts.json)
+// and corroborated by the live API's own valid-values error (issue #16,
+// 2026-07-16). CRITICAL: there is NO vendor-*name* request parameter — the
+// domain filters vendors only by "vendor_code". "prime_vendor" /
+// "associated_prime_vendor" are internal column mappings, NOT accepted filters,
+// so vendor_name must not be mapped to a request criterion here. Vendor-name
+// lookups are handled explicitly in the search_contracts handler.
+const CONTRACT_VALUE_FIELDS: Record<string, string> = {
+  fiscal_year: "fiscal_year",
+  agency_code: "agency_code",
+  vendor_code: "vendor_code",
+  contract_id: "contract_id",
+  award_method: "award_method",
+  mwbe_category: "mwbe_category",
+  industry: "industry",
+  contract_type: "contract_type",
+};
+
+/**
+ * Guidance returned when a caller filters contracts by vendor *name*.
+ *
+ * The Checkbook NYC contracts XML API has no vendor-name request parameter and
+ * no vendor-directory domain to resolve a name → vendor_code (verified against
+ * the API config: only budget/contracts/payroll/revenue/spending domains
+ * exist). Rather than silently drop the filter (which would return unrelated
+ * contracts) or send an invalid param (which yields an opaque 1101 error), the
+ * handler stops and explains the supported paths.
+ */
+/**
+ * Registered revenue + fiscal_year is a known upstream defect (#42): the API
+ * reports a match count (399 for FY2025) and returns no rows for ANY response
+ * column set, contract_id alone included (live, 2026-10-16). search_contracts
+ * refuses that shape before sending a request, rather than spending one from
+ * the 1 req/sec budget on a reply that can only be the silent-empty error.
+ */
+export const REVENUE_FISCAL_YEAR_UNSUPPORTED_MESSAGE =
+  "search_contracts cannot search registered revenue contracts by fiscal_year: " +
+  "this is a known Checkbook NYC API limitation (#42). The API reports a match " +
+  "count for that shape but returns no records, whatever columns are requested. " +
+  "Omit fiscal_year and filter by date range instead (start_date_from/_to, " +
+  "end_date_from/_to, or registration_date_from/_to). No request was sent.";
+
+/** True for the shape REVENUE_FISCAL_YEAR_UNSUPPORTED_MESSAGE refuses, judged from the criteria to be sent. */
+export function isRegisteredRevenueFiscalYear(criteria: Criteria[]): boolean {
+  return (
+    (criterionValue(criteria, "status") ?? "registered") === "registered" &&
+    criterionValue(criteria, "category") === "revenue" &&
+    sendsFiscalYear(criteria)
+  );
+}
+
+export const VENDOR_NAME_UNSUPPORTED_MESSAGE =
+  "search_contracts cannot filter by vendor name: the Checkbook NYC contracts " +
+  "API filters vendors only by 'vendor_code', and offers no name→code lookup. " +
+  "Options: (1) pass vendor_code if you know it; (2) use search_spending with " +
+  "payee_name to find checks paid to a vendor by name, then read the contract " +
+  "ID from those results and pass it to search_contracts(contract_id) or " +
+  "get_contract.";
+
+export interface ContractsSearchInput {
+  status: "registered" | "pending";
+  category: "expense" | "revenue" | "all";
+  fiscal_year?: string;
+  agency_code?: string;
+  vendor_name?: string;
+  vendor_code?: string;
+  contract_id?: string;
+  amount_min?: number;
+  amount_max?: number;
+  start_date_from?: string;
+  start_date_to?: string;
+  end_date_from?: string;
+  end_date_to?: string;
+  award_method?: string;
+  mwbe_category?: string;
+  industry?: string;
+  contract_type?: string;
+  // ── Contract filters, live-verified 2026-07-28 (issues #6/#8/#10) ───────────
+  // All five live-verified against the API on 2026-07-28 (see CHANGELOG 1.6.0);
+  // the CHECKBOOK_ENABLE_UNVERIFIED_CONTRACT_FILTERS gate they sat behind is gone.
+  purpose?: string;
+  pin?: string;
+  registration_date_from?: string; // registered-only
+  registration_date_to?: string; // registered-only
+  contract_includes_sub_vendors?: number; // registered-only, integer flag (1 = has sub-vendors)
+  received_date_from?: string; // pending-only
+  received_date_to?: string; // pending-only
+  include_sub_vendors?: boolean;
+}
+
+// Sub-vendor / subcontractor response columns (issue #8), LIVE-VERIFIED against
+// the API on 2026-07-31. Opt-in only: appended when include_sub_vendors is set on
+// a registered-contracts search. These use the registered/expense column-token
+// naming, so they are not applied to the pending column set (which uses a
+// different token scheme).
+//
+// The oracle here is the live API's own "Valid values are ..." list, NOT
+// https://www.checkbooknyc.com/contract-api. The published docs list
+// `sub_contract_registration_date`, which the live API rejects with error 1106 on
+// BOTH registered/expense domain variants (fiscal-year-scoped and "All Years").
+// Because one invalid column fails the whole request, that single token made
+// every include_sub_vendors=true search error out in v1.2.0–v1.6.0. Same class of
+// docs-vs-live defect as `year` in #16 — see the exclusion test in tools.test.mjs.
+//
+// This is now the complete set: all 13 sub_* tokens the live domain accepts.
+export const SUB_VENDOR_COLUMNS: string[] = [
+  "sub_vendor",
+  "sub_vendor_mwbe_category",
+  "sub_contract_purpose",
+  "sub_contract_status",
+  "sub_contract_current_amount",
+  "sub_contract_original_amount",
+  "sub_vendor_paid_to_date",
+  "sub_contract_industry",
+  "sub_contract_start_date",
+  "sub_contract_end_date",
+  "sub_contract_reference_id",
+  "sub_woman_owned_business",
+  "sub_emerging_business",
+];
+
+function criterionValue(criteria: Criteria[], name: string): string | undefined {
+  return criteria.find((x) => x.name === name)?.value;
+}
+
+/**
+ * Select the response columns for a citywide Contracts call (search_contracts,
+ * get_contract), given the criteria it sends (issue #42).
+ *
+ * The live API resolves a different domain per (status, category), and the
+ * column vocabularies differ (probe 2026-10-16):
+ *
+ *   registered + expense | all  -> DEFAULT_COLUMNS.Contracts (prime_contract_*)
+ *   registered + revenue        -> DEFAULT_COLUMNS.Contracts_revenue
+ *   pending + any category      -> DEFAULT_COLUMNS.Contracts_pending
+ *
+ * fiscal_year does not change the selection: for every shape, each chosen
+ * column is in the live list both with and without fiscal_year.
+ *
+ * Sub-vendor columns are appended only for registered expense/all when
+ * include_sub_vendors is requested. The pending and registered/revenue domains
+ * list no sub_* columns, so the flag is ignored there.
+ *
+ * Decided from the built criteria, not the tool input, so what is decided
+ * matches what is sent. A missing status/category means the tools' defaults
+ * (registered, expense).
+ */
+export function contractsColumns(criteria: Criteria[], includeSubVendors = false): string[] {
+  const status = criterionValue(criteria, "status") ?? "registered";
+  const category = criterionValue(criteria, "category") ?? "expense";
+  if (status === "pending") return DEFAULT_COLUMNS["Contracts_pending"];
+  if (category === "revenue") return DEFAULT_COLUMNS["Contracts_revenue"];
+  const base = DEFAULT_COLUMNS["Contracts"];
+  return includeSubVendors ? [...base, ...SUB_VENDOR_COLUMNS] : base;
+}
+
+// ─── Call-shape-dependent columns (issue #40) ────────────────────────────────
+// The live API resolves a different column vocabulary for the same type_of_data
+// depending on whether fiscal_year is among the criteria sent. These columns are
+// valid in one shape only, so they are added for that shape and never otherwise.
+// Source: the live API's own valid-values lists, never the published config
+// (which lists NYCHA `year` only in its fiscal-year block, matching the API, but
+// lists OGE `apt_pin` in both blocks, which the API does not). Checked by scripts/check-default-columns.mjs
+// against the probe variant for each shape.
+
+/**
+ * Contracts_NYCHA columns valid only WITH fiscal_year. Listed by the live
+ * 'Contracts_nycha' domain when fiscal_year is sent (probe 2026-10-16); rejected
+ * with 1106 on a vendor_name-only search (2026-10-15).
+ */
+export const NYCHA_FISCAL_YEAR_COLUMNS: string[] = ["year"];
+
+/**
+ * Contracts_OGE columns valid only WITHOUT fiscal_year. Listed by
+ * 'Registered Contracts_oge(expense) All Years' (probe 2026-10-16); rejected with
+ * 1106 by 'Registered Contracts_oge(expense)' on a fiscal_year search (2026-10-15).
+ */
+export const OGE_ALL_YEARS_COLUMNS: string[] = ["apt_pin"];
+
+export function sendsFiscalYear(criteria: Criteria[]): boolean {
+  return criteria.some((c) => c.name === "fiscal_year");
+}
+
+/** A NYCHA contracts search with no filter, or fiscal_year alone, matches over a million rows
+ * (1,754,779 for FY2025; 6,799,087 with no filter) and Checkbook NYC returns none of them, a
+ * silent empty (test bench, 2026-12-23; seen again live the same day with one response column,
+ * so no column is the cause). Refused before any request. */
+export function nychaTooBroad(criteria: Criteria[]): boolean {
+  return criteria.every((c) => c.name === "fiscal_year");
+}
+export const NYCHA_TOO_BROAD_RULE =
+  "fiscal_year alone (or no filter) is refused: Checkbook NYC sends no rows for it.";
+export const NYCHA_TOO_BROAD_MESSAGE =
+  "search_nycha_contracts needs at least one filter besides fiscal_year. With no filter, or fiscal_year alone, " +
+  "Checkbook NYC matches over a million NYCHA records and returns none of them, so nothing was sent. " +
+  "Add contract_id, pin, vendor_code, vendor_name, or another filter (and fiscal_year if the year matters). " +
+  "A broad filter can still hit Checkbook NYC's database time limit.";
+
+/** With fiscal_year, a registered contract's amount and version are the ones in that fiscal year,
+ * which can be an older version, while spent-to-date is not limited to that year (test bench,
+ * 2026-12-23: version 1 at $1.2M beside $2.9M spent; get_contract showed version 3 at $2.9M). */
+export const FISCAL_YEAR_AMOUNTS_NOTE =
+  "With fiscal_year, each contract's amount and version are the ones in that fiscal year, which can be an older version. " +
+  "Spent to date is not limited to that year, so it can be more than the amount shown. For the latest amount, use get_contract.";
+
+/** The names of staff in NYCHA's titles, taken out in this order: the same list as TITLE_NAMES in scripts/local-data/tables.mjs. */
+const NAME_WORD = "[A-Za-z][A-Za-z'’.-]*";
+/** After a request number, words that are work and not a name ("#TECHNI002373-Boiler Welding"): kept when every word is one of these. */
+const WORK = [
+  "SP", "Dem", "GSD", "Man", "Boro", "Planning", "Capital", "Fund", "Funded-Lead", "DCAS", "DOITT", "DOIIT", "MSA", "ATT", "Manhattan", "Brooklyn", "Bronx", "Queens", "Backdrop", "Agreement", "Contract", "Single", "Source",
+  "Boiler", "Welding", "General", "Service", "Services", "Unarmed", "Uniform", "Security", "Cablevision", "Internet", "Circuits", "Elevator", "Roof", "Roofing", "Plumbing", "Heating", "Electrical", "Asbestos", "Painting", "Cleaning",
+  "Repair", "Repairs", "Replacement", "Installation", "Maintenance", "Inspection", "Testing", "Training", "Consulting", "Equipment", "Supplies", "Software", "Hardware", "Emergency", "Citywide",
+].flatMap((w) => [w, w.toUpperCase()]).join("|");
+export const TITLE_NAMES: readonly (readonly [string, string])[] = [
+  [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*[^A-Za-z0-9]{1,6})((${WORK})( (${WORK})){0,2}[.]? *([)/&,;]|$))`, "$10\u0001$2"],
+  [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*)([^A-Za-z0-9]{1,6})${NAME_WORD}( ${NAME_WORD}){0,2} *([)/&,;]|$)`, "$1$2[name left out]$4"],
+  ["0\u0001", ""],
+  ["( [-–] *)[A-Z][a-z]+ [A-Z][.] [A-Z][a-z]+$", "$1[name left out]"],
+  ["\\b([A-Z])[.]( ?)(Brighton|BRIGHTON|Jamaica|JAMAICA|Garvey|GARVEY|River|RIVER|Tremont|TREMONT|Robinson|ROBINSON|Hook|HOOK|Hood|Floor|Duty|Exhaust|THOMPSON|Ops|Office|COP|BK)\\b", "$1\u0001$2$3"],
+  ["(^|[^A-Za-z.&'’])[A-Z][.] ?([A-Z]['’])?[A-Z][A-Za-z'’]+(-[A-Z][a-z]+)?", "$1[name left out]"],
+  ["\u0001", "."],
+];
+/** NYCHA's notes on purchase orders can name a tenant. The copy's file leaves them out, and the email addresses, phone
+ * numbers and people in the titles of agreements (nychaPurpose in scripts/local-data/tables.mjs): the same rule here. */
+export function withoutPrivateNotes(record: Record<string, unknown>): Record<string, unknown> {
+  if (record.contract_type) record = { ...record, contract_type: String(record.contract_type).replace(/[ ?]*created at the request of .*$/i, "") };
+  if (!record.purpose) return record;
+  // On the title as it came, as in the build: the names rule can take out the very word that says to blank it.
+  const title = /^(BLANKET|PLANNED) AGREEMENT$/i.test(String(record.purchase_order_type ?? "")) && !/RELOCATION SERVICES DEP|\bATTN\b|\bM(R|S|RS)[.] /i.test(String(record.purpose));
+  const purpose = TITLE_NAMES.reduce((t, [from, to]) => t.replace(new RegExp(from, "g"), to), String(record.purpose));
+  return {
+    ...record,
+    purpose: title
+      ? purpose.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+[.][A-Za-z0-9.-]+/g, "[email left out]").replace(/[(][0-9]{3}[)][-. ]*[0-9]{3}[-. ]?[0-9]{4}|\b[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}\b/g, "[phone left out]")
+      : "",
+  };
+}
+export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too.";
+
+/** Response columns for a NYCHA contracts search, given the criteria it sends. */
+export function nychaContractsColumns(criteria: Criteria[]): string[] {
+  const base = DEFAULT_COLUMNS["Contracts_NYCHA"];
+  return sendsFiscalYear(criteria) ? [...base, ...NYCHA_FISCAL_YEAR_COLUMNS] : base;
+}
+
+/** Response columns for an NYCEDC/OGE contracts search, given the criteria it sends. */
+export function nycedcContractsColumns(criteria: Criteria[]): string[] {
+  const base = DEFAULT_COLUMNS["Contracts_OGE"];
+  return sendsFiscalYear(criteria) ? base : [...base, ...OGE_ALL_YEARS_COLUMNS];
+}
+
+export function contractsCriteria(input: ContractsSearchInput): Criteria[] {
+  const criteria: Criteria[] = [
+    { name: "status", type: "value", value: input.status },
+    { name: "category", type: "value", value: input.category },
+    ...valueCriteria(input as unknown as Record<string, unknown>, CONTRACT_VALUE_FIELDS),
+  ];
+  for (const range of [
+    rangeCriterion("current_amount", input.amount_min, input.amount_max, "0", "99999999999"),
+    rangeCriterion("start_date", input.start_date_from, input.start_date_to, "1990-01-01", "2099-12-31"),
+    rangeCriterion("end_date", input.end_date_from, input.end_date_to, "1990-01-01", "2099-12-31"),
+  ]) {
+    if (range) criteria.push(range);
+  }
+
+  // ── Contract filters, live-verified 2026-07-28 (issues #6/#8/#10) ───────────
+  // Originally transcribed from the CheckbookNYC open-source API config and shipped
+  // disabled, because #17 (v1.3.1) proved that same config does NOT match the live
+  // contracts domain. All five have now been checked against the live API and the
+  // gate is gone. Method: send a deliberately invalid criteria name and read the
+  // API's own "Valid values are ..." list, then confirm each filter actually
+  // narrows a known baseline (an accepted-but-ignored filter returns the baseline
+  // count unchanged — the silent-drop failure this guards against).
+  //
+  // The API's valid-parameter lists also confirm the status gating below:
+  //   registered: ... registration_date, purpose, pin, contract_includes_sub_vendors
+  //   pending:    ... received_date,     purpose, pin
+  // `received_date` had the weakest prior evidence (#17 never exercised the pending
+  // domain) and is valid there.
+  //
+  // contractsCriteria stays a pure builder (used by unit tests and by the handler
+  // only after the gate passes); the gate lives in the search_contracts handler.
+  if (input.purpose !== undefined && input.purpose !== "") {
+    criteria.push({ name: "purpose", type: "value", value: String(input.purpose) });
+  }
+  if (input.pin !== undefined && input.pin !== "") {
+    criteria.push({ name: "pin", type: "value", value: String(input.pin) });
+  }
+  // Status-conditional: registered and pending configs expose different date/status
+  // params. Sending a param to the config that does not declare it is rejected, so
+  // each is gated to the status whose config declares it (matches the OGE/NYCHA
+  // pattern already in this file).
+  if (input.status === "registered") {
+    const regDate = rangeCriterion(
+      "registration_date",
+      input.registration_date_from,
+      input.registration_date_to,
+      "1990-01-01",
+      "2099-12-31"
+    );
+    if (regDate) criteria.push(regDate);
+
+    // issue #8 — sub-vendor flag. Live-verified 2026-07-28: this is an INTEGER,
+    // not the 2-character status code the Comptroller's open-source config implied.
+    // 1 returned 3,246 of 19,139 registered/expense FY2025; 0 returned 0. A
+    // non-numeric value is rejected with "is not of data type integer", delivered
+    // as HTTP 200 with a plain-text body that parses as an empty response.
+    if (input.contract_includes_sub_vendors !== undefined) {
+      criteria.push({
+        name: "contract_includes_sub_vendors",
+        type: "value",
+        value: String(input.contract_includes_sub_vendors),
+      });
+    }
+  } else if (input.status === "pending") {
+    // issue #10 — received_date is a pending-contract concept only; registered
+    // contracts use registration_date instead. WEAKEST footing: not in #17's set.
+    const recDate = rangeCriterion(
+      "received_date",
+      input.received_date_from,
+      input.received_date_to,
+      "1990-01-01",
+      "2099-12-31"
+    );
+    if (recDate) criteria.push(recDate);
+  }
+
+  return criteria;
+}
+
+// ─── NYCEDC (OGE) + NYCHA contracts (issue #7) ───────────────────────────────
+// Criteria names and defaults transcribed verbatim from the CheckbookNYC API
+// config (checkbook_api/src/config/contracts_oge.json and contracts_nycha.json,
+// searchCriteriaMap / requestParameters) — 2026-07-09. These entities use
+// distinct request-criteria names and response columns from citywide Contracts,
+// so they get purpose-built tools rather than an overloaded search_contracts.
+
+export interface NycedcContractsInput {
+  fiscal_year?: string;
+  vendor_name?: string;
+  contract_id?: string;
+  entity_contract_number?: string;
+  other_government_entities_code?: string;
+  award_method?: string;
+  expense_category?: string;
+  budget_name?: string;
+  commodity_line?: string;
+  pin?: string;
+  amount_min?: number;
+  amount_max?: number;
+  start_date_from?: string;
+  start_date_to?: string;
+  end_date_from?: string;
+  end_date_to?: string;
+}
+
+// The OGE contracts config's requiredCriteria: status=registered, category=expense.
+export function nycedcContractsCriteria(input: NycedcContractsInput): Criteria[] {
+  const criteria: Criteria[] = [
+    { name: "status", type: "value", value: "registered" },
+    { name: "category", type: "value", value: "expense" },
+    ...valueCriteria(input as unknown as Record<string, unknown>, {
+      fiscal_year: "fiscal_year",
+      vendor_name: "prime_vendor",
+      contract_id: "contract_id",
+      entity_contract_number: "entity_contract_number",
+      other_government_entities_code: "other_government_entities_code",
+      award_method: "award_method",
+      expense_category: "expense_category",
+      budget_name: "budget_name",
+      commodity_line: "commodity_line",
+      pin: "pin",
+    }),
+  ];
+  for (const range of [
+    rangeCriterion("current_amount", input.amount_min, input.amount_max, "0", "99999999999"),
+    rangeCriterion("start_date", input.start_date_from, input.start_date_to, "1990-01-01", "2099-12-31"),
+    rangeCriterion("end_date", input.end_date_from, input.end_date_to, "1990-01-01", "2099-12-31"),
+  ]) {
+    if (range) criteria.push(range);
+  }
+  return criteria;
+}
+
+export interface NychaContractsInput {
+  fiscal_year?: string;
+  vendor_name?: string;
+  vendor_code?: string;
+  contract_id?: string;
+  purchase_order_type?: string;
+  responsibility_center?: string;
+  contract_type?: string;
+  award_method?: string;
+  industry?: string;
+  other_government_entities_code?: string;
+  purpose?: string;
+  pin?: string;
+  amount_min?: number;
+  amount_max?: number;
+  start_date_from?: string;
+  start_date_to?: string;
+  end_date_from?: string;
+  end_date_to?: string;
+  approved_date_from?: string;
+  approved_date_to?: string;
+}
+
+export function nychaContractsCriteria(input: NychaContractsInput): Criteria[] {
+  const criteria: Criteria[] = [
+    ...valueCriteria(input as unknown as Record<string, unknown>, {
+      fiscal_year: "fiscal_year",
+      vendor_name: "vendor_name",
+      vendor_code: "vendor_code",
+      contract_id: "contract_id",
+      purchase_order_type: "purchase_order_type",
+      responsibility_center: "responsibility_center",
+      contract_type: "contract_type",
+      award_method: "award_method",
+      industry: "industry",
+      other_government_entities_code: "other_government_entities_code",
+      purpose: "purpose",
+      pin: "pin",
+    }),
+  ];
+  for (const range of [
+    rangeCriterion("current_amount", input.amount_min, input.amount_max, "0", "99999999999"),
+    rangeCriterion("start_date", input.start_date_from, input.start_date_to, "1990-01-01", "2099-12-31"),
+    rangeCriterion("end_date", input.end_date_from, input.end_date_to, "1990-01-01", "2099-12-31"),
+    rangeCriterion("approved_date", input.approved_date_from, input.approved_date_to, "1990-01-01", "2099-12-31"),
+  ]) {
+    if (range) criteria.push(range);
+  }
+  return criteria;
+}

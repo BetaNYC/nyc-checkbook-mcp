@@ -27,6 +27,8 @@ import {
 const DS_TEXT = readFileSync(new URL("../DATA-SOURCES.json", import.meta.url), "utf8");
 const API_TOPICS = ["spending", "contracts", "budget", "payroll", "revenue", "nycedc-contracts", "nycha-contracts"];
 
+/** The topics about a local copy, each after the live one it stands in for. */
+const COPIES = { spending: ["spending-copy", "nycedc-spending-copy", "nycha-spending-copy"], contracts: ["contracts-copy", "contracts-pending-copy"], "nycedc-contracts": ["nycedc-contracts-copy"], "nycha-contracts": ["nycha-contracts-copy"], budget: ["budget-copy", "nycha-budget-copy"], revenue: ["revenue-copy", "nycha-revenue-copy"] };
 /** Every tool the server can have: sum_spending needs a local spending copy (#32). */
 async function listedToolNames() {
   const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
@@ -59,7 +61,7 @@ test("every tool says where its data comes from, so a new tool cannot ship unexp
 test("every source names its source, publisher, link and whether it is official", () => {
   const r = ask({});
   assert.notEqual(r.isError, true);
-  assert.deepEqual(r.structuredContent.topics, ["spending", "spending-copy", ...API_TOPICS.slice(1), "smart-search"]);
+  assert.deepEqual(r.structuredContent.topics, API_TOPICS.flatMap((t) => [t, ...(COPIES[t] ?? [])]).concat("smart-search"));
   for (const s of r.structuredContent.sources) {
     assert.equal(s.publisher, "Office of the New York City Comptroller", s.topic);
     assert.ok(s.source && s.source_url.startsWith("https://www.checkbooknyc.com/"), s.topic);

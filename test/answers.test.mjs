@@ -1,6 +1,8 @@
 // #52, #53, #54: every data answer names its source and publisher, gives a link and an
 // as-of (the time of the request: every Checkbook tool asks the live API), and every list
 // says which records it holds and how to get the rest. No network: fetch is stubbed.
+import { COPY_SOURCES } from "../dist/betanyc.js";
+import { OTHER_COPIES } from "../dist/tools.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -135,10 +137,13 @@ test("#54 get_contract says when a contract has more records than it shows", asy
 /** about_data's answer for a source (officialKind in the shared module). */
 const kindOf = (s) => (!s.official ? "produced-by-betanyc" : s.changes?.changed || s.changes?.steps?.length ? "modified-by-betanyc" : "published-as-is");
 
+/** The copy an answer about this source comes from, if it is one. */
+const copyOf = (id) => (COPY_SOURCES.includes(id) ? { dataDate: "2026-11-17", downloads: 2, def: OTHER_COPIES.find((t) => t.source === id) } : undefined);
+
 test("review of #65: every tool's answer says what about_data says about its source", () => {
   for (const s of DS.sources) {
     for (const tool of s.tools) {
-      const p = answerProvenance(tool, new Date("2026-11-18T18:05:42Z"), s.id === "spending-copy" ? { dataDate: "2026-11-17", downloads: 2 } : undefined);
+      const p = answerProvenance(tool, new Date("2026-11-18T18:05:42Z"), copyOf(s.id));
       assert.equal(p.provenance.source, s.source_name, tool);
       const kind = kindOf(s);
       assert.equal(p.provenance.changed_by_betanyc?.kind ?? "published-as-is", kind, `${tool}: about_data says ${kind}`);
@@ -151,7 +156,7 @@ test("review of #65: every tool's answer says what about_data says about its sou
 });
 
 test("review of #65: the API sources' detail says values are trimmed, not 'every value unchanged'", () => {
-  const api = DS.sources.filter((s) => s.id !== "smart-search" && s.id !== "spending-copy");
+  const api = DS.sources.filter((s) => s.id !== "smart-search" && !COPY_SOURCES.includes(s.id));
   assert.equal(api.length, 7);
   for (const s of api) {
     assert.doesNotMatch(s.changes.detail, /every value unchanged/, s.id);

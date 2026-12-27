@@ -80,7 +80,7 @@ test("search_spending answers from the copy, with its date, source and link, and
     assert.match(r.json.answered_by, /BetaNYC's copy of Checkbook NYC spending, downloaded 2026-12-20/);
     assert.match(r.json.answered_by, /live=true/);
     assert.deepEqual(r.json.source, {
-      source: "Checkbook NYC spending data feed", publisher: "Office of the New York City Comptroller", source_url: "https://www.checkbooknyc.com/data-feeds",
+      source: "Checkbook NYC data feeds", publisher: "Office of the New York City Comptroller", source_url: "https://www.checkbooknyc.com/data-feeds",
       as_of: "2026-12-20", as_of_kind: "snapshot", retrieved_at: null, changed_by_betanyc: r.json.source.changed_by_betanyc,
     });
     assert.match(r.text, /BetaNYC modified this data: joined two Checkbook NYC downloads/);
@@ -273,7 +273,9 @@ test("about_data gives the copy's date, or says there is no copy on this server"
   await withTools(local(), async ({ ask, client }) => {
     await ask("search_spending", { fiscal_year: "2025" });
     const s = (await client.callTool({ name: "about_data", arguments: { topic: "sum_spending" } })).structuredContent.sources;
-    assert.deepEqual(s.map((x) => [x.topic, x.as_of]), [["spending-copy", "2026-12-20"]]);
+    assert.deepEqual(s.slice(0, 1).map((x) => [x.topic, x.as_of]), [["spending-copy", "2026-12-20"]]);
+    // sum_spending can also add up NYCEDC's and NYCHA's, where there are copies of those (#81).
+    assert.deepEqual(s.slice(1).map((x) => x.topic), ["nycedc-spending-copy", "nycha-spending-copy"]);
   });
   await withTools(undefined, async ({ client }) => {
     const s = (await client.callTool({ name: "about_data", arguments: { topic: "spending-copy" } })).structuredContent.sources;

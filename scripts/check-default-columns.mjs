@@ -30,7 +30,7 @@
 // Contracts_NYCHA lists `year` as valid with fiscal_year and rejected it on a
 // vendor_name-only search; Contracts_OGE lists `apt_pin` without fiscal_year and
 // rejected it with). So the tools send a different list per call shape
-// (nychaContractsColumns / nycedcContractsColumns in src/tools.ts), and each
+// (nychaContractsColumns / nycedcContractsColumns in src/requests.ts), and each
 // COLUMN_CHECKS entry checks ONE shape's list against the probe variants for
 // that shape only. A column must be valid in every variant mapped to its shape.
 // The citywide Contracts domain also varies by (status, category) (#42), so

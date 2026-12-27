@@ -17,6 +17,7 @@ test("#76: every answer on the wire is the recorded one, byte for byte", async (
   // Leaving `arguments` out is the same as sending {}.
   const bare = all.filter((x) => x.run === NO_ARGUMENTS && x.sent.includes("tools/call")).map((x) => ({ sent: x.sent, ...JSON.parse(x.got) }));
   assert.equal(bare.length, 26);
+  for (const b of bare) assert.ok(b.result, b.sent); // not a protocol error
   for (let i = 0; i < bare.length; i += 2) assert.deepEqual(bare[i].result, bare[i + 1].result, bare[i].sent);
   // The recording holds what it should: both tool lists, each tool refused and answered.
   const lists = want.filter((x) => x.sent.includes('"tools/list"')).map((x) => JSON.parse(x.got).result.tools.map((t) => t.name));

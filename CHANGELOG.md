@@ -24,6 +24,24 @@ Moves to BetaNYC's shared module 1.6.0.
   answer says so. A new file is checked and taken without a restart. Without the setting, the
   Checkbook tools, their parameters and the requests are as before; `about_data` lists the copy as
   not available on this server.
+- Contracts answers from local copies too (#77): registered and pending City contracts, NYCEDC and
+  NYCHA contracts, each its own file. With them, `search_contracts`, `search_nycha_contracts` and
+  `search_nycedc_contracts` search by vendor name (part of it or exact) and take `group_by` for counts
+  and totals; an answer to a search by name lists the names it counted, or the ones an exact match
+  left out; each contract is counted once (#38); sub-vendors can be searched, grouped by M/WBE
+  category and listed beside their contract (#8); City contracts show the days from start to
+  registration. Contracts, master agreements, delivery orders, revenue contracts and sub-vendor
+  records are never added together. The files have no year, so `fiscal_year` is worked out from the
+  dates, and the answer says so. A filter the copy lacks, a contract it does not have, or a missing
+  file goes to the live API, and the answer says so. All tables share one engine and one memory limit.
+- Budget and revenue answers from local copies (#80): the City's (2011 on) and NYCHA's (2018 on,
+  `entity="nycha"`), with totals, `group_by` and `keyword`. City revenue records repeat their line's
+  whole budget, so only `recognized` is added up.
+- NYCEDC and NYCHA spending from local copies (#81): `entity` on `search_spending` and `sum_spending`,
+  with `keyword`. NYCEDC's payments are in the City's spending too, and answers say so. NYCHA adds up
+  each line's own share, leaves voided checks out, and its file has no name that may be a person's.
+  `payee_match="exact"` matches a whole payee name.
+- `scripts/local-data/build-table.mjs` builds and checks those files. `about_data` lists each copy.
 - `src/local-store.ts`, which opens a table by name and knows nothing about spending, so other
   tables can follow. DuckDB (`@duckdb/node-api`) is an optional peer dependency, not installed
   by default.
@@ -38,6 +56,11 @@ Moves to BetaNYC's shared module 1.6.0.
   no longer does: a call that leaves `arguments` out is taken as `{}`. The newer SDKs that npx
   installs did that already; 1.29.0, the one in this repo's lockfile, refused it. The SDK must now
   be 1.29.0 or newer.
+- Tool descriptions say what a tool does, without test dates and counts from development; the inputs,
+  names and answers are the same (#82). `get_contract`, from a copy, also gives the APT PIN, OCA number and
+  COVID percentages (#10).
+- `src/tools.ts` was split: `src/schemas.ts`, `src/requests.ts`, `src/answers.ts` and
+  `src/copy-answers.ts` (#82).
 
 ## [1.9.0] - 2026-12-23
 
