@@ -29,6 +29,8 @@ export interface SimpleTable extends CopyTable {
   adding: (table: LocalTable) => string;
 }
 
+/** A code of a department, or a class of revenue: "FIRE" is taken for a name, because a name sent as a code finds nothing. */
+const SHORT_CODE = /^(\w{1,2}|(?=\D*\d)\w{1,4})$/;
 export const CITY_BUDGET: SimpleTable = {
   spec: {
     name: "budget",
@@ -44,7 +46,7 @@ export const CITY_BUDGET: SimpleTable = {
   title: "Checkbook NYC's City budget",
   note: "It has fiscal years {years}, one or more records per budget line.",
   changes: "joined one Checkbook NYC download per year into one file; added agency codes; no amounts changed",
-  codes: { agency_code: /^\d{3}$/, department_code: /^\w{1,4}$/ },
+  codes: { agency_code: /^\d{3}$/, department_code: SHORT_CODE },
   filters: {
     year: yearIn("fiscal_year"),
     agency_code: codeOrName("agency", "agency_code", "agency"),
@@ -114,7 +116,7 @@ export const CITY_REVENUE: SimpleTable = {
   title: "Checkbook NYC's City revenue",
   note: "It has budget fiscal years {years}, one record per amount recognized. Adopted and modified are the whole revenue line's budget, repeated on each record or left blank, so only recognized can be added up.",
   changes: "joined one Checkbook NYC download per year into one file; added agency codes; no amounts changed",
-  codes: { agency_code: /^\d{3}$/, revenue_category: /^.{2}$/, revenue_class: /^\w{1,4}$/, revenue_source: /^\w{1,5}$/, fund_class: /^\w{1,4}$/, funding_class: /^\w{1,4}$/ },
+  codes: { agency_code: /^\d{3}$/, revenue_category: /^.{2}$/, revenue_class: SHORT_CODE, revenue_source: /^(\w{1,2}|(?=\D*\d)\w{1,5})$/, fund_class: SHORT_CODE, funding_class: SHORT_CODE },
   filters: {
     fiscal_year: yearIn("fiscal_year", "fiscal_year", "budget_fiscal_year"),
     budget_fiscal_year: yearIn("budget_fiscal_year", "budget_fiscal_year"),

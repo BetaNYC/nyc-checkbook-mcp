@@ -56,7 +56,7 @@ const CHANGES_BY_SOURCE: Record<string, string> = {
  * source for it (assertEveryToolExplained in the tests keeps that from shipping). A source that
  * about_data says BetaNYC modified gets the same answer here: "BetaNYC modified this data: …
  * Official record: …" (module 1.5.2's changedByBetanyc), never a bare "Source: …". */
-export function answerProvenance(tool: string, now: Date = new Date(), copy?: AnswerCopy) {
+export function answerProvenance(tool: string, now: Date = new Date(), copy?: AnswerCopy, also?: string) {
   // A local copy is its own source: an answer from it gives the copy's date, not "live" (#32).
   const copyId = copy && (copy.def?.source ?? SPENDING_COPY_SOURCE);
   const s = DATA_SOURCES?.sources.find(
@@ -72,7 +72,7 @@ export function answerProvenance(tool: string, now: Date = new Date(), copy?: An
       ? copy.def?.changes ?? (tool === "sum_spending" ? spendingSumChanges : spendingCopyChanges)(copy)
       : CHANGES_BY_SOURCE[s.id ?? ""];
     if (!detail) throw new Error(`No one-line description of BetaNYC's changes for source ${s.id}`);
-    changedByBetanyc = { kind, detail };
+    changedByBetanyc = { kind, detail: also ? `${detail}; ${also}` : detail };
   }
   return provenance(
     { sourceName: s.source_name, publisher: s.publisher.name, sourceUrl: s.source_url, kind: copy ? "snapshot" : "live", asOf: copy?.dataDate, changedByBetanyc },
@@ -81,9 +81,9 @@ export function answerProvenance(tool: string, now: Date = new Date(), copy?: An
 }
 
 /** A data answer: the JSON (with its `source` object), then the source line and the disclaimer.
- * `copy` is the local copy, for an answer that came from it. */
-export function textResult(tool: string, json: Record<string, unknown>, copy?: AnswerCopy): CallToolResult {
-  const p = answerProvenance(tool, new Date(), copy);
+ * `copy` is the local copy, for an answer that came from it. `also`: what else BetaNYC changed in this one. */
+export function textResult(tool: string, json: Record<string, unknown>, copy?: AnswerCopy, also?: string): CallToolResult {
+  const p = answerProvenance(tool, new Date(), copy, also);
   return {
     content: [
       { type: "text", text: `${JSON.stringify({ ...json, source: p.provenance }, null, 2)}\n\n${p.text}${DISCLAIMER}` },

@@ -49,7 +49,7 @@ const cityFilters = {
   pin: exact("pin"),
   parent_contract_id: exact("parent_contract_id"),
 };
-const CITY_CODES = { agency_code: /^\d{3}$/, mwbe_category: /^[\d~]+$/, industry: /^\d+$/, contract_type: /^\d{2}$/, award_method: /^\w{1,4}$/ };
+const CITY_CODES = { agency_code: /^\d{3}$/, mwbe_category: /^[\d~]+$/, industry: /^\d+$/, contract_type: /^\d{2}$/, award_method: /^(?=\D*\d)\w{1,4}$/ }; // every award method code has a digit
 /** Vendor and agency codes, as far as the API shows them: no spaces, and a digit in a vendor's. */
 const PARTY_CODES = { vendor_code: /^(?=\D*\d)\S{1,20}$/, other_government_entities_code: /^\S{1,10}$/ };
 const cityGroups = {
@@ -308,8 +308,8 @@ export const NYCEDC_COLUMNS = [
 
 // ─── NYCHA ───────────────────────────────────────────────────────────────────
 
-/** NYCHA's codes are not published. A name the copy knows is never taken for one (copyOrLive). */
-const NYCHA_CODE = /^\S{1,6}$/;
+/** NYCHA's codes are not published. Three letters or more with no digit are taken for a name. A name the copy knows is never taken for one (copyOrLive). */
+const NYCHA_CODE = /^(\S{1,2}|(?=\D*\d)\S{1,6})$/;
 const nychaName = (column: string, what: string) => codeOrName(column, null, what);
 export const NYCHA_CONTRACTS: CopyTable = {
   spec: {

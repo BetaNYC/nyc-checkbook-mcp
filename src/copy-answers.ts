@@ -68,7 +68,7 @@ export async function spendingPage(
   if (!local) return live();
   checkFilters(criteria); // before choosing a side: a value that is wrong on both is never sent on
   const names = criteria.filter((c) => Object.hasOwn(SPENDING_CODES, c.name) && !SPENDING_CODES[c.name].test(c.value ?? "")).map((c) => c.name);
-  if (names.length) throw new GuidanceError(`search_spending takes ${names.join(" and ")} only as a code, not a name. Use the code, or leave it out: sum_spending can group by it and lists the names.`);
+  if (names.length) throw new GuidanceError(`${tool} takes ${names.join(" and ")} only as a code, not a name. Use the code, or leave it out: sum_spending can group by it and lists the names.`);
   if (input.live) return live();
   let found;
   try {
@@ -203,13 +203,11 @@ export async function copyOrLive(
     });
   }
   const named = namesGiven(def, input, local.store);
-  const unsure = local.store.peek(def.spec.name) ? [] : maybeNames(def, input).filter((k) => !named.includes(k));
   const live = (note?: Record<string, unknown>) => {
     if (named.length) {
       const why = note ? `${String(note.answered_by).replace(/^Checkbook NYC's live API: /, "").replace(/\.$/, "")}, and ` : "";
       throw new GuidanceError(`${why}${why ? "the" : "The"} live API takes ${named.join(" and ")} only as a code, not a name. Use the code, or leave it out.${named.includes("vendor_code") ? " For a name, use vendor_name." : ""}`);
     }
-    if (unsure.length) throw new GuidanceError(`${note ? `${String(note.answered_by).replace(/^Checkbook NYC's live API: /, "").replace(/\.$/, "")}, so` : "BetaNYC's copy is not available right now, so"} this server cannot tell whether ${unsure.join(" and ")} ${unsure.length === 1 ? "is a code or a name" : "are codes or names"}, and the live API takes only codes. Nothing was sent. Try again in a few minutes, or leave it out.`);
     checkLiveRanges({ ...input });
     return askApi(note);
   };
@@ -259,10 +257,6 @@ function namesGiven(def: CopyTable, input: object, store: LocalStore): string[] 
     return typeof v === "string" && v !== "" && (!code.test(v) || isKnownName(store.peek(def.spec.name), k.replace(/_code$/, ""), v));
   }).map(([k]) => k);
 }
-
-/** Without a copy to look them up in: the inputs that could be a name as well as a code. Three letters or more, and no digit. */
-const maybeNames = (def: CopyTable, input: object): string[] =>
-  Object.keys(def.codes ?? {}).filter((k) => /^[^\d]{3,}$/.test(String((input as Record<string, unknown>)[k] ?? "")));
 
 /** The fields every listing from a copy has. */
 const pageFields = (total: number, page: number, page_size: number, returned: number) => ({
@@ -499,7 +493,7 @@ function notInRecords(records: NychaRecords, input: object): string[] {
   const approved = given("approved_date_from", "approved_date_to");
   if (approved.length && records === "contracts") {
     const why = "Blanket and planned agreements have no approval date of their own in Checkbook NYC's file; their releases do";
-    if (type && type !== "PURCHASE ORDER") throw new GuidanceError(`${why}. Call again with records="releases", or use start_date_from and start_date_to.`);
+    if (type === "BLANKET AGREEMENT" || type === "PLANNED AGREEMENT") throw new GuidanceError(`${why}. Call again with records="releases", or use start_date_from and start_date_to.`);
     if (!type) notes.push(`${why}, so they are not in this answer. For them, call again with records="releases".`);
   }
   return notes;

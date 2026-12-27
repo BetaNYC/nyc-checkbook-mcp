@@ -500,9 +500,10 @@ What to know about the answers:
 * **The file has no year.** `fiscal_year` is BetaNYC's own reading, and each answer says so: for the City, contracts registered from July 1 to June 30; for NYCHA, the calendar year of the approval (or of the start, where there is no approval date); for NYCEDC, contracts that start in the City's fiscal year. `live=true` gives Checkbook NYC's own list.
 * **Days from start to registration** are given for each City contract that has both dates, with the middle value (the median) for the ones that match.
 * **NYCEDC contracts are nearly all orders under a master agreement**; the few master agreements are counted apart. **Their amounts are not added up**, because each line of a contract carries amounts for about the whole contract.
-* **Codes or names.** Award methods, contract types, industries, agencies and M/WBE categories can be a code or the name the records show. NYCHA's can only be names. Vendor codes are not in the files, so a search with one goes to the live API.
+* **Codes or names.** Award methods, contract types, industries, agencies and M/WBE categories can be a code or the name the records show. NYCHA's can only be names. A code of three characters or more always has a digit here: `RFP` is taken for a name. Vendor codes are not in the files, so a search with one goes to the live API.
 * **A contract the copy does not have** is looked up in the live API.
-* **Notes on NYCHA purchase orders are left out**, because some name a tenant or a worker. Agreements keep their titles, and lines their item descriptions.
+* **Notes on NYCHA purchase orders are left out**, because some name a tenant or a worker. Agreements keep their titles, without most staff names, email addresses and phone numbers, and lines keep their item descriptions.
+* **Some NYCHA orders' lines do not add up to the order.** With `records="lines"`, the sums leave out the lines of those orders, and `lines_left_out_of_current_amount` and `lines_left_out_of_invoiced_amount` say how many. Each line listed says `current_amount_adds_up` and `invoiced_amount_adds_up`.
 * **A name match is not proof** that two records are the same company or group.
 
 ### Budget and revenue

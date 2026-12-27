@@ -54,7 +54,8 @@ export async function runSearch(
   page_size: number,
   extra?: Record<string, unknown>,
   canceled?: AbortSignal,
-  edit?: (record: Record<string, unknown>) => Record<string, unknown>
+  /** A change to each record, and what the answer says of it. */
+  edit?: { row: (record: Record<string, unknown>) => Record<string, unknown>; says: string }
 ): Promise<CallToolResult> {
   // The API accepts up to 20,000 records per call (confirmed by the
   // Comptroller's office, 2026-07-28). We previously clamped to 1,000, which
@@ -80,8 +81,8 @@ export async function runSearch(
     page_size: pageSize,
     has_more: result.total_records > page * pageSize,
     showing: showing(result.total_records, page, pageSize, result.records.length),
-    records: edit ? result.records.map(edit) : result.records,
-  });
+    records: edit ? result.records.map(edit.row) : result.records,
+  }, undefined, edit?.says);
 }
 
 // ─── Contracts criteria (exported for tests) ─────────────────────────────────
@@ -317,7 +318,7 @@ export function withoutPrivateNotes(record: Record<string, unknown>): Record<str
       : "",
   };
 }
-export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Staff names in other titles are left out too.";
+export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too.";
 
 /** Response columns for a NYCHA contracts search, given the criteria it sends. */
 export function nychaContractsColumns(criteria: Criteria[]): string[] {

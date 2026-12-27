@@ -972,7 +972,7 @@
           "reshaped",
           "fields-removed"
         ],
-        "detail": "The API answers in XML. The server turns each record into JSON with the API's own field names, keeping every value as text so codes keep their leading zeros. It trims spaces from the start and end of each value; nothing else in a value is changed. Records are not left out or reordered. Each tool asks the API for a set list of fields, so fields the API offers but the tool does not ask for are left out."
+        "detail": "The API answers in XML. The server turns each record into JSON with the API's own field names, keeping every value as text so codes keep their leading zeros. It trims spaces from the start and end of each value; nothing else in a value is changed. Records are not left out or reordered. Each tool asks the API for a set list of fields, so fields the API offers but the tool does not ask for are left out. On a server that has BetaNYC's copies, notes on purchase orders, which can name people, are also left out, and so are most staff names, email addresses and phone numbers in titles."
       },
       "verify_at": "https://www.checkbooknyc.com/",
       "freshness": {
@@ -1047,7 +1047,8 @@
         "known_gaps": [
           "The file has no year. When you ask for a fiscal year, the server uses the calendar year, which is NYCHA's fiscal year, in which the record was approved or, with no approval date, started, and says so.",
           "Vendor codes are not in the file. A search by vendor code goes to the live API.",
-          "Blanket and planned agreements have no approval date, and neither do a few thousand other records."
+          "Blanket and planned agreements have no approval date, and neither do a few thousand other records.",
+          "The lines of some orders do not add up to the order, for some because one line is there two times. Sums of lines leave those out, and the answer says how many."
         ]
       },
       "terms": {

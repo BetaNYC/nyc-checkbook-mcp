@@ -180,7 +180,7 @@ test("what only the live API can answer goes there and says so; what only the co
   await withTools(async ({ ask, calls }) => {
     for (const [tool, args, why] of [
       ["search_contracts", { vendor_code: "0001" }, /cannot filter by vendor_code/],
-      ["search_contracts", { award_method: "zz" }, /no award method "zz"/],
+      ["search_contracts", { award_method: "z9" }, /no award method "z9"/],
       ["search_contracts", { contract_includes_sub_vendors: 0 }, /knows only contract_includes_sub_vendors=1/],
       ["search_contracts", { registration_date_from: "2026-12-21" }, /downloaded on 2026-12-20/],
       ["search_contracts", { fiscal_year: "2028" }, /has nothing for year 2028: its last is 2026/],
@@ -477,7 +477,7 @@ test("a filter some NYCHA records never have is refused or explained, never a ba
     for (const [args, says] of [
       [{ purchase_order_type: "purchase order", purpose: "repair" }, /no purpose in this copy \(BetaNYC left those notes out/],
       [{ purchase_order_type: "PURCHASE ORDER", start_date_from: "2020-01-01" }, /no start or end date in Checkbook NYC's file.*approved_date_from/],
-      [{ purchase_order_type: "BLANKET AGREEMENT", approved_date_from: "2021-01-01" }, /no approval date of their own.*records="releases"/],
+      [{ purchase_order_type: "BLANKET AGREEMENT", approved_date_from: "2021-01-01" }, /no approval date of their own.*records="releases"/], [{ purchase_order_type: "FOOBAR", approved_date_from: "2021-01-01" }, /no purchase order type "FOOBAR"/],
     ]) assert.match((await q(args)).text, says);
     assert.ok((await q({ purpose: "supplies" })).json.notes.some((n) => /Purchase orders are not in this answer/.test(n)));
     assert.ok((await q({ approved_date_from: "2021-01-01" })).json.notes.some((n) => /releases do, so they are not in this answer/.test(n)));
@@ -506,14 +506,14 @@ test("the whole-server review: categories, years before the copy, and tips the s
   });
 });
 
-test("with no usable copy: wrong values and possible names are refused, and nothing is sent", async () => {
+test("with no usable copy: wrong values and names are refused, and nothing is sent", async () => {
   const d = newDir();
   try {
     await withCopies(d, async ({ ask, calls }) => {
       for (const [tool, args, says] of [
         ["search_contracts", { amount_min: 45, amount_max: 20 }, /amount_min is more than amount_max/], ["search_revenue", { fiscal_year: "xx" }, /4-digit year/], ["search_revenue", { budget_fiscal_year: "20255" }, /4-digit year/],
         ["search_contracts", { start_date_from: "2025-02-30" }, /not a real date/], ["search_nycha_contracts", { pin: "1", end_date_from: "2025-02-02", end_date_to: "2024-02-02", live: true }, /end_date_from is after end_date_to/],
-        ["search_budget", { department_code: "RENT" }, /cannot tell whether department_code is a code or a name/], ["search_nycha_contracts", { industry: "Repair" }, /cannot tell whether industry/],
+        ["search_budget", { department_code: "RENT" }, /not available on this server right now, and the live API takes department_code only as a code/], ["search_nycha_contracts", { industry: "Repair" }, /industry only as a code/],
         ["search_spending", { fiscal_year: "2025", agency_code: "Police Department" }, /agency_code only as a code/], ["search_spending", { fiscal_year: "2025", agency_code: "Police Department", live: true }, /agency_code only as a code/],
       ]) {
         const r = await ask(tool, args);
@@ -538,6 +538,7 @@ test("NYCHA's notes on purchase orders are left out of an answer from the API to
       const r = await ask("search_nycha_contracts", args);
       assert.deepEqual(r.json.records.map((x) => x.purpose), ["", "", "ROOFS [email left out] [phone left out]", ""]);
       assert.match(r.json.purpose_note, /left those notes out/);
+      assert.match(r.json.source.changed_by_betanyc.detail, /notes on purchase orders, and most staff names.*left out$/);
       assert.doesNotMatch(r.text, /PAT TENANT/);
     }
   });
@@ -593,6 +594,8 @@ test("names of NYCHA's staff are left out of titles and contract types, the same
 test("a question the live API cannot be asked is refused, and nothing is sent", async () => {
   await withTools(async ({ ask, calls }) => {
     for (const [tool, args, says] of [
+      ["search_contracts", { award_method: "RFP" }, /award_method only as a code/], ["search_nycedc_contracts", { award_method: "RFP", live: true }, /award_method only as a code/], ["search_budget", { fiscal_year: "2025", department_code: "FIRE" }, /department_code only as a code/], ["search_revenue", { fund_class: "CITY" }, /fund_class only as a code/],
+      ["get_agency_spending", { agency_code: "NYPD", fiscal_year: "2025" }, /get_agency_spending takes agency_code only as a code/],
       ["search_nycedc_contracts", { expense_category: "IOTB CONSTRUCTION" }, /expense_category only as a code/],
       ["search_contracts", { vendor_code: "Acme Company" }, /vendor_code only as a code.*For a name, use vendor_name/], ["search_nycha_contracts", { vendor_code: "ACME", live: true }, /vendor_code only as a code/],
       ["search_contracts", { amount_max: -1, live: true }, /from \$0 when amount_min is left out.*Add amount_min/], ["search_contracts", { registration_date_to: "1989-12-31", live: true }, /Add registration_date_from/],

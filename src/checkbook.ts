@@ -205,7 +205,8 @@ const USER_AGENT = `betanyc-checkbook-mcp/${VERSION} (github.com/BetaNYC/nyc-che
 //   the bot-check page (2xx/3xx) NEVER, and it locks like a 403 or 429 (#51, BOT_CHECK_LOCKS)
 //   other 4xx                   no, it is an answer (#24)
 //   5xx                         yes, up to 2 retries, backoff or Retry-After
-//   network error / timeout     yes, up to 2 retries, backoff
+//   network error               yes, up to 2 retries, backoff
+//   timeout                     no (see below)
 //
 // Every attempt, first or retry, waits its turn in pace(): one request at a time, process-wide,
 // each starting at least 1.1 s after the previous one finished (and after it started). No
