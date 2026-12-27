@@ -749,6 +749,18 @@ test("a NYCHA vendor's name that is left out of its spending is not in its contr
       assert.deepEqual([await byTitle("A. Roe"), await byTitle("@"), await byTitle("left"), await byTitle("212"), await byTitle("contact")], [[], [], [], [], ["Fence contact [email left out], [phone left out]"]]);
       assert.deepEqual(await byTitle("spray equipment (abc"), ["Spray equipment (ABCDEF012345 - [name left out])"]);
       assert.deepEqual(await byTitle("BOILER"), ["Boiler work (ABCDEF012345 - [name left out])", titled[3][1]]);
+      const { onlyInWhatIsLeftOut } = await import("../dist/requests.js");
+      for (const [purpose, hidden, visible] of [
+        ["Boiler work, one name (ABCDEF012345 - E Roe)", ["e r", "- e", " roe", "roe)", "- [", "name left", "left out", "012345 - e roe)"], ["name", "one ", "(abc", " - ", ")"]],
+        ["Boiler work (ABCDEF012345 - E Roe)", ["e ", "e r", "roe", "name", "left"], ["r work", "-", "BOILER"]],
+        ["Fence by email.phone.left@example.com, 212-555-0100", ["email", "phone", "left", "out", "@", "-", "0100", "by email", ", 2"], ["fence by ", ", "]],
+        ["Maintenance site (212)  555-0100", ["  ", "(212)", "\t"], [" ", "site "]],
+        ["Maintenance for controls (RITM0136152) -  C. Roe", ["  C", " c.", "c. roe"], ["c", " controls"]],
+      ]) {
+        const record = { purchase_order_type: "BLANKET AGREEMENT", vendor: "ACME INC", purpose };
+        for (const w of hidden) assert.equal(onlyInWhatIsLeftOut(record, w), true, `${purpose}: ${w}`);
+        for (const w of visible) assert.equal(onlyInWhatIsLeftOut(record, w), false, `${purpose}: ${w}`);
+      }
       // However many lines have the left out words: an agreement's title is on each of them. The stub cuts pages as the API does.
       const lines = async (hidden, shownToo, purpose, args = {}) => {
         const all = [...Array(hidden).fill("Boiler work (ABCDEF012345 - P. Roe)"), ...Array(shownToo).fill("Fences at Roe Houses")];
@@ -769,10 +781,10 @@ test("a NYCHA vendor's name that is left out of its spending is not in its contr
       assert.deepEqual([some.calls, some.json.total_records, some.json.records.length, some.json.has_more], [2, 3, 1, true]);
       const broad = await lines(20500, 3, "roe");
       assert.deepEqual([broad.json.total_records, broad.calls], [3, 3]);
-      const over = await lines(60001, 0, "p. roe");
-      assert.deepEqual([over.error, over.calls], [true, 4]);
-      assert.match(over.text, /match too many records/);
-      assert.doesNotMatch(over.text, /60,?00[01]|ROE/i);
+      // One name in very many lines: the same answer too, and every answer says how far a search looks.
+      const over = await lines(60001, 5, "roe");
+      assert.deepEqual([same(over), over.calls], [none, 4]);
+      assert.match(over.text, /looks at the first 60,000 matches only/);
       // A record that came without its title, in a search by title.
       globalThis.fetch = async () => new Response(`<response><status><result>success</result></status><result_records><record_count>1</record_count><t><transaction><purchase_order_type>PURCHASE ORDER</purchase_order_type><vendor>ACME INC</vendor></transaction></t></result_records></response>`, { status: 200 });
       assert.deepEqual(same(await ask("search_nycha_contracts", { purpose: "move", live: true, page_size: 1 })), none);

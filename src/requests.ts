@@ -47,8 +47,9 @@ export const GET_CONTRACT_MAX = 10;
 
 /** Records a search by a NYCHA name reads at once. The most any name that is left out had in 2026 is 66. */
 const FIRST_RECORDS = 1000;
-/** Records a search by title reads at most to know if one of them may be listed. An agreement's title is on each of its lines: the most any
- * title with something left out had in 2026 is 27,447. */
+/** Records a search by title reads at most to find one that may be listed. An agreement's title is on each of its lines: the most any title
+ * with something left out had in 2026 is 27,447, but one name can be in many titles. So the answer after that many is the same as when nothing
+ * matches, and NYCHA_PURPOSE_NOTE, which is in every answer, says how far a search looks: an error would say that the words are there. */
 const TITLE_RECORDS = 3 * MAX_RECORDS_PER_CALL;
 const incomplete = () =>
   new GuidanceError("Checkbook NYC did not send all the records it matched, so this search has no answer. Do not conclude that there are none, or that there are some. Try again in a few minutes, or search by contract_id.");
@@ -90,14 +91,14 @@ export async function runSearch(
     const findable = (records: Record<string, unknown>[]) => records.filter((r) => !edit.unfindable!(r));
     let kept = findable(first.records);
     let read = first.records.length;
-    while (edit.byTitle && read < first.total_records && (first.total_records <= MAX_RECORDS_PER_CALL || !kept.length)) {
-      if (read >= TITLE_RECORDS) throw new GuidanceError("These words match too many records of Checkbook NYC to look through. Add other words of the title, a vendor_name or a contract_id.");
+    const more = () => edit.byTitle && read < TITLE_RECORDS && read < first.total_records && (first.total_records <= MAX_RECORDS_PER_CALL || !kept.length);
+    while (more()) {
       const next = await whole(read, MAX_RECORDS_PER_CALL - (read % MAX_RECORDS_PER_CALL));
       if (!next.records.length) throw incomplete();
       kept = kept.concat(findable(next.records));
       read += next.records.length;
     }
-    if (read >= first.total_records) {
+    if (read >= first.total_records || (edit.byTitle && !kept.length)) {
       result = { total_records: kept.length, records: kept.slice(from, from + pageSize) };
     } else {
       const total = first.total_records;
@@ -453,7 +454,7 @@ export function onlyInWhatIsLeftOut(record: Record<string, unknown>, words: stri
   const shown = plain(withoutPrivateNotes(record).purpose);
   return (!shown || shown !== plain(record.purpose)) && !shown.split(/\[(?:name|email|phone) left out\]/).some((part) => part.includes(plain(words)));
 }
-export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too, and the names of borough managers in responsibility centers. A vendor that is a child, a guardian, an estate or a joint payee is left out, and no search by name or title finds one, so no match does not mean that there is none; a search by title does not find purchase orders, or words that were left out; every other vendor is named here as Checkbook NYC publishes it, also people whose name BetaNYC's own copy leaves out.";
+export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too, and the names of borough managers in responsibility centers. A vendor that is a child, a guardian, an estate or a joint payee is left out, and no search by name or title finds one, so no match does not mean that there is none; a search by title does not find purchase orders, or words that were left out, and looks at the first 60,000 matches only, so add a contract_id or a vendor_name to very common words; every other vendor is named here as Checkbook NYC publishes it, also people whose name BetaNYC's own copy leaves out.";
 
 /** Response columns for a NYCHA contracts search, given the criteria it sends. */
 export function nychaContractsColumns(criteria: Criteria[]): string[] {
