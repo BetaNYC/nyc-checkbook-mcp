@@ -422,3 +422,23 @@ test("a filter by vendor name says which names it met, and an exact one which it
     removeDir(d);
   }
 });
+
+test("#82: an agency spelled two ways is one group, and either name finds it; one contract also gives its rare fields", async () => {
+  const d = newDir();
+  try {
+    buildTable(d, "contracts", [
+      city({ "Prime Contract ID": "CT186620250000001", "Prime Contracting Agency": "Department of Consumer Affairs", "Prime OCA Number": "OCA7", "% Covid Spending": "5" }),
+      city({ "Prime Contract ID": "CT186620250000002", "Prime Contracting Agency": "DEPT OF CONSUMER & WORKER PROTECTION" }),
+    ]);
+    await withTools(async ({ ask }) => {
+      const { groups } = (await ask("search_contracts", { group_by: "agency" })).json;
+      assert.deepEqual(groups.map((g) => [g.agency, g.contracts]), [["Department of Consumer & Worker Protection", 2]]);
+      for (const agency_code of ["866", "Department of Consumer Affairs", "Department of Consumer & Worker Protection"]) assert.equal((await ask("search_contracts", { agency_code })).json.total_records, 2, agency_code);
+      const [one] = (await ask("get_contract", { contract_id: "CT186620250000001" })).json.records;
+      assert.deepEqual([one.prime_contracting_agency, one.prime_oca_number, one.percent_covid_spending], ["Department of Consumer Affairs", "OCA7", "5"]);
+      assert.ok(!("prime_oca_number" in (await ask("search_contracts", { contract_id: "CT186620250000001" })).json.records[0]));
+    }, d);
+  } finally {
+    removeDir(d);
+  }
+});
