@@ -467,11 +467,11 @@ What to know about the answers:
 |---|---|
 | `entity` | `city` (normal), `nycedc` or `nycha`. This server cannot ask the live API for the last two |
 | `payee_match` | `contains` (normal, and safer) or `exact`: the whole payee name, in any case. For all three. One payee can be under several names; each answer lists the names it counted, or the ones an exact match left out |
-| `keyword` | `nycedc` and `nycha` only: words in the purpose, budget name, expense category, funding source, responsibility center, program or project |
+| `keyword` | `nycedc` and `nycha` only: words in the expense category (`nycedc`: also the contract's purpose and budget name; `nycha`: also the funding source, responsibility center, program or project) |
 
 * **NYCEDC's payments are in the City's spending too.** Never add the two together. The file has fiscal years, and no dates.
 * **NYCHA's records are lines of an invoice.** `check_amount` is the whole check, repeated on each line; `amount_spent` is the line's own share, and the one added up. Checks that were voided are left out. NYCHA's fiscal year is the calendar year, and `s8` is its Section 8 rent.
-* **Names of people are left out of the NYCHA copy.** Checkbook NYC's file names some, such as tenants in a savings program, children in court settlements and paid workers. BetaNYC's copy names a payee only when it is paid on a contract, or when the name has a word only an organization has and nothing that points to a person. The others show as "Name left out by BetaNYC: may be a person". Their money is counted, and no search finds them by name. Notes on purchase orders and invoice numbers are left out too.
+* **Names of people are left out of the NYCHA copy.** Checkbook NYC's file names some, such as tenants in a savings program, children in court settlements and paid workers. BetaNYC's copy names a payee only when it is paid on a contract, when the name ends the way only an organization's does (`INC`, `LLC`, `HOUSING AUTHORITY`), or when it is on a short list of governments, unions and companies. The others show as "Name left out by BetaNYC: may be a person". Their money is counted, and no search finds them by name. What each purchase was for and invoice numbers are left out too.
 
 ### Contracts
 

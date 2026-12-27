@@ -361,7 +361,7 @@ async function spendingPage(
     if (page_size > LOCAL_PAGE_MAX) {
       await local.store.table("spending", signal); // no usable copy: the live API takes this page size
       throw new GuidanceError(
-        `page_size can be at most ${LOCAL_PAGE_MAX.toLocaleString("en-US")} from BetaNYC's copy. Use page_size=${LOCAL_PAGE_MAX} and page through, use sum_spending for totals, or send live=true for Checkbook NYC's live API (up to 20,000).`
+        `page_size can be at most ${LOCAL_PAGE_MAX.toLocaleString("en-US")} from BetaNYC's copy. Use page_size=${LOCAL_PAGE_MAX} and page through, or use sum_spending for totals${criteria.some((c) => c.name === "payee_name_exact") ? "" : ", or send live=true for Checkbook NYC's live API (up to 20,000)"}.`
       );
     }
     found = await local.search(criteria, page, page_size, signal);
@@ -425,7 +425,7 @@ async function spendingSum(
   return textResult(
     "sum_spending",
     {
-      answered_by: aboutCopy(table, "Checkbook NYC's live API cannot add up checks; to see newer ones, use search_spending with live=true."),
+      answered_by: aboutCopy(table, `Checkbook NYC's live API cannot add up checks${criteria.some((c) => c.name === "payee_name_exact") ? "" : "; to see newer ones, use search_spending with live=true"}.`),
       total_amount: sum.total,
       checks: sum.checks,
       ...payeesMet(sum, criteria),
@@ -997,7 +997,7 @@ const otherSpendingShape = {
   entity: spendingEntitySchema,
   payee_match: z.enum(["contains", "exact"]).optional().describe("How payee_name matches, in any case: contains (default, and the safer choice: one payee can be under several names, such as with and without INC.) or exact, which misses those"),
   spending_category: z.enum([...SPENDING_CATEGORY_CODES, "s8"]).optional().describe("cc Capital Contracts, c Contracts, p Payroll, o Others, ta Trust & Agency, s8 Section 8 (nycha only); omit for all"),
-  keyword: z.string().optional().describe("nycedc and nycha only: words in the purpose, budget name, expense category, funding source, responsibility center, program or project"),
+  keyword: z.string().optional().describe("nycedc and nycha only: words in the expense category (nycedc: also the contract's purpose and budget name; nycha: also the funding source, responsibility center, program or project)"),
 };
 /** For a tool that takes `shape` only where there is a copy: typed as always there, and optional. */
 const ifCopy = <S extends z.ZodRawShape>(local: unknown, shape: S): S => (local ? shape : {}) as S;
@@ -2093,7 +2093,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
         {
           annotations: readOnlyAnnotations(false, "Add up spending"),
           description:
-            "Add up NYC checks: the total and the number of checks for any mix of filters, and, with group_by, " +
+            "Add up NYC checks: the total and the number of checks (for nycha, of invoice lines) for any mix of filters, and, with group_by, " +
             "the totals by year, month, agency, payee, contract or category. Sub-vendor records are left out, so no money is counted twice. " +
             "Use this for any 'how much' or 'who got the most' question. " + (others ? "NYCEDC and NYCHA too, with entity. " : "") + "From BetaNYC's copy of Checkbook NYC; each answer gives its date.",
           inputSchema: strictSchema({

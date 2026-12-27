@@ -74,21 +74,37 @@ const bySub = (sub, prime) => `case when "Vendor Record Type" = 'Sub Vendor' the
 
 /**
  * NYCHA's spending names people: tenants in a savings program, children in court settlements, paid workers,
- * small landlords. A payee is named in the file only when it is paid on a contract, or when the name has a word only an
- * organization has and nothing that points to a person. Everyone else has no name there and
- * name_left_out = true. The published record is the Comptroller's; this is BetaNYC's choice about its own copy, and
- * it leaves out too much rather than too little.
+ * small landlords. So the file names a payee by an allow-list: one paid on a contract, one whose name ENDS the way
+ * only an organization's does (a legal form such as INC or LLC, or HOUSING AUTHORITY; not REALTY or MANAGEMENT, which people use too), or one of the governments, unions and companies listed here. Anything
+ * after that ending, or any sign of a person or of two payees, and the name is left out: payee_name is null and
+ * name_left_out is true. The published record is the Comptroller's; this is BetaNYC's choice about its own
+ * copy, and it leaves out too much rather than too little.
  */
-const ORGANIZATION =
-  "\\b(INC|INCORPORATED|LLC|L[.]L[.]C|CORP|CORPORATION|CRP|LTD|LLP|PLLC|DPC|COMPANY|ASSOCIATION|ASSOCIATES|SERVICES|DEPARTMENT|DEPT|AUTHORITY|UNIVERSITY|FOUNDATION|INSURANCE|REALTY|MANAGEMENT|MGMT|PROPERTIES|HOLDINGS?|HOUSING|HSG|" +
-  "HDFC|APARTMENTS|EQUITIES|VENTURES|PARTNERS|PARTNERSHIP|ENTERPRISES?|SOLUTIONS|SYSTEMS|MUSEUM|LIBRARY|COMMISSION|COMMISSIONERS|AGENCY|CONSOLIDATED EDISON|CON EDISON|NATIONAL GRID|VERIZON|POSTAL|STATE OF NEW YORK|NEW YORK STATE|" +
-  "CITY OF|TOWN OF|TOWNSHIP|TWSP|VILLAGE OF|COUNTY|NEW YORK CITY|NYC|NYCHA|OFFICE OF|TRUST FUND|ANNUITY|TEAMSTERS|BROTHERHOOD|BHD|I B E W|IBEW|PIPEFITTERS|ORGANIZATION OF|BRIDGES AND TUNNELS|PITNEY BOWES)\\b|\\b(LP|L[.]P[.]?|PC|P[.]C[.]?)$";
-/** Words of a payment to, or for, a person, whoever else is named beside them. */
+const ORGANIZATION_ENDING =
+  "\\b(INC|INCORPORATED|LLC|L[.]L[.]C|L L C|CORP|CORPORATION|LTD|LIMITED|LLP|L[.]?P|COMPANY|HDFC|ASSOCIATION|AUTHORITY|FOUNDATION)[., ]*$";
+/** Whole names or how they start: read one by one in the 2023 to 2026 files. Add one only after reading it. */
+const KNOWN_ORGANIZATIONS = [
+  // Governments and public bodies
+  "OFFICE OF LABOR RELATIONS", "OFFICE OF PAYROLL ADMINISTRATION", "NEW YORK CITY ", "NYC ", "NEW YORK STATE ", "NYS ", "N.Y.S. UNEMPLOYMENT INSURANCE", "U.S. POSTAL SERVICE", "BRIDGES AND TUNNELS",
+  "DEPARTMENT OF ", "COUNTY OF ", "CITY OF ", "TOWN OF ", "VILLAGE OF ", "HOUSING AUTHORITY OF ", "HSG. AUTHY.OF ", "HSG. AUTHY. OF ", "HSG.AUTH.OF ", "H.A. OF ", "H.A.COUNTY OF ", "LAKEWOOD TWSP. RENTAL ASSISTANCE",
+  "ORANGE CO. BD. OF COMMISSIONERS", "JACKSONVILLE HOUSING ASSIS. DIV.",
+  // Unions and their funds
+  "TEAMSTERS ", "INTL BHD OF PAINTERS", "N Y C MUNICIPAL PLUMBERS", "ORGANIZATION OF STAFF ANALYST", "I B E W ELECTRICAL INDUSTRY", "SSEU LOCAL 371", "SOCIAL SERVICE EMPLOYEE UNION", "SOCIAL SERVICE EMPLOYEES UNION",
+  "DISTRICT COUNCIL 37", "D.C. 37 ", "DC 37 ", "LOCAL 3, GROUP #21", "N Y C DISTRICT COUNCIL OF CARPENTERS", "PAINTERS & GLAZIER UNION", "CIVIL SERVICE FORUM", "ANNUITY COMMITTEE JOINT INDUSTRY BOARD", "MANAGEMENT BENEFITS FUND", "MUNICIPAL MANAGEMENT SOCIETY",
+  // Companies whose name goes on after its ending, or has none
+  "JP MORGAN CHASE BANK", "FORDHAM RENAISSANCE ASSOC", "PARCEL B WEST MODERATE INCOME", "CONSOLIDATED EDISON CO OF NY", "NRG BUSINESS MARKETING LLC", "THE BROOKLYN UNION GAS COMPANY", "KEYSPAN GAS EAST CORP", "NATIONAL GRID USA", "EDGEWOOD PARTNERS INSURANCE CENTER", "CMRS/PITNEY BOWES", "PITNEY BOWES", "VERIZON",
+];
+/** Signs of a person, or of a payment to more than one payee. */
 const PERSON =
-  "[A-Z]/N/G|\\bN/G\\b|INFANT|\\bINF\\b|\\bMINOR\\b|J/W/O|GUARDIAN|BENEFIT OF|ESTATE OF|DECEASED|ADMINISTRAT(OR|RIX)|EXECUT(OR|RIX)|INDIVIDUALLY|C/O|F/?B/?O|A/K/A|ATTORNEY|ATTYS?\\b|\\bESQ|\\b(MR|MRS|MS|MISS|DR)[. ]| AS |\\bAND/OR\\b";
+  "[A-Z]/N/G|\\bN/G\\b|INFANT|\\bINF\\b|\\bMINOR\\b|J/W/O|GUARDIAN|BENEFIT OF|ESTATE OF|DECEASED|ADMINISTRAT(OR|RIX)|EXECUT(OR|RIX)|INDIVIDUALLY|C/O|F/?B/?O|A/K/A|ATTORNEY|ATTYS?\\b|\\bESQ|\\b(MR|MRS|MS|MISS|DR)[. ]|" +
+  "\\b(AS|AND|OR|MBR|MEMBER|MGR|MANAGER|OWNER|TRUSTEE|TRUST|PRES|PRESIDENT|AGENT|SOLE|PROP|PROPRIETOR|HUSBAND|WIFE|DBA|PTR|PTRS|ET AL|FAMILY|MARSHAL|SHERIFF)\\b|D/B/A|&.*\\b(LLP|PLLC|P[.]?C)\\b";
 /** Kinds of payment that go to people: no payee of these is named, whatever the name says. */
 const TO_PEOPLE = "^(ACCRUED CONTINGENCY LIABILITY|TEMPORARY STAFF|FAM(ILY)? SELF SUFF|LOCAL CARFARE)";
-const nychaNamed = `"Spending Category" = 'Contracts' or starts_with("Vendor", 'N/A') or (regexp_matches(upper("Vendor"), ${q(ORGANIZATION)}) and not regexp_matches(upper("Vendor"), ${q(PERSON)}) and not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}))`;
+const vendor = `upper("Vendor")`;
+const nychaNamed =
+  `"Spending Category" = 'Contracts' or "Vendor" in ('N/A', 'N/A(Privacy/Security)') ` +
+  `or (${KNOWN_ORGANIZATIONS.map((n) => `starts_with(${vendor}, ${q(n)})`).join(" or ")}) and not regexp_matches(${vendor}, ${q("INFANT|GUARDIAN|ESTATE OF|ATTORNEY|/N/G|C/O|MARSHAL|SHERIFF|\\bAS\\b")}) ` +
+  `or not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}) and regexp_matches(${vendor}, ${q(ORGANIZATION_ENDING)}) and not regexp_matches(${vendor}, ${q(PERSON)})`;
 /** A voided check is in the file as its own lines and again as VOIDED ones, sometimes in another category. */
 const NYCHA_VOID = `"Check Status" = 'VOIDED' or (coalesce("Document ID", '') not in ('', '-', 'N/A') and bool_or("Check Status" = 'VOIDED') over (partition by "Document ID"))`;
 
@@ -457,7 +473,6 @@ export const TABLES = {
       contract_id: text("Contract ID"),
       purchase_order_type: text("Purchase Order Type"),
       release_number: text("Release Number"),
-      purpose: nychaPurpose("Purpose", "Purchase Order Type"),
       industry: `trim(${text("Industry")})`,
       funding_source: text("Funding Source"),
       responsibility_center: text("Responsibility Center"),
@@ -469,13 +484,15 @@ export const TABLES = {
     money: ["amount_spent", "check_amount"],
     order: "fiscal_year, spending_category, payee_name, issue_date, document_id",
     yearly: "Year",
-    input: { "a payroll line has only its check's amount": `"Spending Category" = 'Payroll' and "Amount Spent" <> '-'` },
+    input: {
+      "a payroll line has only its check's amount": `"Spending Category" = 'Payroll' and "Amount Spent" <> '-'`,
+      "every line but payroll's has its check's number": `"Spending Category" <> 'Payroll' and coalesce("Document ID", '') in ('', '-', 'N/A')`,
+    },
     rules: {
       // Another way than the one that chose the names.
       "no name of a person got through":
         "spending_category <> 'Contracts' and payee_name is not null and not starts_with(payee_name, 'N/A') and (regexp_matches(upper(payee_name), 'INFANT|GUARDIAN|ESTATE OF|ATTORNEY|/N/G|J/W/O|C/O') " +
-        "or regexp_matches(expense_category, 'SETTLE|STIPEND|SELF SUFF|CONTINGENCY') or name_left_out)",
-      "no note of a purchase order, email address or phone number got through": "purpose is not null and (coalesce(purchase_order_type, '') not in ('BLANKET AGREEMENT', 'PLANNED AGREEMENT') or regexp_matches(purpose, '@[A-Za-z]+[.]') or regexp_matches(purpose, '[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}'))",
+        "or regexp_matches(upper(payee_name), '[^A-Z](PTR|MBR|ET AL|TRUST|MARSHAL)([^A-Z]|$)') and not regexp_matches(upper(payee_name), 'TRUST FUND|^NYC RETIREMENT SYSTEMS TRUST') or regexp_matches(expense_category, 'STIPEND|SELF SUFF') or name_left_out)",
       // Each check is the sum of its lines, or a line's share is not what it says.
       "a check is not the sum of its lines":
         "not is_void and document_id not in ('N/A') and document_id in (select document_id from read_parquet(FILE) where not is_void and document_id not in ('N/A') group by 1 having coalesce(sum(amount_spent), 0) <> max(check_amount) or min(check_amount) <> max(check_amount))",

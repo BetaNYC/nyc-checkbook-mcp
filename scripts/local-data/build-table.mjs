@@ -71,6 +71,8 @@ try {
 
   if (def.yearly) {
     const [{ n }] = await all(`select count(distinct "${def.yearly}") n from ${from}`);
+    const [{ span }] = await all(`select (max("${def.yearly}"::integer) - min("${def.yearly}"::integer) + 1)::varchar span from ${from}`);
+    if (span !== n) fail(`a year is missing in "${def.yearly}" between the first and the last: an answer for it would read as $0`);
     if (n !== o.downloads) fail(`the files have ${n} different years in "${def.yearly}", and --downloads says ${o.downloads}: this table is one download per year`);
   }
   for (const [what, sql] of Object.entries(def.input ?? {})) {

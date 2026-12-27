@@ -73,8 +73,8 @@ export interface CopyTable {
   leaveOut?: string;
   /** A column worked out over the matching rows, as "SQL as name", for the counts and sums. */
   over?: string;
-  /** What group_by can name: the SQL, whether groups go by time, and what a group without a name is called. */
-  groups: Readonly<Record<string, { sql: string; byTime?: boolean; blank?: string }>>;
+  /** What group_by can name: the SQL, and whether groups go by time. */
+  groups: Readonly<Record<string, { sql: string; byTime?: boolean }>>;
 }
 
 /** The spec's facts for `lookups`: each column's names, with their codes where the file has them.
@@ -122,7 +122,7 @@ export const yearIn = (column: string, what = "fiscal_year", from = column): Fil
 export const daysInYears = (column: string, what: string, years: string): Filter => (c, sql) => {
   const known = sql.lookup(years).map((k) => k.name ?? "").sort();
   const [first, last] = [`${known[0]}-01-01`, `${known.at(-1)}-12-31`];
-  if ((c.start !== undefined && realDate(c.start) < first) || (c.end !== undefined && (realDate(c.end) < first || realDate(c.end) > last))) {
+  if ((c.start !== undefined && (realDate(c.start) < first || realDate(c.start) > last)) || (c.end !== undefined && (realDate(c.end) < first || realDate(c.end) > last))) {
     throw new NotInCopyError(`BetaNYC's copy has ${first} to ${last < sql.table.dataDate ? last : sql.table.dataDate}, and those dates go beyond it`, "Ask about dates inside it.");
   }
   return days(column, what, true)(c, sql);
@@ -162,7 +162,7 @@ export const days = (column: string, what: string, past = false): Filter => (c, 
 export const amounts = (column: string): Filter => (c, { p }) => {
   const from = c.start === undefined ? undefined : amount(c.start);
   const to = c.end === undefined ? undefined : amount(c.end);
-  if (from !== undefined && to !== undefined && Number(from) > Number(to)) throw new BadFilterError("amount_min is more than amount_max. Swap them.");
+  if (from !== undefined && to !== undefined && Number(from) > Number(to)) throw new BadFilterError("amount_min is more than amount_max. For checks, amount_min is 0 when it is left out.");
   return [from !== undefined && `${column} >= ${p(from)}::decimal(18,2)`, to !== undefined && `${column} <= ${p(to)}::decimal(18,2)`].filter(Boolean).join(" and ") || "true";
 };
 /** The API's ranges always have both ends, so rangeCriterion fills in one left out, with a date or
@@ -366,7 +366,7 @@ export async function copyGroups(
       { sql: `select count(*) k from (select ${key} g from t where ${where} and ${r.only} group by 1)`, values },
       {
         sql:
-          `select coalesce(${label}::varchar, ${g.blank ? `'${g.blank}'` : "''"}) as "group", * exclude (g, label) from (select ${key} g, max(${g.sql}) as label, ${r.groupMeasures} from ${matching(def, where)} and ${r.only} group by 1) ` +
+          `select coalesce(${label}::varchar, '') as "group", * exclude (g, label) from (select ${key} g, max(${g.sql}) as label, ${r.groupMeasures} from ${matching(def, where)} and ${r.only} group by 1) ` +
           `order by ${g.byTime ? "g nulls last" : `${r.largest}, g nulls last`} limit ${r.pageSize} offset ${offset}`,
         values,
       },
