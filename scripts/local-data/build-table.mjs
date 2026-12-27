@@ -73,6 +73,10 @@ try {
     const [{ n }] = await all(`select count(distinct "${def.yearly}") n from ${from}`);
     if (n !== o.downloads) fail(`the files have ${n} different years in "${def.yearly}", and --downloads says ${o.downloads}: this table is one download per year`);
   }
+  for (const [what, sql] of Object.entries(def.input ?? {})) {
+    const [{ n }] = await all(`select count(*) n from ${from} where ${sql}`);
+    if (n !== "0") fail(`${n} records break this rule: ${what}`);
+  }
   for (const { where, by } of def.unique ?? []) {
     const keys = by.map((k) => `"${k}"`).join(", ");
     const [bad] = await all(`select count(*) n, any_value(id) x from (select concat_ws(' ', ${keys}) id from ${from} where ${where} group by ${keys} having count(*) > 1)`);
@@ -100,7 +104,7 @@ try {
   const rows = b.reduce((n, r) => n + Number(r.n), 0);
   if (rows !== Number(o["expect-rows"])) fail(`${rows} rows; expected ${o["expect-rows"]}`);
   for (const [what, sql] of Object.entries(def.rules ?? {})) {
-    const [{ n }] = await all(`select count(*) n from read_parquet(${q(tmp)}) where ${sql}`);
+    const [{ n }] = await all(`select count(*) n from read_parquet(${q(tmp)}) where ${sql.replaceAll("FILE", q(tmp))}`);
     if (n !== "0") fail(`${n} records break this rule: ${what}`);
   }
   c.closeSync();

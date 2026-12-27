@@ -178,16 +178,24 @@ export const nychaCheck = (o = {}) => ({
   "Expense Category Code": "54766", "Expense Category": "SUPPLIES", Program: "DEFAULT", Project: "DEFAULT", ...o,
 });
 const other = (o) => nychaCheck({ "Spending Category": "Other", "Contract ID": "-", ...o });
+const SECTION_8 = { "Spending Category": "Section 8", "Section 8": "Y" };
+/** Made-up payees who are people, some beside an organization, in the forms the real file has. */
+export const PEOPLE = [
+  ["Robin Jones", { "Expense Category": "FAM SELF SUFF CREDITS RESERVE" }], ["ALEX & JO DOE", { "Expense Category": "TEMPORARY STAFF & STIPENDS" }], ["STIPEND WORKER SERVICES", { "Expense Category": "TEMPORARY STAFF & STIPENDS" }],
+  ["PAT ROE AS M/N/G OF KIM ROE, AN INFANT, J/W/O OF SAVINGS BANK CORP", {}], ["PAT ROE LEGAL GUARDIAN OF KIM ROE AND A FEDERAL SAVINGS ASSOCIATION", {}], ["PAT ROE AND LAW FIRM, P.C. AS ATTORNEYS", {}], ["PAT ROE C/O LAW FIRM LLP", {}],
+  ["ESTATE OF PAT ROE, ASSOC LP", SECTION_8], ["EDISON LANDLORD", SECTION_8], ["Sam Landlord", SECTION_8], ["FEDERAL BANK LANDLORD", SECTION_8], ["PAT ROE INC", { "Expense Category": "ACCRUED CONTINGENCY LIABILITY" }],
+];
 /** NYCEDC's and NYCHA's spending. */
 export function buildOtherSpending(dir) {
-  buildTable(dir, "spending-nycedc", [nycedcCheck(), nycedcCheck(), nycedcCheck({ "Fiscal year": "2024", "Payee Name": "SKANSKA USA BUILDING", "Check Amount": "-5.00", "Spending Category": "Contracts", "Budget Name": "PIER" })]);
+  buildTable(dir, "spending-nycedc", [nycedcCheck(), nycedcCheck(), nycedcCheck({ "Fiscal year": "2024", "Expense Category Code": "2201", "Payee Name": "SKANSKA USA BUILDING", "Check Amount": "-5.00", "Spending Category": "Contracts", "Budget Name": "PIER" })]);
   buildTable(dir, "spending-nycha", [
     nychaCheck(), nychaCheck({ "Line Number": "2", "Amount Spent": "20.00" }), // one check of $30, two lines
-    // A voided check: its lines, and the VOIDED ones that take it back.
-    nychaCheck({ "Document ID": "D2", "Check Amount": "500.00", "Amount Spent": "500.00", "Check Status": "NEGOTIABLE" }), nychaCheck({ "Document ID": "D2", "Check Amount": "-500.00", "Amount Spent": "-", "Check Status": "VOIDED" }),
-    nychaCheck({ "Document ID": "N/A", "Check Amount": "70.00", "Amount Spent": "-", "Check Status": "PAID", Vendor: "N/A", "Spending Category": "Payroll", "Contract ID": "-", Year: "2024", "Issue Date": "2024-01-05" }),
-    other({ "Document ID": "D3", Vendor: "Robin Jones", "Amount Spent": "1.00", "Expense Category": "FAM SELF SUFF CREDITS RESERVE" }), other({ "Document ID": "D4", Vendor: "ALEX & JO DOE", "Amount Spent": "2.00", "Expense Category": "TEMPORARY STAFF & STIPENDS" }),
-    other({ "Document ID": "D5", Vendor: "CONSOLIDATED EDISON CO OF NY INC", "Amount Spent": "3.00" }), other({ "Document ID": "D6", "Spending Category": "Section 8", "Section 8": "Y", Vendor: "N/A(Privacy/Security)", "Amount Spent": "4.00" }),
-    other({ "Document ID": "D7", "Spending Category": "Section 8", "Section 8": "Y", Vendor: "Sam Landlord", "Amount Spent": "5.00" }),
+    // A voided check: its lines, and a VOIDED one that takes it back, in another category.
+    nychaCheck({ "Document ID": "D2", "Check Amount": "500.00", "Amount Spent": "500.00", "Check Status": "NEGOTIABLE" }), other({ "Document ID": "D2", "Check Amount": "-500.00", "Amount Spent": "-", "Check Status": "VOIDED", Vendor: "ACME INC" }),
+    nychaCheck({ "Document ID": "N/A", "Check Amount": "70.00", "Amount Spent": "-", "Check Status": "PAID", Vendor: "N/A", "Spending Category": "Payroll", "Contract ID": "-", "Purchase Order Type": "-", Year: "2024", "Issue Date": "2024-01-05" }),
+    ...PEOPLE.map(([Vendor, o], i) => other({ "Document ID": `P${i}`, Vendor, "Amount Spent": "1.00", "Check Amount": "1.00", ...o })),
+    other({ "Document ID": "D5", Vendor: "CONSOLIDATED EDISON CO OF NY INC", "Amount Spent": "3.00", "Check Amount": "3.00" }), other({ "Document ID": "D6", ...SECTION_8, Vendor: "N/A(Privacy/Security)", "Amount Spent": "4.00", "Check Amount": "4.00" }),
+    other({ "Document ID": "D7", ...SECTION_8, Vendor: "TWSP HOUSING AUTHORITY", "Amount Spent": "5.00", "Check Amount": "5.00" }),
+    nychaCheck({ "Document ID": "D8", "Purchase Order Type": "BLANKET AGREEMENT", Purpose: "ROOFS call 212-555-0100 or lee.worker@nycha.example.gov", Vendor: "ROOFCO", "Amount Spent": "6.00", "Check Amount": "6.00", "Expense Category Code": "1" }),
   ]);
 }

@@ -73,21 +73,24 @@ const ofPrime = (sql) =>
 const bySub = (sub, prime) => `case when "Vendor Record Type" = 'Sub Vendor' then ${sub} else ${prime} end`;
 
 /**
- * NYCHA's spending names people who get a payment, tenants in a savings program and paid workers among
- * them. A payee is named in the file only when the name says it is an organization, or when it is
- * paid on a contract. Everyone else is WITHHELD, and so cannot be searched. The published record is the
- * Comptroller's; this is BetaNYC's choice about its own copy.
+ * NYCHA's spending names people: tenants in a savings program, children in court settlements, paid workers,
+ * small landlords. A payee is named in the file only when it is paid on a contract, or when the name has a word only an
+ * organization has and nothing that points to a person. Everyone else has no name there and
+ * name_left_out = true. The published record is the Comptroller's; this is BetaNYC's choice about its own copy, and
+ * it leaves out too much rather than too little.
  */
-export const WITHHELD = "Name left out by BetaNYC: may be a person";
 const ORGANIZATION =
-  "\\b(INC|INCORPORATED|LLC|L[.]L[.]C|CORP|CORPORATION|LTD|LIMITED|LP|L[.]P|LLP|PLLC|P[.]?C|DPC|COMPANY|ASSOCIATION|ASSOCIATES|ASSOC|GROUP|SERVICES?|DEPARTMENT|DEPT|BANK|AUTHORITY|UNIVERSITY|COLLEGE|SCHOOL|FOUNDATION|" +
-  "INSURANCE|REALTY|MANAGEMENT|MGMT|PROPERTIES|PROPERTY|HOLDINGS?|HOUSING|HDFC|APARTMENTS?|HOUSES|EQUITIES|VENTURES|PARTNERS|PARTNERSHIP|ENTERPRISES?|SOLUTIONS|SYSTEMS|CENTER|COUNCIL|CORPS|CLUB|UNION|MUSEUM|LIBRARY|" +
-  "COMMISSION|COMMISSIONER|AGENCY|EDISON|GRID|VERIZON|POSTAL|FEDERAL|STATE OF|CITY OF|NEW YORK CITY|NYC|NYCHA|OFFICE OF|TRUST FUND|ANNUITY|TEAMSTERS|PITNEY BOWES)\\b";
-const nychaPayee =
-  `case when "Vendor" is null or "Vendor" in ('', '-') then null when starts_with("Vendor", 'N/A') then "Vendor" ` +
-  `when "Spending Category" = 'Contracts' or regexp_matches(upper("Vendor"), ${q(ORGANIZATION)}) then "Vendor" else ${q(WITHHELD)} end`;
-/** A voided check is in the file as its own lines and again as VOIDED ones. */
-const NYCHA_VOID = `"Check Status" = 'VOIDED' or (coalesce("Document ID", '') not in ('', '-', 'N/A') and bool_or("Check Status" = 'VOIDED') over (partition by "Document ID", "Spending Category"))`;
+  "\\b(INC|INCORPORATED|LLC|L[.]L[.]C|CORP|CORPORATION|CRP|LTD|LLP|PLLC|DPC|COMPANY|ASSOCIATION|ASSOCIATES|SERVICES|DEPARTMENT|DEPT|AUTHORITY|UNIVERSITY|FOUNDATION|INSURANCE|REALTY|MANAGEMENT|MGMT|PROPERTIES|HOLDINGS?|HOUSING|HSG|" +
+  "HDFC|APARTMENTS|EQUITIES|VENTURES|PARTNERS|PARTNERSHIP|ENTERPRISES?|SOLUTIONS|SYSTEMS|MUSEUM|LIBRARY|COMMISSION|COMMISSIONERS|AGENCY|CONSOLIDATED EDISON|CON EDISON|NATIONAL GRID|VERIZON|POSTAL|STATE OF NEW YORK|NEW YORK STATE|" +
+  "CITY OF|TOWN OF|TOWNSHIP|TWSP|VILLAGE OF|COUNTY|NEW YORK CITY|NYC|NYCHA|OFFICE OF|TRUST FUND|ANNUITY|TEAMSTERS|BROTHERHOOD|BHD|I B E W|IBEW|PIPEFITTERS|ORGANIZATION OF|BRIDGES AND TUNNELS|PITNEY BOWES)\\b|\\b(LP|L[.]P[.]?|PC|P[.]C[.]?)$";
+/** Words of a payment to, or for, a person, whoever else is named beside them. */
+const PERSON =
+  "[A-Z]/N/G|\\bN/G\\b|INFANT|\\bINF\\b|\\bMINOR\\b|J/W/O|GUARDIAN|BENEFIT OF|ESTATE OF|DECEASED|ADMINISTRAT(OR|RIX)|EXECUT(OR|RIX)|INDIVIDUALLY|C/O|F/?B/?O|A/K/A|ATTORNEY|ATTYS?\\b|\\bESQ|\\b(MR|MRS|MS|MISS|DR)[. ]| AS |\\bAND/OR\\b";
+/** Kinds of payment that go to people: no payee of these is named, whatever the name says. */
+const TO_PEOPLE = "^(ACCRUED CONTINGENCY LIABILITY|TEMPORARY STAFF|FAM(ILY)? SELF SUFF|LOCAL CARFARE)";
+const nychaNamed = `"Spending Category" = 'Contracts' or starts_with("Vendor", 'N/A') or (regexp_matches(upper("Vendor"), ${q(ORGANIZATION)}) and not regexp_matches(upper("Vendor"), ${q(PERSON)}) and not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}))`;
+/** A voided check is in the file as its own lines and again as VOIDED ones, sometimes in another category. */
+const NYCHA_VOID = `"Check Status" = 'VOIDED' or (coalesce("Document ID", '') not in ('', '-', 'N/A') and bool_or("Check Status" = 'VOIDED') over (partition by "Document ID"))`;
 
 export const TABLES = {
   contracts: {
@@ -443,7 +446,8 @@ export const TABLES = {
       fiscal_year: '"Year"::smallint',
       issue_date: '"Issue Date"::date',
       document_id: text("Document ID"),
-      payee_name: nychaPayee,
+      payee_name: `case when ${nychaNamed} then ${text("Vendor")} end`,
+      name_left_out: `${text("Vendor")} is not null and not coalesce(${nychaNamed}, false)`,
       spending_category: '"Spending Category"',
       check_status: '"Check Status"',
       is_void: NYCHA_VOID,
@@ -453,7 +457,7 @@ export const TABLES = {
       contract_id: text("Contract ID"),
       purchase_order_type: text("Purchase Order Type"),
       release_number: text("Release Number"),
-      purpose: text("Purpose"),
+      purpose: nychaPurpose("Purpose", "Purchase Order Type"),
       industry: `trim(${text("Industry")})`,
       funding_source: text("Funding Source"),
       responsibility_center: text("Responsibility Center"),
@@ -464,8 +468,17 @@ export const TABLES = {
     },
     money: ["amount_spent", "check_amount"],
     order: "fiscal_year, spending_category, payee_name, issue_date, document_id",
+    yearly: "Year",
+    input: { "a payroll line has only its check's amount": `"Spending Category" = 'Payroll' and "Amount Spent" <> '-'` },
     rules: {
-      "no person's name got through": `payee_name is not null and spending_category <> 'Contracts' and payee_name <> ${q(WITHHELD)} and not starts_with(payee_name, 'N/A') and not regexp_matches(upper(payee_name), ${q(ORGANIZATION)})`,
+      // Another way than the one that chose the names.
+      "no name of a person got through":
+        "spending_category <> 'Contracts' and payee_name is not null and not starts_with(payee_name, 'N/A') and (regexp_matches(upper(payee_name), 'INFANT|GUARDIAN|ESTATE OF|ATTORNEY|/N/G|J/W/O|C/O') " +
+        "or regexp_matches(expense_category, 'SETTLE|STIPEND|SELF SUFF|CONTINGENCY') or name_left_out)",
+      "no note of a purchase order, email address or phone number got through": "purpose is not null and (coalesce(purchase_order_type, '') not in ('BLANKET AGREEMENT', 'PLANNED AGREEMENT') or regexp_matches(purpose, '@[A-Za-z]+[.]') or regexp_matches(purpose, '[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}'))",
+      // Each check is the sum of its lines, or a line's share is not what it says.
+      "a check is not the sum of its lines":
+        "not is_void and document_id not in ('N/A') and document_id in (select document_id from read_parquet(FILE) where not is_void and document_id not in ('N/A') group by 1 having coalesce(sum(amount_spent), 0) <> max(check_amount) or min(check_amount) <> max(check_amount))",
     },
   },
 };

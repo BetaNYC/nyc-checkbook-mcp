@@ -224,7 +224,7 @@
           "filtered",
           "counted"
         ],
-        "detail": "BetaNYC joined the yearly files; left out invoice numbers; left out checks that were voided; and left out payee names that may be a person's, such as a tenant in a savings program or a paid worker. A payee is named only when the name says it is an organization, or when it is paid on a contract. No amounts were changed. The server adds up each line's own share of its check."
+        "detail": "BetaNYC joined the yearly files; left out invoice numbers; left out checks that were voided; left out the free-text notes on purchase orders, and email addresses and phone numbers in agreement titles; and left out payee names that may be a person's, such as a tenant in a savings program, a child in a court settlement, a paid worker or a small landlord. A payee is named only when it is paid on a contract, or when its name has a word only an organization has and nothing that points to a person. This can leave out some organizations too. No amounts were changed: every check that was not voided equals the sum of its lines. The server adds up each line's own share of its check."
       },
       "verify_at": "https://www.checkbooknyc.com/",
       "freshness": {
@@ -237,6 +237,7 @@
         "end": null,
         "geography": "New York City: NYCHA (Housing Authority)",
         "known_gaps": [
+          "BetaNYC adds years as it downloads them. Each answer gives the years in the file.",
           "Payments made after the download are missing.",
           "Payees without a name cannot be searched by name, and count as one group."
         ]

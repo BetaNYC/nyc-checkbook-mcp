@@ -73,8 +73,8 @@ export interface CopyTable {
   leaveOut?: string;
   /** A column worked out over the matching rows, as "SQL as name", for the counts and sums. */
   over?: string;
-  /** What group_by can name: the SQL, and whether groups go by time. */
-  groups: Readonly<Record<string, { sql: string; byTime?: boolean }>>;
+  /** What group_by can name: the SQL, whether groups go by time, and what a group without a name is called. */
+  groups: Readonly<Record<string, { sql: string; byTime?: boolean; blank?: string }>>;
 }
 
 /** The spec's facts for `lookups`: each column's names, with their codes where the file has them.
@@ -98,8 +98,10 @@ export const codeOrName = (column: string, codeColumn: string | null, what: stri
   // `agency_name` beside `agency`: the one name groups use, which no record may spell that way.
   const known = [...lookup(column), ...lookup(`${column}_name`)];
   if (codeColumn && known.some((k) => k.code === v)) return `${codeColumn} = ${p(v)}`;
-  const code = known.find((k) => k.name?.toUpperCase() === v.toUpperCase())?.code;
-  if (codeColumn && code) return `${codeColumn} = ${p(code)}`;
+  const codes = new Set(known.filter((k) => k.name?.toUpperCase() === v.toUpperCase()).map((k) => k.code));
+  // One code: every spelling of it. Several codes with one name: the name.
+  const [code] = codes;
+  if (codeColumn && code && codes.size === 1) return `${codeColumn} = ${p(code)}`;
   if (known.some((k) => k.name?.toUpperCase() === v.toUpperCase())) return `upper(${column}) = upper(${p(v)})`;
   throw new NotInCopyError(
     `BetaNYC's copy has no ${what} "${v.slice(0, 60)}"`,
@@ -115,6 +117,15 @@ export const yearIn = (column: string, what = "fiscal_year", from = column): Fil
   const years = lookup(column).map((k) => k.name ?? "").filter((y) => y >= first).sort();
   if (!years.includes(v)) throw new NotInCopyError(`BetaNYC's copy does not cover year ${v}`, `It has ${years[0]} to ${years.at(-1)}.`);
   return `${column} = ${p(v)}::smallint`;
+};
+/** Days of a table made of whole years: a range that reaches outside them is refused, not cut short. */
+export const daysInYears = (column: string, what: string, years: string): Filter => (c, sql) => {
+  const known = sql.lookup(years).map((k) => k.name ?? "").sort();
+  const [first, last] = [`${known[0]}-01-01`, `${known.at(-1)}-12-31`];
+  if ((c.start !== undefined && realDate(c.start) < first) || (c.end !== undefined && (realDate(c.end) < first || realDate(c.end) > last))) {
+    throw new NotInCopyError(`BetaNYC's copy has ${first} to ${last < sql.table.dataDate ? last : sql.table.dataDate}, and those dates go beyond it`, "Ask about dates inside it.");
+  }
+  return days(column, what, true)(c, sql);
 };
 /** A word or phrase in any of these columns, in any case. */
 export const containsAny = (...columns: string[]): Filter => (c, { p }) => {
@@ -158,8 +169,9 @@ export const amounts = (column: string): Filter => (c, { p }) => {
  * amount the API takes for "no limit". The copy has records beyond some of those: open that end again. */
 export function openEnds(criteria: readonly Criteria[], input: Readonly<Record<string, unknown>>): Criteria[] {
   return criteria.map((c) => {
-    if (c.type !== "range") return c;
-    const [from, to] = c.name === "current_amount" || c.name === "check_amount" ? ["amount_min", "amount_max"] : [`${c.name}_from`, `${c.name}_to`];
+    // Checks: with no amount_min the range starts at 0, in the City's copy and in the API too.
+    if (c.type !== "range" || c.name === "check_amount") return c;
+    const [from, to] = c.name === "current_amount" ? ["amount_min", "amount_max"] : [`${c.name}_from`, `${c.name}_to`];
     const given = (k: string) => input[k] !== undefined && input[k] !== "";
     return { ...c, start: given(from) ? c.start : undefined, end: given(to) ? c.end : undefined };
   });
@@ -230,6 +242,8 @@ export interface PageRequest {
   /** Aggregates for `counts`, grouped by `kind`. */
   measures: string;
   kind: string;
+  /** The counts only, with no record read. */
+  countsOnly?: boolean;
   /** More questions about the listed page; `ids` is SQL for the page's contract IDs. */
   more?: (ids: string) => string[];
 }
@@ -249,14 +263,14 @@ export async function copyPage(store: LocalStore, def: CopyTable, r: PageRequest
     const page = `select row_no${r.more ? ", contract_id" : ""} from t where ${where} and ${r.only} order by ${r.order}, t.row_no limit ${r.pageSize} offset ${offset}`;
     return [
       { sql: `select ${r.kind} as kind, count(*) as n, ${r.measures} from ${matching(def, where)} group by 1 order by 1`, values },
-      {
+      ...(r.countsOnly ? [] : [{
         sql: `with page as materialized (${page}) select ${r.columns} from t where ${where} and row_no in (select row_no from page) order by ${r.order}, t.row_no`,
         values,
-      },
+      }]),
       ...(r.more?.(`select contract_id from (${page})`) ?? []).map((sql) => ({ sql, values })),
     ];
   }, signal);
-  const [counts, records, ...more] = results;
+  const [counts, records = [], ...more] = results;
   return { table, counts, records, more };
 }
 
@@ -285,7 +299,7 @@ export async function copyGroups(
       { sql: `select count(*) k from (select ${key} g from t where ${where} and ${r.only} group by 1)`, values },
       {
         sql:
-          `select coalesce(${label}::varchar, '') as "group", * exclude (g, label) from (select ${key} g, max(${g.sql}) as label, ${r.groupMeasures} from ${matching(def, where)} and ${r.only} group by 1) ` +
+          `select coalesce(${label}::varchar, ${g.blank ? `'${g.blank}'` : "''"}) as "group", * exclude (g, label) from (select ${key} g, max(${g.sql}) as label, ${r.groupMeasures} from ${matching(def, where)} and ${r.only} group by 1) ` +
           `order by ${g.byTime ? "g nulls last" : `${r.largest}, g nulls last`} limit ${r.pageSize} offset ${offset}`,
         values,
       },

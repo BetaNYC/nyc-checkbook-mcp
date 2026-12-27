@@ -379,7 +379,7 @@ async function spendingPage(
     tool,
     {
       ...extra,
-      answered_by: aboutCopy(table, ASK_LIVE),
+      answered_by: aboutCopy(table, criteria.some((c) => c.name === "payee_name_exact") ? "" : ASK_LIVE).trim(),
       total_records: total,
       page,
       page_size,
@@ -448,8 +448,8 @@ async function spendingSum(
 const COPY_PROBLEMS = (what: string): Partial<Record<LocalStoreError["problem"], string>> => ({
   starting: `This server is still checking its copy of ${what}. Nothing is wrong with your question. Try again in a minute.`,
   busy: "This server is busy: too many questions at once. Nothing is wrong with your question. Try again in a minute.",
-  "too-big": "That question is too big for this server's memory limit. Make it smaller: add a filter, or ask for a smaller page.",
-  "too-slow": "That question took too long, so it was stopped. Make it smaller: add a filter, or ask for a smaller page.",
+  "too-big": "That question is too big for this server's memory limit. Make it smaller: add a filter, or ask for fewer records or groups.",
+  "too-slow": "That question took too long, so it was stopped. Make it smaller: add a filter, or ask for fewer records or groups.",
 });
 
 /**
@@ -483,7 +483,7 @@ async function copyOrLive(
   };
   const [one, only] = [copyOnly.length === 1, copyOnly.join(" and ")];
   if (input.live) {
-    if (copyOnly.length) throw new GuidanceError(`${only} ${one ? "works" : "work"} only with BetaNYC's copy: this server cannot ask Checkbook NYC's API for ${one ? "it" : "them"}. Leave out live=true, or leave out ${only}.`);
+    if (copyOnly.length) throw new GuidanceError(`${only} ${one ? "works" : "work"} only with BetaNYC's copy: this server cannot ask Checkbook NYC's API for ${one ? "it" : "them"}. Leave out live=true${copyOnly.some((k) => k.startsWith("entity=")) ? "" : `, or leave out ${only}`}.`);
     return live();
   }
   let why: string;
@@ -505,7 +505,9 @@ async function copyOrLive(
       why = err.message;
     } else if (err instanceof LocalStoreError && err.problem === "unavailable") {
       why = `BetaNYC's copy of ${def.title} is not available on this server right now`;
-      if (copyOnly.length) throw new GuidanceError(`${why}, and this server cannot ask Checkbook NYC's API for ${only}. Try again in a few minutes, or leave out ${only}.`);
+      // Never "leave out entity": that would answer for the City instead.
+      const orLeaveOut = copyOnly.some((k) => k.startsWith("entity=")) ? "" : `, or leave out ${only}`;
+      if (copyOnly.length) throw new GuidanceError(`${why}, and this server cannot ask Checkbook NYC's API for ${only}. Try again in a few minutes${orLeaveOut}.`);
     } else {
       const say = err instanceof LocalStoreError ? COPY_PROBLEMS(def.title)[err.problem] : undefined;
       throw say ? new GuidanceError(say) : err;
@@ -806,7 +808,7 @@ async function simpleFromCopy(store: LocalStore, def: SimpleTable, tool: string,
   const base = { criteria: [...openEnds(criteria, { ...input }), ...valueCriteria({ keyword: input.keyword }, { keyword: "keyword" })], only: "true", page, pageSize, measures: sumsOf(def), kind: "'record'" };
   const found = by
     ? await copyGroups(store, def, { ...base, by, groupMeasures: `count(*) as records, ${sumsOf(def)}`, largest: largestOf(def) }, signal)
-    : await copyPage(store, def, { ...base, columns: def.columns, order: def.order }, signal);
+    : await copyPage(store, def, { ...base, columns: def.columns, order: def.order, countsOnly: totalsOnly }, signal);
   const { kind: _kind, n, ...totals } = found.counts[0] ?? {};
   const note = def.adding(found.table);
   return textResult(
@@ -851,7 +853,9 @@ function budgetOrRevenue(
 
 /** Refuses, for the City's spending, what only NYCEDC's or NYCHA's has. */
 function checkCityOnly(input: { keyword?: string; spending_category?: string; group_by?: string }): void {
-  const other = 'only with entity="nycedc" or entity="nycha"';
+  const by = input.group_by ?? "";
+  const having = input.keyword ? ["nycedc", "nycha"] : [NYCEDC_SPENDING, NYCHA_SPENDING].filter((t) => Object.hasOwn(t.groups, by)).map((t) => (t === NYCHA_SPENDING ? "nycha" : "nycedc"));
+  const other = `only with ${having.map((e) => `entity="${e}"`).join(" or ")}`;
   if (input.keyword) throw new GuidanceError(`keyword works ${other}. For the City, use payee_name, or group_by in sum_spending.`);
   if (input.spending_category === "s8") throw new GuidanceError('Section 8 (s8) is NYCHA\'s spending. Add entity="nycha".');
   if (input.group_by && !Object.hasOwn(SUM_GROUPS, input.group_by)) throw new GuidanceError(`group_by="${input.group_by}" works ${other}. The City's spending can be grouped by ${Object.keys(SUM_GROUPS).join(", ")}.`);
@@ -971,7 +975,7 @@ const otherSpendingShape = {
   entity: spendingEntitySchema,
   payee_match: z.enum(["contains", "exact"]).optional().describe("How payee_name matches, in any case: part of the name (default) or the whole name"),
   spending_category: z.enum([...SPENDING_CATEGORY_CODES, "s8"]).optional().describe("cc Capital Contracts, c Contracts, p Payroll, o Others, ta Trust & Agency, s8 Section 8 (nycha only); omit for all"),
-  keyword: z.string().optional().describe("nycedc and nycha only: words in the purpose, budget name, expense category, funding source or responsibility center"),
+  keyword: z.string().optional().describe("nycedc and nycha only: words in the purpose, budget name, expense category, funding source, responsibility center, program or project"),
 };
 /** For a tool that takes `shape` only where there is a copy: typed as always there, and optional. */
 const ifCopy = <S extends z.ZodRawShape>(local: unknown, shape: S): S => (local ? shape : {}) as S;
@@ -1007,7 +1011,7 @@ const spendingFilters = {
 /** The same where there is a copy, whose totals make this matter more. */
 const copyFilters = {
   ...spendingFilters,
-  amount_max: z.number().optional().describe("Maximum check amount. Without amount_min, the range starts at 0: negative checks (corrections) are left out"),
+  amount_max: z.number().optional().describe("Maximum check amount (nycha: the invoice line's share). Without amount_min, the range starts at 0: negative checks (corrections) are left out"),
 };
 type SpendingFilters = { [K in keyof typeof spendingFilters]?: z.infer<(typeof spendingFilters)[K]> };
 
@@ -1879,7 +1883,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
         description:
           "Search NYC spending (check) records. Filter by agency, payee, contract, date range, amount, or expense category. " +
           "Either fiscal_year or issue_date_from is required." +
-          (local ? ` ${COPY_TIP} For totals, use sum_spending.` : "") + (others ? " NYCEDC and NYCHA spending too, with entity." : ""),
+          (local ? ` ${COPY_TIP} For totals, use sum_spending.` : "") + (others ? " NYCEDC and NYCHA spending too, with entity; for those no year or date is needed." : ""),
         inputSchema: strictSchema({
           ...(local ? copyFilters : spendingFilters),
           page: pageSchema,

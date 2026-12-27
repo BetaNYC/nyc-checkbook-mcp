@@ -5,7 +5,7 @@ import { DuckDBInstance } from "@duckdb/node-api";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { build, newDir, removeDir } from "./helpers/local-data.mjs";
-import { buildOtherSpending, buildTable, nychaCheck, withCopies } from "./helpers/local-tables.mjs";
+import { buildOtherSpending, buildTable, nychaCheck, PEOPLE, withCopies } from "./helpers/local-tables.mjs";
 
 let dir;
 before(() => {
@@ -25,8 +25,8 @@ test("NYCEDC: totals, groups and records, and a warning that the City's spending
     const one = (await ask("sum_spending", { entity: "nycedc", group_by: "payee_name", limit: 1 })).json;
     assert.match(one.showing, /^Showing 1 of 2 groups, largest first\. For more, raise limit/);
     for (const [args, n] of [
-      [{ payee_name: "skanska" }, 3], [{ payee_name: "skanska usa", payee_match: "exact" }, 2], [{ spending_category: "c" }, 1], [{ spending_category: "cc" }, 2], [{ keyword: "pier" }, 1], [{ expense_category: "2200" }, 3],
-      [{ contract_id: "CTA180120250000001", fiscal_year: "2024" }, 1], [{ amount_max: 0 }, 1], [{ amount_min: 0 }, 2],
+      [{ payee_name: "skanska" }, 3], [{ payee_name: "skanska usa", payee_match: "exact" }, 2], [{ spending_category: "c" }, 1], [{ spending_category: "cc" }, 2], [{ keyword: "pier" }, 1], [{ expense_category: "2200" }, 2], [{ expense_category: "equipment" }, 3],
+      [{ contract_id: "CTA180120250000001", fiscal_year: "2024" }, 1], [{ amount_max: 200 }, 2], [{ amount_min: -10, amount_max: 0 }, 1],
     ]) assert.equal((await ask("search_spending", { entity: "nycedc", ...args })).json.total_records, n, JSON.stringify(args));
     for (const [args, says] of [
       [{ issue_date_from: "2025-01-01" }, /no dates in this file\. Use fiscal_year/], [{ agency_code: "801" }, /cannot filter by agency_code/], [{ spending_category: "s8" }, /no spending category "s8" here/], [{ live: true }, /entity="nycedc" works only with BetaNYC's copy/],
@@ -39,32 +39,49 @@ test("NYCEDC: totals, groups and records, and a warning that the City's spending
 test("NYCHA: each line's own share is added up, once, and voided checks are left out", async () => {
   await withCopies(dir, async ({ ask, calls }) => {
     const all = (await ask("sum_spending", { entity: "nycha" })).json;
-    assert.deepEqual(all.totals, { records: 8, amount_spent: "115.00" }); // 10 + 20 + 70 + 1 + 2 + 3 + 4 + 5
-    assert.deepEqual((await ask("sum_spending", { entity: "nycha", group_by: "spending_category" })).json.groups.map((g) => [g.spending_category, g.amount_spent]), [["Payroll", "70.00"], ["Contracts", "30.00"], ["Section 8", "9.00"], ["Other", "6.00"]]);
+    assert.deepEqual(all.totals, { records: 19, amount_spent: "130.00" }); // 10 + 20 + 70 + 12 people + 3 + 4 + 5 + 6
+    assert.deepEqual((await ask("sum_spending", { entity: "nycha", group_by: "spending_category" })).json.groups.map((g) => [g.spending_category, g.amount_spent]), [["Payroll", "70.00"], ["Contracts", "36.00"], ["Section 8", "13.00"], ["Other", "11.00"]]);
     assert.deepEqual((await ask("sum_spending", { entity: "nycha", group_by: "issue_month" })).json.groups.map((g) => g.issue_month), ["2024-01", "2025-03"]);
     for (const [args, n] of [
-      [{ fiscal_year: "2025" }, 7], [{ issue_date_to: "2024-12-31" }, 1], [{ spending_category: "s8" }, 2], [{ spending_category: "p" }, 1], [{ payee_name: "edison" }, 1], [{ contract_id: "PO1000002" }, 2], [{ keyword: "red hook", amount_min: 20 }, 2],
+      [{ fiscal_year: "2025" }, 18], [{ issue_date_to: "2024-12-31" }, 1], [{ spending_category: "s8" }, 6], [{ spending_category: "p" }, 1], [{ payee_name: "edison" }, 1], [{ contract_id: "PO1000002" }, 3], [{ keyword: "red hook", amount_min: 20 }, 2], [{ issue_date_from: "2025-01-01" }, 18],
     ]) assert.equal((await ask("search_spending", { entity: "nycha", ...args })).json.total_records, n, JSON.stringify(args));
     assert.equal(calls.length, 0);
   });
 });
 
+test("NYCHA: dates outside the years in the file are refused, never answered with $0", async () => {
+  await withCopies(dir, async ({ ask, calls }) => {
+    for (const args of [{ issue_date_from: "2020-01-01", issue_date_to: "2020-12-31" }, { issue_date_from: "2023-06-01" }, { issue_date_to: "2027-01-01" }, { fiscal_year: "2020" }]) {
+      const r = await ask("sum_spending", { entity: "nycha", ...args });
+      assert.equal(r.error, true, JSON.stringify(args));
+      assert.match(r.text, /2024/);
+    }
+    assert.equal(calls.length, 0);
+  });
+});
+
 test("NYCHA: no person's name is in the file or an answer", async () => {
+  const words = /robin|jones|\bdoe\b|\broe\b|landlord|stipend worker|lee\.worker|555-0100|SOAP/i;
   await withCopies(dir, async ({ ask }) => {
-    for (const name of ["robin", "jones", "doe", "landlord"]) assert.equal((await ask("search_spending", { entity: "nycha", payee_name: name })).json.total_records, 0, name);
-    const r = await ask("search_spending", { entity: "nycha", keyword: "stipends" });
-    assert.equal(r.json.records[0].payee_name, "Name left out by BetaNYC: may be a person");
+    for (const payee_name of ["robin", "doe", "roe", "landlord", "NYC", "may be a person"]) assert.equal((await ask("search_spending", { entity: "nycha", payee_name })).json.total_records, 0, payee_name);
+    const r = await ask("search_spending", { entity: "nycha", page_size: 100 });
+    assert.equal(r.json.records.filter((x) => x.payee_name === "Name left out by BetaNYC: may be a person").length, PEOPLE.length);
+    assert.doesNotMatch(r.text, words);
     assert.match(r.json.answered_by, /left out payee names that may be a person's/);
     assert.match(r.json.note, /many different payees, not one/);
+    const g = (await ask("sum_spending", { entity: "nycha", group_by: "payee_name", spending_category: "s8" })).json.groups;
+    assert.deepEqual(g.map((x) => [x.payee_name, x.records]), [["TWSP HOUSING AUTHORITY", 1], ["Name left out by BetaNYC: may be a person", 4], ["N/A(Privacy/Security)", 1]]);
     // A payee on a contract is named: that is a vendor.
     assert.equal((await ask("search_spending", { entity: "nycha", payee_name: "pat smith" })).json.total_records, 2);
+    assert.equal((await ask("search_spending", { entity: "nycha", payee_name: "roofco" })).json.records[0].purpose, "ROOFS call [phone left out] or [email left out]");
   });
   const current = JSON.parse(readFileSync(join(dir, "spending-nycha", "current.json"), "utf8"));
   const db = await DuckDBInstance.create(":memory:");
   const c = await db.connect();
   const rows = (await c.runAndReadAll(`select * from read_parquet('${join(dir, "spending-nycha", current.file)}')`)).getRowObjectsJson();
-  assert.equal(rows.length, 10);
-  assert.doesNotMatch(JSON.stringify(rows), /robin|jones|\bdoe\b|landlord|I1/i, "nor in any other column, nor the invoice numbers");
+  assert.equal(rows.length, 9 + PEOPLE.length);
+  assert.doesNotMatch(JSON.stringify(rows), words, "nor in any other column");
+  assert.doesNotMatch(JSON.stringify(rows), /"I1"/, "nor the invoice numbers");
   c.closeSync();
   db.closeSync();
 });
@@ -73,11 +90,12 @@ test("the City's spending: a whole payee name, and guidance for what only the ot
   await withCopies(dir, async ({ ask, calls }) => {
     assert.equal((await ask("sum_spending", { payee_name: "acme" })).json.checks > (await ask("sum_spending", { payee_name: "acme inc", payee_match: "exact" })).json.checks, true);
     assert.equal((await ask("search_spending", { entity: "city", fiscal_year: "2025", payee_name: "ACME HOLDINGS", payee_match: "exact" })).json.total_records, 1);
+    assert.doesNotMatch((await ask("search_spending", { fiscal_year: "2025", payee_name: "acme inc", payee_match: "exact" })).json.answered_by, /live=true/);
     for (const [tool, args, says] of [
       ["search_spending", { fiscal_year: "2025", payee_name: "acme", payee_match: "exact", live: true }, /cannot match a whole payee name/],
       ["search_spending", { fiscal_year: "2025", payee_name: "acme", payee_match: "exact", agency_code: "826" }, /agency code 826, and Checkbook NYC's live API cannot match a whole payee name/],
       ["search_spending", { fiscal_year: "2025", keyword: "x" }, /keyword works only with entity/], ["search_spending", { fiscal_year: "2025", spending_category: "s8" }, /Add entity="nycha"/],
-      ["sum_spending", { group_by: "funding_source" }, /works only with entity/],
+      ["sum_spending", { group_by: "funding_source" }, /works only with entity="nycha"\. /], ["sum_spending", { group_by: "budget_name" }, /works only with entity="nycedc"\. /],
     ]) assert.match((await ask(tool, args)).text, says);
     assert.equal(calls.length, 0);
   });
@@ -86,6 +104,9 @@ test("the City's spending: a whole payee name, and guidance for what only the ot
 test("the build stops at a check status or category it does not know", () => {
   const d = newDir();
   try {
+    const refuses = (rows, re) => assert.throws(() => buildTable(d, "spending-nycha", rows), (e) => re.test(String(e.stderr)));
+    refuses([nychaCheck()], /a check is not the sum of its lines/); // $30 check, one line of $10
+    refuses([nychaCheck({ "Spending Category": "Payroll", "Document ID": "N/A", "Check Amount": "100.00", "Amount Spent": "60.00" })], /a payroll line has only its check's amount/);
     for (const o of [{ "Check Status": "LOST" }, { "Spending Category": "Gifts" }, { "Amount Spent": "1.005" }]) assert.throws(() => buildTable(d, "spending-nycha", [nychaCheck(o)]), (e) => /does not know how to read/.test(String(e.stderr)));
   } finally {
     removeDir(d);
