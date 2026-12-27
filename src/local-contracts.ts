@@ -12,7 +12,7 @@
 import type { Criteria } from "./checkbook.js";
 import type { LocalRow, LocalTableSpec } from "./local-store.js";
 import {
-  amounts, codeOrName, contains, days, exact, lookupFacts, NotInCopyError, oneOfSeveral, sameText, TEXT, yearFrom, YES,
+  BadFilterError, amounts, codeOrName, contains, days, exact, lookupFacts, NotInCopyError, oneOfSeveral, sameText, TEXT, yearFrom, YES,
   type CopyTable, type Filter,
 } from "./local-tables.js";
 
@@ -368,6 +368,7 @@ export const CONTRACT_TABLES: readonly CopyTable[] = [CITY_CONTRACTS, CITY_PENDI
 
 /** The criteria the API has no name for: only a copy can use them. */
 export function vendorCriteria(input: { vendor_name?: string; vendor_match?: "contains" | "exact" }, name = "vendor_name"): Criteria[] {
+  if (input.vendor_match && !input.vendor_name) throw new BadFilterError("vendor_match needs a vendor_name. Add one, or leave out vendor_match.");
   if (!input.vendor_name) return [];
   return [{ name: input.vendor_match === "exact" ? "vendor_name_exact" : name, type: "value", value: input.vendor_name }];
 }

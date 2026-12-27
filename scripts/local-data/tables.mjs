@@ -101,18 +101,29 @@ const PERSON =
   "\\b(AS|AND|OR|MBR|MEMBER|MGR|MANAGER|OWNER|TRUSTEE|TRUST|PRES|PRESIDENT|AGENT|SOLE|PROP|PROPRIETOR|HUSBAND|WIFE|DBA|PTR|PTRS|ET AL|FAMILY|MARSHAL|SHERIFF)\\b|D/B/A|&.*\\b(LLP|PLLC|P[.]?C)\\b";
 /** Kinds of payment that go to people: no payee of these is named, whatever the name says. */
 const TO_PEOPLE = "^(ACCRUED CONTINGENCY LIABILITY|TEMPORARY STAFF|FAM(ILY)? SELF SUFF|LOCAL CARFARE)";
-/** Section 8 pays many small landlords whose company is their own name with LLC or INC after it. So one of
- * their companies is named only when its name also has a number or one of these words. */
+/** Section 8 pays many small landlords whose company is their own name with REALTY LLC after it, or only LLC. So one
+ * of their companies is named only when its name has a number or one of these words, AND, unless it starts with a
+ * number as an address does, has at most one word that is neither in this list nor in the next: a full name needs two. */
 const BUSINESS_WORD =
-  "[0-9]|\\b(REAL|REALTY|RLTY|REIT|PROPERTY|PROPERTIES|PROP|PROPCO|HOLDINGS?|MANAGEMENT|MGMT|MGT|ASSOCIATES|ASSOCIATION|ASSOCS?|EQUITY|EQUITIES|HOUSING|HSG|HOUSES?|HOMES?|APARTMENTS?|APTS?|DEVELOPMENTS?|DEVELOPERS?|AVE|AVENUE|STREET|ESTATES?|TOWERS?|TERRACE|PLAZA|COURT|GARDENS?|" +
-  "VENTURES?|PARTNERS|PARTNERSHIP|GROUP|ENTERPRISES?|INVESTMENTS?|INVESTORS?|INVESTING|CAPITAL|OWNERS?|RENTALS?|BUILDINGS?|BUILDERS?|LEASING|ASSETS?|MANOR|VILLAGE|HEIGHTS|RESIDENCES?|RESIDENTIAL|CONSTRUCTION|SERVICES|CENTER|BROOKLYN|BRONX|QUEENS|HARLEM|NY|NYC|YORK|CONCOURSE|PARKWAY|BLVD|BOULEVARD|ROAD|" +
+  "\\b(REAL|REALTY|RLTY|REIT|PROPERTY|PROPERTIES|PROPCO|HOLDINGS?|HOLDCO|MANAGE?MENT|MGMT|MGT|ASSOCIATES|ASSOCIATION|ASSOCS?|EQUITY|EQUITIES|HOUSING|HSG|HOUSES?|HOMES?|APARTMENTS?|APTS?|DEVELOPMENTS?|DEVELOPERS?|DEV|AVE|AVENUE|STREET|ESTATES?|TOWERS?|TERRACE|PLAZA|COURT|GARDENS?|" +
+  "VENTURES?|PARTNERS|PARTNERSHIP|GROUP|ENTERPRISES?|INVESTMENTS?|INVESTORS?|INVESTING|CAPITAL|OWNERS?|RENTALS?|BUILDINGS?|BUILDERS?|LEASING|ASSETS?|MANOR|VILLAGE|HEIGHTS|RESIDENCES?|RESIDENTIAL|CONSTRUCTION|SERVICES?|CENTER|BROOKLYN|BRONX|QUEENS|HARLEM|NY|NYC|YORK|CONCOURSE|PARKWAY|BLVD|BOULEVARD|ROAD|" +
   "SOLUTIONS|ACQUISITIONS?|HOTEL|PORTFOLIO|TENANTS?|LESSEE|HTC|LIHTC|PACT|RAD|PRESERVATION|INCOME|AFFORDABLE|COMMUNITY|COMMUNITIES|RIVERBAY|HDFC|AUTHORITY|FOUNDATION|CONGREGATION|YESHIVA|CHURCH)\\b";
+const NOT_A_NAME =
+  "\\b(INC|INCORPORATED|LLC|CORP|CORPORATION|LTD|LIMITED|LLP|LP|COMPANY|CO|THE|OF|AT|ON|IN|BY|AND|FOR|NEW|EAST|WEST|NORTH|SOUTH|EASTERN|CENTRAL|GRAND|PLACE|SQUARE|CORNER|BRIDGE|OCEAN|VIEW|MASTER|LOW|MIXED|MODERATE|SENIOR|SUPPORTIVE|CITY|STATE|COUNTY|TOWN|II|III|IV|VI|VII|VIII|IX|PHASE|SERIES|" +
+  "ONE|TWO|THREE|FOUR|FIVE|SIX|TEN|FIRST|SECOND|THIRD|FOURTH|FIFTH|SIXTH|ST|TH|ND|RD|AV|UNITED|AMERICAN|NATIONAL|METRO|URBAN|GLOBAL|USA|US|INTERNATIONAL|FAMILY|LIVING|MULTIFAMILY|CONDO|COOP|LOFTS?|CLUSTER|COMMONS|TRUST FUND|FUNDING|MUTUAL|NEIGHBORHOOD|IMPROVEMENT|SHORE|OZ|EXPERIENCE|TOGETHER|" +
+  "BEDFORD|FLATBUSH|BUSHWICK|CROWN|JAMAICA|FLUSHING|CONEY|ISLAND|STATEN|MANHATTAN|ASTORIA|RIDGEWOOD|FORDHAM|TREMONT|MORRISANIA|HAVEN|CROTONA|KINGSBRIDGE|ROCKAWAY|FAR|LAURELTON|ELMHURST|WOODSIDE|SUNNYSIDE|EASTCHESTER|WILLIAMSBURG|GREENPOINT|BRIGHTON|SEAVIEW|PARKCHESTER|BROADWAY|NOSTRAND|ATLANTIC)\\b";
+const nameWords = `regexp_replace(regexp_replace(upper("Vendor"), ${q(BUSINESS_WORD)}, ' ', 'g'), ${q(NOT_A_NAME)}, ' ', 'g')`;
+/** A word that could be read aloud, so part of a name. */
+const WORD = "\\b([A-Z]+[AEIOUY]|[A-Z]*[AEIOUY][A-Z]+)\\b";
+const businessOnly = `(regexp_matches(upper("Vendor"), ${q("[0-9]|" + BUSINESS_WORD)}) and (regexp_matches("Vendor", '^ *[0-9]') or not regexp_matches(${nameWords}, ${q(`${WORD}.*${WORD}`)})))`;
+/** "AND" or "&" inside a public body's or a union's own name. After any other, there is a second payee. */
+const OWN_AND = "(\\bAND\\b|&) *(TUNNELS|COMMUNITY|DISABILITY|WELFARE|EMERGENCY|FINANCE|SECURITY|MENTAL|DEVELOPMENT|RECREATION|CONSUMER|PIPEFITTERS|ALLIED|GLAZIER)\\b";
 const vendor = `upper("Vendor")`;
 const nychaNamed =
   `"Spending Category" = 'Contracts' or "Vendor" in ('N/A', 'N/A(Privacy/Security)') ` +
-  `or (${KNOWN_ORGANIZATIONS.map((n) => `starts_with(${vendor}, ${q(n)})`).join(" or ")}) and not regexp_matches(${vendor}, ${q("INFANT|GUARDIAN|ESTATE OF|ATTORNEY|/N/G|C/O|MARSHAL|SHERIFF|\\bAS\\b")}) ` +
+  `or (${KNOWN_ORGANIZATIONS.map((n) => `starts_with(${vendor}, ${q(n)})`).join(" or ")}) and not regexp_matches(${vendor}, ${q("INFANT|GUARDIAN|ESTATE OF|ATTORNEY|/N/G|C/O|MARSHAL|SHERIFF|\\bAS\\b")}) and not regexp_matches(regexp_replace(${vendor}, ${q(OWN_AND)}, ' ', 'g'), '\\bAND\\b|&') ` +
   `or not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}) and regexp_matches(${vendor}, ${q(ORGANIZATION_ENDING)}) and not regexp_matches(${vendor}, ${q(PERSON)}) ` +
-  `and ("Spending Category" <> 'Section 8' or regexp_matches(${vendor}, ${q(BUSINESS_WORD)}))`;
+  `and ("Spending Category" <> 'Section 8' or ${businessOnly})`;
 /** A voided check is in the file as its own lines and again as VOIDED ones, sometimes in another category. */
 const NYCHA_VOID = `"Check Status" = 'VOIDED' or (coalesce("Document ID", '') not in ('', '-', 'N/A') and bool_or("Check Status" = 'VOIDED') over (partition by "Document ID"))`;
 
@@ -439,7 +450,9 @@ export const TABLES = {
 
   "spending-nycedc": {
     columns: ["Budget Name", "Capital Project", "Check Amount", "Commodity Line", "Contract ID", "Contract Purpose", "Department", "Entity Contract #", "Expense Category", "Expense Category Code", "Fiscal year", "Other Government Entities", "Payee Name", "Spending Category"],
-    checks: { "Fiscal year": "year", "Check Amount": "money", "Contract ID": "contract id", "Spending Category": ["Capital Contracts", "Contracts"], "Other Government Entities": "any id" },
+    checks: { "Fiscal year": "year", "Check Amount": "money", "Contract ID": "contract id", "Spending Category": ["Capital Contracts", "Contracts"],
+      // Six records of one contract name the Department of Small Business Services. The contract is in NYCEDC's own contracts file too.
+      "Other Government Entities": ["NEW YORK CITY ECONOMIC DEVELOPMENT CORPORATION", "Department of Small Business Services"] },
     select: {
       fiscal_year: '"Fiscal year"::smallint',
       payee_name: text("Payee Name"),
@@ -495,6 +508,8 @@ export const TABLES = {
     order: "fiscal_year, spending_category, payee_name, issue_date, document_id",
     yearly: "Year",
     input: {
+      "a check is dated in another year than its file's": `year("Issue Date"::date) <> "Year"::integer`,
+      "another column repeats a name that is left out": `not coalesce(${nychaNamed}, false) and length("Vendor") > 4 and contains(upper(concat_ws('|', "Contract ID", "Industry", "Funding Source", "Responsibility Center", "Expense Category", "Program", "Project", "Purchase Order Type")), ${vendor})`,
       "a payroll line has only its check's amount": `"Spending Category" = 'Payroll' and "Amount Spent" <> '-'`,
       "every line but payroll's has its check's number": `"Spending Category" <> 'Payroll' and coalesce("Document ID", '') in ('', '-', 'N/A')`,
     },
