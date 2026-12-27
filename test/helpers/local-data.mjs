@@ -35,13 +35,15 @@ const csv = (rows) =>
 export const newDir = () => mkdtempSync(join(tmpdir(), "ck-local-test-"));
 export const removeDir = (dir) => rmSync(dir, { recursive: true, force: true });
 
+/** A CSV laid out like the download, for tests that run the script themselves. */
+export const toCsv = (rows) => csv(rows);
 /** Builds one version into `dir` and returns its current.json. */
-export function build(dir, { rows = ROWS, date = "2026-12-20", args = [] } = {}) {
+export function build(dir, { rows = ROWS, date = "2026-12-20", downloads = "2", args = [] } = {}) {
   const work = newDir();
   try {
     const input = join(work, "in.csv");
     writeFileSync(input, csv(rows));
-    execFileSync(process.execPath, [BUILD, "--input", input, "--out", dir, "--data-date", date, "--memory", "500MB", "--threads", "1", ...args], { stdio: ["ignore", "ignore", "pipe"] });
+    execFileSync(process.execPath, [BUILD, "--input", input, "--out", dir, "--data-date", date, "--downloads", downloads, "--memory", "500MB", "--threads", "1", ...args], { stdio: ["ignore", "ignore", "pipe"] });
   } finally {
     removeDir(work);
   }

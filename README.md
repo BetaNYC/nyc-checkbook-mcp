@@ -72,7 +72,7 @@ Exposes 13 tools over MCP. One of them, `smart_search`, is off unless the server
 | `about_betanyc` | Who built this server, where to report a bug in this server or ask for a new feature, and BetaNYC's links |
 | `about_data` | Where each kind of data comes from, from [DATA-SOURCES.json](DATA-SOURCES.json): the publisher, whether it is an official record, how current it is, terms and credit line, where to check a figure and where to report an error (filter by topic or tool name) |
 
-Every answer names its source and publisher, links to the Checkbook NYC API page, and gives the time it was fetched (a `source` object and a line after the JSON). `about_data` says BetaNYC modified this data (it turns XML into JSON, asks for fewer fields and trims spaces from values), so that line says so too: "BetaNYC modified this data: … This copy should not be considered the official record. Fetched … Official record: …". Every list says which records it holds, of how many, and which `page` to ask for next (a `showing` sentence).
+Every answer names its source and publisher, links to the Checkbook NYC API page, and gives the time it was fetched (a `source` object and a line after the JSON). An answer from [BetaNYC's copy of the spending data](#betanycs-copy-of-the-spending-data) links to the data feeds page and gives the day of the download instead. `about_data` says BetaNYC modified this data (it turns XML into JSON, asks for fewer fields and trims spaces from values), so that line says so too: "BetaNYC modified this data: … This copy should not be considered the official record. Fetched … Official record: …". Every list says which records it holds, of how many, and which `page` to ask for next (a `showing` sentence).
 
 Every tool only reads data, and says so to your AI app: each declares MCP tool annotations (`readOnlyHint: true`; `openWorldHint: true` on the Checkbook tools, which call the live API).
 
@@ -444,19 +444,20 @@ With the file, `search_spending` and `get_agency_spending` answer from it, and o
 
 What to know about the answers:
 
-* **Each one gives the day the data was downloaded.** After 14 days it also says the copy is old. Send `live=true` to ask Checkbook NYC's live API instead.
-* **The copy is not the official record.** BetaNYC joined two downloads into one file and added agency codes. `about_data` with the topic `spending-copy` has the details.
+* **Each one gives the day the data was downloaded.** It also names the fiscal years the file has. After 14 days it says the copy is old. `search_spending` and `get_agency_spending` take `live=true` to ask Checkbook NYC's live API instead; `sum_spending` does not, because the API cannot add up checks.
+* **The copy is not the official record.** BetaNYC reshaped the download and added agency codes. Each answer says so, and says how many downloads were joined to make the file. `about_data` with the topic `spending-copy` has the details.
 * **Sums leave out sub-vendor records**, because their money is already in the checks to the prime vendor. The answer shows how much was left out. `search_spending` lists them, marked `sub_vendor: "Yes"`.
 * **Pages hold at most 1,000 records**, newest first.
-* **Some codes are not in the copy**, for example agency `826`. A search with one of those goes to the live API, and the answer says so. If the file is missing or damaged, searches do the same.
-* **When the server is busy or a question is too big, you get a plain error**, not a wrong or empty answer.
+* **Some codes and years are not in the copy**, for example agency `826`. A search with one of those goes to the live API, and the answer says so; a sum says what to do instead. If the file is missing or damaged, searches go to the live API too.
+* **Amounts are in whole cents.** `amount_min=99.95` works; `amount_min=99.955` is refused, not rounded.
+* **When the server is busy, is still checking the file, or a question is too big, you get a plain error**, not a wrong or empty answer.
 
 ### Settings
 
 | Variable | Normal | What it does |
 |---|---|---|
 | `CHECKBOOK_LOCAL_DATA_DIR` | not set | The folder with the data. The server only reads it |
-| `CHECKBOOK_LOCAL_MEMORY` | `128MB` | The query engine's memory limit. The whole process needs more: in a test with 40 questions at once it peaked about 125 to 145 MB above a server without the copy for sums and normal pages, and about 310 MB above for 1,000-record pages |
+| `CHECKBOOK_LOCAL_MEMORY` | `128MB` | The query engine's memory limit. The whole process needs more: in a test with 40 questions at once it peaked about 120 to 155 MB above a server without the copy for sums and normal pages, and about 320 MB above for 1,000-record pages |
 | `CHECKBOOK_LOCAL_THREADS` | `1` | Threads for one question |
 
 The query engine, [DuckDB](https://duckdb.org/), is not installed with this package. Install it beside it: `npm install @duckdb/node-api@2.0.1-r.2`. Two questions run at a time; up to 40 wait, at most 20 seconds each. A big question can use up to 256 MB in the system's temporary folder while it runs.
@@ -466,10 +467,10 @@ The query engine, [DuckDB](https://duckdb.org/), is not installed with this pack
 From a clone of this repository, after `npm install`:
 
 ```bash
-node scripts/local-data/build-spending.mjs --input spending.parquet --out DATA_DIR --data-date 2026-12-26
+node scripts/local-data/build-spending.mjs --input spending.parquet --out DATA_DIR --data-date 2026-12-26 --downloads 1
 ```
 
-The input is Checkbook NYC's own [spending download](https://www.checkbooknyc.com/data-feeds), as CSV or Parquet. The script checks the copy's records and dollars against the input, writes `DATA_DIR/spending/spending-<date>-<hash>.parquet`, and only then points `DATA_DIR/spending/current.json` at it. A running server notices within about five minutes of use, checks the new file in full, and switches without a restart. If the check fails it keeps the file it has. Leave the older file in place for a while, for questions still running.
+The input is Checkbook NYC's own [spending download](https://www.checkbooknyc.com/data-feeds), as CSV or Parquet. `--downloads` is how many downloads were joined to make it: 1 for a plain download. The script first checks every amount, date, year and category as Checkbook NYC wrote it, and stops at one it cannot read exactly. Then it checks the copy's records and dollars against the input, writes `DATA_DIR/spending/spending-<date>-<hash>.parquet`, and only then points `DATA_DIR/spending/current.json` at it. A running server notices within about five minutes of use, checks the new file in full, and switches without a restart. If the check fails it keeps the file it has. Never edit a data file in place: the server refuses a file that changed after it was checked. Leave the older file in place for a while, for questions still running.
 
 The script stops at an agency name it does not know. Add the name to `scripts/local-data/agency-codes.json`: under its code if you can confirm it, otherwise under `unresolved`.
 

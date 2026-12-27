@@ -113,6 +113,8 @@ test("each filter gives exactly the rows it should", async () => {
     [{ fiscal_year: "2025", payee_name: "') or 1=1 --" }, () => false],
     [{ fiscal_year: "2025", contract_id: "CT105620250000001" }, (r) => r["Contract ID"] === "CT105620250000001" && r["Fiscal year"] === "2025"],
     [{ issue_date_from: "2024-02-29", issue_date_to: "2024-08-16" }, (r) => r["Issue Date"] >= "2024-02-29" && r["Issue Date"] <= "2024-08-16"],
+    [{ fiscal_year: "2025", amount_max: 0.1 }, (r) => +r["Check Amount"] >= 0 && +r["Check Amount"] <= 0.1 && r["Fiscal year"] === "2025"],
+    [{ fiscal_year: "2025", amount_min: 5.1, amount_max: 7.77 }, (r) => r["Check Amount"] === "7.77"],
     [{ fiscal_year: "2025", issue_date_from: "2024-09-01" }, (r) => r["Issue Date"] >= "2024-09-01"], // the API refuses this pair
     [{ fiscal_year: "2025", amount_min: 0.1, amount_max: 100 }, (r) => +r["Check Amount"] >= 0.1 && +r["Check Amount"] <= 100 && r["Fiscal year"] === "2025"],
     [{ fiscal_year: "2025", amount_min: -100 }, (r) => +r["Check Amount"] <= 99999999999 && r["Fiscal year"] === "2025"],
@@ -149,7 +151,7 @@ test("pages do not overlap or skip, even when records are exact copies", async (
       assert.equal(new Set(seen).size, 18);
       const past = await ask("search_spending", { fiscal_year: "2025", page: 9, page_size: 10 });
       assert.match(past.json.showing, /No records on page 9/);
-      const none = await ask("search_spending", { fiscal_year: "1999" });
+      const none = await ask("search_spending", { fiscal_year: "2025", payee_name: "nobody" });
       assert.equal(none.json.showing, "No records match.");
     });
   } finally {
@@ -247,6 +249,10 @@ test("wrong input is refused with what to send: page size, year, dates, amounts"
       [{ issue_date_from: "2025-02-30" }, /not a real date/],
       [{ issue_date_from: "2025-02-01", issue_date_to: "soon" }, /not a real date/],
       [{ fiscal_year: "2025", amount_min: 1e20 }, /ordinary dollar amounts/],
+      [{ fiscal_year: "2025", amount_min: 100.001, amount_max: 100.002 }, /whole cents/],
+      [{ fiscal_year: "2025", amount_min: 1e-7 }, /whole cents/],
+      [{ fiscal_year: "2025", amount_min: 5, amount_max: 4 }, /amount_min is more than amount_max/],
+      [{ issue_date_from: "2025-02-02", issue_date_to: "2025-02-01" }, /issue_date_from is after/],
       [{ agency_code: "056" }, /Either fiscal_year or issue_date_from is required/],
     ]) {
       const r = await ask("search_spending", args);
@@ -258,9 +264,9 @@ test("wrong input is refused with what to send: page size, year, dates, amounts"
 });
 
 test("past 14 days the answer says the copy is old and offers the live API", () => {
-  const t = { name: "spending", file: "x.parquet", rows: 1, dataDate: "2026-12-01", sha256: "" };
+  const t = { name: "spending", file: "x.parquet", rows: 1, dataDate: "2026-12-01", sha256: "", downloads: 2, facts: [[], [], [], [{ c: 2025, n: "3" }]] };
   assert.doesNotMatch(aboutCopy(t, "LIVE.", new Date("2026-12-15T23:00:00Z")), /old/);
-  assert.equal(aboutCopy(t, "LIVE.", new Date("2026-12-16T01:00:00Z")), "This copy is old: BetaNYC downloaded it from Checkbook NYC on 2026-12-01, 15 days ago, so newer checks are missing. LIVE.");
+  assert.equal(aboutCopy(t, "LIVE.", new Date("2026-12-16T01:00:00Z")), "This copy is old: BetaNYC downloaded it from Checkbook NYC on 2026-12-01, 15 days ago, so newer checks are missing. It has fiscal year 2025. LIVE.");
 });
 
 test("about_data gives the copy's date, or says there is no copy on this server", async () => {
@@ -287,11 +293,82 @@ test("the build script refuses an agency name nobody has looked at, a bad value 
   const d = newDir();
   try {
     const first = build(d);
-    for (const o of [{ rows: [row({ Agency: "Department of Surprises" })] }, { rows: [row({ "Check Amount": "ten" })] }, { rows: [row({ "Issue Date": "never" })] }, { args: ["--expect-rows", "11"] }, { date: "2026-13-01" }]) {
+    for (const o of [{ rows: [row({ Agency: "Department of Surprises" })] }, { rows: [row({ "Check Amount": "ten" })] }, { rows: [row({ "Issue Date": "never" })] },
+      { rows: [row({ "Check Amount": "10.005" })] }, { rows: [row(), row({ "Check Amount": "" })] }, { rows: [row({ "Sub Vendor": "YES" })] }, { rows: [row({ "Fiscal year": "2024.9" })] },
+      { rows: [row({ "M/WBE Category": "Black american" })] }, { rows: [row({ "Spending Category": "Contract" })] }, { downloads: "0" }, { date: "2099-01-01" }, { args: ["--expect-rows", "11"] }, { date: "2026-13-01" }]) {
       assert.throws(() => build(d, o), undefined, JSON.stringify(o).slice(0, 80));
     }
     assert.deepEqual(build(d), first, "the same input gives the same file; the failed runs changed nothing");
   } finally {
     removeDir(d);
   }
+});
+
+// ─── Review of #75 ───────────────────────────────────────────────────────────
+
+test("review of #75: an expense code or a year the copy lacks is asked live, never answered as zero", async () => {
+  await withTools(local(), async ({ ask, calls }) => {
+    const cases = [
+      [{ fiscal_year: "2025", expense_category: "999999" }, /no expense category code 999999/],
+      [{ fiscal_year: "1999" }, /no checks for fiscal year 1999/],
+      [{ issue_date_from: "2015-07-01", issue_date_to: "2016-06-30" }, /no checks for the fiscal years from 2015-07-01 to 2016-06-30/],
+      [{ issue_date_from: "2026-12-21" }, /ends on 2026-12-20/],
+    ];
+    for (const [i, [args, words]] of cases.entries()) {
+      const r = await ask("search_spending", args);
+      assert.equal(calls.length, i + 1);
+      assert.match(r.json.answered_by, /^Checkbook NYC's live API: /);
+      assert.match(r.json.answered_by, words);
+      const s = await ask("sum_spending", args);
+      assert.equal(s.error, true, "never a $0.00 sum");
+      assert.match(s.text, words);
+    }
+    assert.equal(calls.length, cases.length);
+  });
+});
+
+test("review of #75: the answer says which years the copy has and how many downloads it came from", async () => {
+  const d = newDir();
+  try {
+    build(d, { rows: [...Array.from({ length: 2000 }, () => row()), row({ "Fiscal year": "2110" })], downloads: "1" });
+    await withTools(local(d), async ({ ask }) => {
+      const r = await ask("sum_spending", {});
+      assert.equal(r.json.coverage, "This copy has fiscal year 2025, up to 2026-12-20. A few records carry other years, probably mistyped: 2110.");
+      assert.match(r.json.answered_by, /It has fiscal year 2025\./);
+      assert.match(r.text, /a file made from a Checkbook NYC download/);
+      assert.match((await ask("search_spending", { fiscal_year: "2025" })).text, /BetaNYC modified this data: made a smaller file from a Checkbook NYC download/);
+    });
+  } finally {
+    removeDir(d);
+  }
+  await withTools(local(), async ({ ask }) => assert.match((await ask("sum_spending", {})).json.coverage, /^This copy has fiscal years 2012, 2024 to 2025, up to/));
+  const e = newDir();
+  try {
+    build(e, { rows: [row(), row({ "Fiscal year": "2027", "Issue Date": "2026-08-01" })] });
+    await withTools(local(e), async ({ ask }) => assert.match((await ask("sum_spending", {})).json.coverage, /Fiscal year 2027 was not over when it was downloaded\./));
+  } finally {
+    removeDir(e);
+  }
+});
+
+test("review of #75: a canceled search, or one asked while the copy is checked, sends nothing to Checkbook NYC", async () => {
+  const l = local(dir, { waitMs: 200 });
+  const verify = l.store.verify.bind(l.store);
+  let go;
+  const gate = new Promise((r) => (go = r));
+  l.store.verify = async (...a) => (await gate, verify(...a));
+  await withTools(l, async ({ client, ask, calls }) => {
+    const stop = new AbortController();
+    const gone = assert.rejects(client.callTool({ name: "search_spending", arguments: { fiscal_year: "2025" } }, undefined, { signal: stop.signal }));
+    setTimeout(() => stop.abort(), 10);
+    await gone;
+    const r = await ask("search_spending", { fiscal_year: "2025" });
+    assert.equal(r.error, true);
+    assert.match(r.text, /still checking its copy/);
+    assert.equal(calls.length, 0);
+    go();
+    while (!l.store.peek("spending")) await new Promise((x) => setTimeout(x, 10));
+    assert.equal((await ask("search_spending", { fiscal_year: "2025" })).error, false);
+    assert.equal(calls.length, 0);
+  });
 });

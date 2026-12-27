@@ -32,9 +32,11 @@ import {
   localSpendingFromEnv,
   NotInCopyError,
   SUM_GROUPS,
+  yearsIn,
   type LocalSpending,
   type SumGroup,
 } from "./local-spending.js";
+import type { LocalTable } from "./local-store.js";
 import { errorSummary, officialKind, parseDataSources, provenance, readOnlyAnnotations, toolError } from "./betanyc-tools.js";
 import { readFileSync } from "node:fs";
 
@@ -61,12 +63,13 @@ const API_CHANGES =
   "converted from XML to JSON; asks for fewer fields than the API offers; spaces trimmed from the ends of values; rows not dropped or reordered";
 const SMART_SEARCH_CHANGES =
   "fields picked out of the web page's text; results with no readable fields left out; only the first line of a value kept; a field name seen twice keeps its last value; total_results is this server's own count when the page shows no total";
-const SPENDING_COPY_CHANGES =
-  "joined two Checkbook NYC downloads into one file; added agency codes; left some fields out; sorted the records; no amounts changed";
-const SPENDING_SUM_CHANGES =
-  "added up the checks in a file joined from two Checkbook NYC downloads; left out sub-vendor records, which repeat money already in the prime vendor's checks";
+/** The copy an answer came from: its date, and how many downloads it was joined from. */
+export type AnswerCopy = Pick<LocalTable, "dataDate" | "downloads">;
+const spendingCopyChanges = ({ downloads: n }: AnswerCopy) =>
+  `${n === 1 ? "made a smaller file from a Checkbook NYC download" : `joined ${n === 2 ? "two" : n} Checkbook NYC downloads into one file`}; added agency codes; left some fields out; sorted the records; no amounts changed`;
+const spendingSumChanges = ({ downloads: n }: AnswerCopy) =>
+  `added up the checks in a file ${n === 1 ? "made from a Checkbook NYC download" : `joined from ${n === 2 ? "two" : n} Checkbook NYC downloads`}; left out sub-vendor records, which repeat money already in the prime vendor's checks`;
 const CHANGES_BY_SOURCE: Record<string, string> = {
-  [SPENDING_COPY_SOURCE]: SPENDING_COPY_CHANGES,
   spending: API_CHANGES,
   contracts: API_CHANGES,
   budget: API_CHANGES,
@@ -81,10 +84,10 @@ const CHANGES_BY_SOURCE: Record<string, string> = {
  * source for it (assertEveryToolExplained in the tests keeps that from shipping). A source that
  * about_data says BetaNYC modified gets the same answer here: "BetaNYC modified this data: …
  * Official record: …" (module 1.5.2's changedByBetanyc), never a bare "Source: …". */
-export function answerProvenance(tool: string, now: Date = new Date(), copyDate?: string) {
+export function answerProvenance(tool: string, now: Date = new Date(), copy?: AnswerCopy) {
   // The local copy is its own source: an answer from it gives the copy's date, not "live" (#32).
   const s = DATA_SOURCES?.sources.find(
-    (x) => x.valid && x.tools.includes(tool) && (x.id === SPENDING_COPY_SOURCE) === (copyDate !== undefined)
+    (x) => x.valid && x.tools.includes(tool) && (x.id === SPENDING_COPY_SOURCE) === (copy !== undefined)
   );
   if (!s?.source_name || !s.publisher?.name || !s.source_url) {
     throw new Error(`DATA-SOURCES.json has no usable source for ${tool}`);
@@ -92,20 +95,20 @@ export function answerProvenance(tool: string, now: Date = new Date(), copyDate?
   const kind = officialKind(s.official === true, s.changes?.changed === true, s.changes?.steps ?? []);
   let changedByBetanyc: { kind: Exclude<typeof kind, "published-as-is">; detail: string } | undefined;
   if (kind !== "published-as-is") {
-    const detail = tool === "sum_spending" ? SPENDING_SUM_CHANGES : CHANGES_BY_SOURCE[s.id ?? ""];
+    const detail = copy ? (tool === "sum_spending" ? spendingSumChanges : spendingCopyChanges)(copy) : CHANGES_BY_SOURCE[s.id ?? ""];
     if (!detail) throw new Error(`No one-line description of BetaNYC's changes for source ${s.id}`);
     changedByBetanyc = { kind, detail };
   }
   return provenance(
-    { sourceName: s.source_name, publisher: s.publisher.name, sourceUrl: s.source_url, kind: copyDate ? "snapshot" : "live", asOf: copyDate, changedByBetanyc },
+    { sourceName: s.source_name, publisher: s.publisher.name, sourceUrl: s.source_url, kind: copy ? "snapshot" : "live", asOf: copy?.dataDate, changedByBetanyc },
     now
   );
 }
 
 /** A data answer: the JSON (with its `source` object), then the source line and the disclaimer.
- * `copyDate` is the local copy's date, for an answer that came from it. */
-function textResult(tool: string, json: Record<string, unknown>, copyDate?: string): CallToolResult {
-  const p = answerProvenance(tool, new Date(), copyDate);
+ * `copy` is the local copy, for an answer that came from it. */
+function textResult(tool: string, json: Record<string, unknown>, copy?: AnswerCopy): CallToolResult {
+  const p = answerProvenance(tool, new Date(), copy);
   return {
     content: [
       { type: "text", text: `${JSON.stringify({ ...json, source: p.provenance }, null, 2)}\n\n${p.text}${DISCLAIMER}` },
@@ -160,6 +163,8 @@ function whatToTry(err: CheckbookApiError): string {
 /** What to say when the local copy did not answer. "unavailable" is said only by sum_spending:
  * the other tools ask the live API instead. */
 const LOCAL_PROBLEMS: Record<LocalStoreError["problem"], string> = {
+  starting:
+    "This server is still checking its copy of the spending data. Nothing is wrong with your question. Try again in a minute, or use search_spending with live=true.",
   busy: "This server is busy: too many spending questions at once. Nothing is wrong with your question. Try again in a minute.",
   "too-big":
     "That question is too big for this server's memory limit. Make it smaller: add fiscal_year, agency_code or payee_name, use a shorter date range, or group by something with fewer values.",
@@ -308,7 +313,7 @@ const SUB_VENDOR_NOTE =
 /**
  * One page of checks. With a local copy, from it, unless the caller asked for live. When the copy
  * cannot answer (no usable file, or a code it does not have), from the live API, and the answer
- * says so. A busy server or a question that is too big is an error, not a call to the API: sending
+ * says so. A busy or starting server, or a question that is too big is an error, not a call to the API: sending
  * those on would only move the load to Checkbook NYC.
  */
 async function spendingPage(
@@ -327,13 +332,15 @@ async function spendingPage(
   try {
     // Refused, not cut down without saying so: a caller counting pages by its own page_size would skip rows.
     if (page_size > LOCAL_PAGE_MAX) {
-      await local.store.table("spending"); // no usable copy: the live API takes this page size
+      await local.store.table("spending", signal); // no usable copy: the live API takes this page size
       throw new GuidanceError(
         `page_size can be at most ${LOCAL_PAGE_MAX.toLocaleString("en-US")} from BetaNYC's copy. Use page_size=${LOCAL_PAGE_MAX} and page through, use sum_spending for totals, or send live=true for Checkbook NYC's live API (up to 20,000).`
       );
     }
     found = await local.search(criteria, page, page_size, signal);
   } catch (err) {
+    // A canceled question sends nothing to Checkbook NYC.
+    if (signal?.aborted) throw new LocalStoreError("canceled", "the question was canceled");
     if (err instanceof NotInCopyError) return live({ answered_by: `Checkbook NYC's live API: ${err.message}.` });
     if (err instanceof LocalStoreError && err.problem === "unavailable") {
       return live({ answered_by: "Checkbook NYC's live API: BetaNYC's copy of the spending data is not available on this server right now." });
@@ -355,7 +362,7 @@ async function spendingPage(
       ...(records.some((r) => r.sub_vendor === "Yes") ? { sub_vendor_note: SUB_VENDOR_NOTE } : {}),
       records,
     },
-    table.dataDate
+    table
   );
 }
 
@@ -374,11 +381,12 @@ async function spendingSum(
     sum = await local.sum(criteria, groupBy, limit, signal);
   } catch (err) {
     if (err instanceof NotInCopyError) {
-      throw new GuidanceError(`${err.message}, and Checkbook NYC's API cannot add up checks. ${/agency code/.test(err.message) ? 'Leave agency_code out and use group_by="agency": the agency is listed there by name.' : "Leave that filter out, or use search_spending to list the checks."}`);
+      throw new GuidanceError(`${err.message}, and Checkbook NYC's API cannot add up checks. ${err.advice}`);
     }
     throw err;
   }
   const { table, groups } = sum;
+  const years = yearsIn(table);
   const n = (x: number) => x.toLocaleString("en-US");
   const hidden = groups ? groups.total - groups.rows.length : 0;
   return textResult(
@@ -393,8 +401,10 @@ async function spendingSum(
         why: "Their money is already in the checks to the prime vendor. Those checks can be outside this filter.",
       },
       coverage:
-        `Checks from about January 2010 to ${table.dataDate}. Fiscal year 2010 is only its second half, and the newest fiscal year is not over. ` +
-        "A few records carry mistyped years, such as 2003 or 2110.",
+        `This copy has ${years.text}, up to ${table.dataDate}.` +
+        (years.first === 2010 ? " Fiscal year 2010 is only its second half." : "") +
+        (years.unfinished ? ` Fiscal year ${years.unfinished} was not over when it was downloaded.` : "") +
+        (years.stray.length ? ` A few records carry other years, probably mistyped: ${years.stray.join(", ")}.` : ""),
       ...(groups && groupBy
         ? {
             group_by: groupBy,
@@ -406,7 +416,7 @@ async function spendingSum(
           }
         : {}),
     },
-    table.dataDate
+    table
   );
 }
 

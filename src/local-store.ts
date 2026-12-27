@@ -6,12 +6,13 @@
  * answers) lives with that table, in src/local-spending.ts.
  *
  * On disk, one folder per table, which this server only reads:
- *   DATA_DIR/<table>/current.json                  {format, table, file, rows, data_date, sha256}
- *   DATA_DIR/<table>/<table>-<date>-<hash>.parquet
+ *   DATA_DIR/<table>/current.json                  {format, table, file, rows, data_date, sha256, downloads}
+ *   DATA_DIR/<table>/<table>-<data_date>-<first 8 of sha256>.parquet
  * To replace a table, add the new data file, then replace current.json by a rename
  * (scripts/local-data/ does both). While questions come in, the server looks at current.json every few minutes.
  * It checks a new file in full before it uses it, and keeps the one it has if the check
- * fails. No restart is needed. A question already running finishes on the file it started with, so
+ * fails. Every answer is then read from that same file: if the file on disk was changed or replaced
+ * under its name, the answer is dropped and the file is checked again. No restart is needed. A question already running finishes on the file it started with, so
  * leave the old file in place for a while.
  *
  * Limits, so that one server can hold this beside other tools: two questions at a time, a line of
@@ -23,7 +24,8 @@
  * no local data never loads it.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { open, readFile, realpath } from "node:fs/promises";
+import { open, readFile, realpath, stat } from "node:fs/promises";
+import type { BigIntStats } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import type { DuckDBConnection, DuckDBInstance } from "@duckdb/node-api";
@@ -40,7 +42,7 @@ export interface LocalLimits {
   lanes: number;
   /** Most questions waiting. */
   line: number;
-  /** Longest wait in line, and longest wait for a table's first check. */
+  /** Longest one question may wait, in line and for a table's first check together. */
   waitMs: number;
   /** Longest one question may run. With waitMs it stays under the usual 60 s client timeout. */
   runMs: number;
@@ -64,6 +66,8 @@ export interface LocalTableSpec {
   name: string;
   /** Column name → DuckDB type. A file that lacks one, or has another type, is refused. */
   columns: Readonly<Record<string, string>>;
+  /** Read once, when a file is checked, and kept as LocalTable.facts: what the file covers. */
+  facts?: readonly LocalQuery[];
 }
 
 /** The file in use for one table. */
@@ -74,11 +78,17 @@ export interface LocalTable {
   /** The day the data was downloaded from its publisher, YYYY-MM-DD. */
   dataDate: string;
   sha256: string;
+  /** How many of the publisher's downloads were joined to make the file. */
+  downloads: number;
+  /** The rows of each of the spec's `facts`. */
+  facts: readonly LocalRow[][];
 }
 
 export type LocalProblem =
   /** No usable file: ask the live source instead. */
   | "unavailable"
+  /** The file is still being checked. */
+  | "starting"
   /** Too many questions at once. */
   | "busy"
   /** The question needs more memory or disk than allowed. */
@@ -101,23 +111,31 @@ export interface LocalQuery {
   values?: (string | number)[];
 }
 
+const canceled = () => new LocalStoreError("canceled", "the question was canceled");
 const quote = (s: string) => `'${s.replaceAll("'", "''")}'`;
+/** Which file this is, and whether it was written to: a new file under the same name differs. */
+const identity = (s: BigIntStats) => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(":");
 const isDate = (s: unknown): s is string =>
   typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toJSON()?.slice(0, 10) === s;
 /** The first line of an error, for stderr only: it can hold a file path. */
 const firstLine = (e: unknown) => String(e instanceof Error ? e.message : e).split("\n")[0].slice(0, 300);
 
 /** current.json, checked. Throws with a plain reason. */
-export function parseCurrent(text: string, table: string): LocalTable {
+export function parseCurrent(text: string, table: string, today: Date = new Date()): LocalTable {
   const j = JSON.parse(text) as Record<string, unknown> | null;
   if (j === null || typeof j !== "object" || j.format !== LOCAL_TABLE_FORMAT) throw new Error(`current.json is not ${LOCAL_TABLE_FORMAT}`);
   if (j.table !== table) throw new Error("current.json is for another table");
-  // A bare file name: current.json can never point outside its own folder.
-  if (typeof j.file !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9._-]*\.parquet$/.test(j.file)) throw new Error("current.json has no usable file name");
   if (!Number.isSafeInteger(j.rows) || (j.rows as number) <= 0) throw new Error("current.json has no usable row count");
   if (!isDate(j.data_date)) throw new Error("current.json has no usable data_date");
+  // One day of room, for a server in another time zone.
+  if (Date.parse(j.data_date) > today.getTime() + 86_400_000) throw new Error("current.json has a data_date in the future");
   if (typeof j.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(j.sha256)) throw new Error("current.json has no usable sha256");
-  return { name: table, file: j.file, rows: j.rows as number, dataDate: j.data_date, sha256: j.sha256 };
+  if (!Number.isSafeInteger(j.downloads) || (j.downloads as number) < 1) throw new Error("current.json has no usable downloads count");
+  // The name repeats the date and the hash, so a changed date does not pass, and it is a bare
+  // name, so current.json can never point outside its own folder.
+  const file = `${table}-${j.data_date}-${j.sha256.slice(0, 8)}.parquet`;
+  if (j.file !== file) throw new Error("current.json's file name does not match its data_date and sha256");
+  return { name: table, file, rows: j.rows as number, dataDate: j.data_date, sha256: j.sha256, downloads: j.downloads as number, facts: [] };
 }
 
 interface Slot {
@@ -126,6 +144,8 @@ interface Slot {
   checkedAt?: number;
   checking?: Promise<void>;
   problem?: string;
+  /** The last check ran out of time: nothing is known to be wrong with the file. */
+  unfinished?: boolean;
 }
 
 export class LocalStore {
@@ -135,6 +155,8 @@ export class LocalStore {
   private engine?: Promise<{ db: DuckDBInstance; dir: string }>;
   private running = 0;
   private readonly waiting: { start: () => void }[] = [];
+  /** The identity of each checked file, as it was when it was hashed. */
+  private readonly checked = new WeakMap<LocalTable, string>();
 
   constructor(
     private readonly dir: string,
@@ -157,28 +179,44 @@ export class LocalStore {
 
   /** The table to answer from. The first call checks the file and waits for that; later calls
    * return at once and look for a newer file in the background. */
-  async table(name: string): Promise<LocalTable> {
+  async table(name: string, signal?: AbortSignal): Promise<LocalTable> {
     const slot = this.slot(name);
+    if (signal?.aborted) throw canceled();
     const due = slot.checkedAt === undefined || this.now() - slot.checkedAt >= this.limits.recheckMs;
     if (due && !slot.checking) {
       slot.checkedAt = this.now();
       slot.checking = this.check(slot).finally(() => (slot.checking = undefined));
     }
     if (!slot.table && slot.checking) {
-      let timer: NodeJS.Timeout | undefined;
-      await Promise.race([slot.checking, new Promise((r) => (timer = setTimeout(r, this.limits.waitMs)))]);
+      let stop = () => {};
+      const stopped = new Promise<void>((resolve) => (stop = resolve));
+      const timer = setTimeout(stop, this.limits.waitMs);
+      signal?.addEventListener("abort", stop, { once: true });
+      await Promise.race([slot.checking, stopped]);
       clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
+      if (signal?.aborted) throw canceled();
     }
     if (!slot.table) {
-      throw new LocalStoreError("unavailable", slot.checking ? "the copy is still being checked" : "no usable copy was found");
+      if (slot.checking || slot.unfinished) throw new LocalStoreError("starting", "the copy is still being checked");
+      throw new LocalStoreError("unavailable", "no usable copy was found");
     }
     return slot.table;
   }
 
+  /** One question: waits for the table, then for its turn, then runs the queries `make` gives for
+   * that table. Both waits share one limit. What `make` throws is thrown before any waiting in line. */
+  async ask(name: string, make: (table: LocalTable) => readonly LocalQuery[], signal?: AbortSignal): Promise<{ table: LocalTable; results: LocalRow[][] }> {
+    const from = performance.now();
+    const table = await this.table(name, signal);
+    const queries = make(table);
+    return { table, results: await this.read(table, queries, signal, performance.now() - from) };
+  }
+
   /** Runs the queries one after another on one file of the table, as one question in the line. */
-  async read(table: LocalTable, queries: readonly LocalQuery[], signal?: AbortSignal): Promise<LocalRow[][]> {
+  async read(table: LocalTable, queries: readonly LocalQuery[], signal?: AbortSignal, waitedMs = 0): Promise<LocalRow[][]> {
     try {
-      return await this.inLine((run) => this.query(table, queries, run), signal);
+      return await this.inLine((run) => this.query(table, queries, run), signal, waitedMs);
     } catch (e) {
       if (!(e instanceof LocalStoreError) || e.problem !== "unavailable") throw e;
       // The file broke or went away while in use: check it again on the next question.
@@ -211,14 +249,18 @@ export class LocalStore {
     const name = slot.spec.name;
     try {
       const next = parseCurrent(await readFile(join(this.dir, name, "current.json"), "utf8"), name);
-      const same = slot.table && next.file === slot.table.file && next.sha256 === slot.table.sha256;
+      const now = slot.table;
+      // The file name holds the date and the hash.
+      const same = now && next.file === now.file && next.sha256 === now.sha256 && next.rows === now.rows && next.downloads === now.downloads;
       if (!same) {
-        await this.verify(slot.spec, next);
+        slot.table = await this.verify(slot.spec, next);
         this.log(`Local ${name} data: using ${next.file} (${next.rows} rows, downloaded ${next.dataDate})`);
       }
-      slot.table = next;
       slot.problem = undefined;
+      slot.unfinished = false;
     } catch (e) {
+      slot.unfinished = e instanceof LocalStoreError && (e.problem === "busy" || e.problem === "too-slow");
+      if (slot.unfinished && !slot.table) slot.checkedAt = undefined; // try again at the next question
       const problem = firstLine(e);
       if (problem !== slot.problem) {
         this.log(`Local ${name} data: ${slot.table ? `kept ${slot.table.file}; the newer copy was refused` : "no usable copy"}: ${problem}`);
@@ -228,17 +270,21 @@ export class LocalStore {
   }
 
   /** The whole file by its hash, then its row count and columns as the engine reads them. */
-  private async verify(spec: LocalTableSpec, table: LocalTable): Promise<void> {
+  private async verify(spec: LocalTableSpec, table: LocalTable): Promise<LocalTable> {
     const hash = createHash("sha256");
     const file = await open(join(this.dir, table.name, table.file));
+    let id: string;
     try {
+      id = identity(await file.stat({ bigint: true }));
       // One buffer for the whole file: a stream makes a new one per piece, hundreds of MB in all.
       const buffer = Buffer.allocUnsafeSlow(1 << 20);
       for (let n; (n = (await file.read(buffer, 0, buffer.length)).bytesRead) > 0; ) hash.update(buffer.subarray(0, n));
+      if (identity(await file.stat({ bigint: true })) !== id) throw new Error(`${table.file} changed while it was checked`);
     } finally {
       await file.close();
     }
     if (hash.digest("hex") !== table.sha256) throw new Error(`${table.file} does not match its sha256`);
+    this.checked.set(table, id);
     const [columns, [count]] = await this.inLine((run) =>
       this.query(table, [{ sql: "select column_name, column_type from (describe select * from t)" }, { sql: "select count(*) n from t" }], run)
     );
@@ -247,6 +293,11 @@ export class LocalStore {
       if (types.get(column) !== type) throw new Error(`${table.file}: column ${column} is ${types.get(column) ?? "missing"}, not ${type}`);
     }
     if (Number(count.n) !== table.rows) throw new Error(`${table.file} has ${String(count.n)} rows, not ${table.rows}`);
+    if (!spec.facts?.length) return table;
+    const facts = await this.inLine((run) => this.query(table, spec.facts!, run));
+    const full = { ...table, facts };
+    this.checked.set(full, id);
+    return full;
   }
 
   // ─── Running a question ────────────────────────────────────────────────────
@@ -280,7 +331,17 @@ export class LocalStore {
 
   private async query(table: LocalTable, queries: readonly LocalQuery[], run: Run): Promise<LocalRow[][]> {
     let c: DuckDBConnection | undefined;
+    // The engine opens the file by its name, so make sure, before and after, that the name still
+    // means the file that was checked.
+    const sameFile = async () => {
+      const id = await stat(join(this.dir, table.name, table.file), { bigint: true }).then(identity, () => undefined);
+      if (id === undefined || id !== this.checked.get(table)) {
+        const cause = new Error(id === undefined ? "the file is gone" : "the file changed after it was checked");
+        throw new LocalStoreError("unavailable", "the copy could not be read", { cause });
+      }
+    };
     try {
+      await sameFile();
       const { db, dir } = await this.start();
       c = await db.connect();
       run.onStop(() => c?.interrupt());
@@ -293,6 +354,8 @@ export class LocalStore {
         // Dates and decimals come back as text, so no cent is lost.
         out.push((await c.runAndReadAll(q.sql, q.values)).getRowObjectsJson() as LocalRow[]);
       }
+      await sameFile();
+      run.check(); // stopped as the last rows came in: still stopped
       return out;
     } catch (e) {
       run.check(); // stopped on purpose: say why
@@ -311,8 +374,7 @@ export class LocalStore {
   }
 
   /** Waits for a free lane, then runs the job, with a limit on each. */
-  private async inLine<T>(job: (run: Run) => Promise<T>, signal?: AbortSignal): Promise<T> {
-    const canceled = () => new LocalStoreError("canceled", "the question was canceled");
+  private async inLine<T>(job: (run: Run) => Promise<T>, signal?: AbortSignal, waitedMs = 0): Promise<T> {
     if (signal?.aborted) throw canceled();
     if (this.running >= this.limits.lanes) {
       if (this.waiting.length >= this.limits.line) throw new LocalStoreError("busy", "too many questions are waiting");
@@ -323,7 +385,7 @@ export class LocalStore {
           reject(e);
         };
         const onAbort = () => leave(canceled());
-        const timer = setTimeout(() => leave(new LocalStoreError("busy", "the wait in line was too long")), this.limits.waitMs);
+        const timer = setTimeout(() => leave(new LocalStoreError("busy", "the wait in line was too long")), Math.max(0, this.limits.waitMs - waitedMs));
         const done = () => {
           clearTimeout(timer);
           signal?.removeEventListener("abort", onAbort);

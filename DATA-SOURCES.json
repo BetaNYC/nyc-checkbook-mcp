@@ -94,7 +94,7 @@
       },
       "source_url": "https://www.checkbooknyc.com/data-feeds",
       "official": true,
-      "how_gathered": "BetaNYC downloaded all years of spending from Checkbook NYC's data feeds page as files and built one file from them. The server answers from that file. Each answer gives the day of the download.",
+      "how_gathered": "BetaNYC downloaded all years of spending from Checkbook NYC's data feeds page as files and built one file from them. The server answers from that file. Each answer gives the day of the download, the fiscal years in the file, and how many downloads were joined to make it.",
       "changes": {
         "changed": true,
         "steps": [
@@ -104,7 +104,7 @@
           "filtered",
           "counted"
         ],
-        "detail": "The first download was missing 8,000,000 records, so BetaNYC joined two downloads by check amount; where they overlap they match. BetaNYC added a 3-digit code to agency names and M/WBE categories where it could confirm the code, left some fields out, and sorted the records. No amounts were changed and no records were removed. sum_spending adds up the checks and leaves out sub-vendor records, because they repeat money already in the prime vendor's checks; it shows how much it left out."
+        "detail": "BetaNYC's first file, from December 2026, was joined from two downloads by check amount, because one of them was missing 8,000,000 records; where they overlap they match. BetaNYC added a 3-digit code to agency names and M/WBE categories where it could confirm the code, left some fields out, and sorted the records. No amounts were changed and no records were removed. sum_spending adds up the checks and leaves out sub-vendor records, because they repeat money already in the prime vendor's checks; it shows how much it left out."
       },
       "verify_at": "https://www.checkbooknyc.com/",
       "freshness": {

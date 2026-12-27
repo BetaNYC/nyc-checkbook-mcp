@@ -1,7 +1,7 @@
 // #32: the local data store: which files it accepts, how it changes files, and its limits. No network.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LocalStore, LocalStoreError, parseCurrent } from "../dist/local-store.js";
 import { SPENDING_TABLE } from "../dist/local-spending.js";
@@ -52,7 +52,7 @@ test("parseCurrent refuses anything that is not a plain, complete record", () =>
   assert.equal(parseCurrent(JSON.stringify(good), "spending").rows, ROWS.length);
   for (const bad of [
     { format: "other/1" }, { table: "budget" }, { file: "../x.parquet" }, { file: "/etc/x.parquet" }, { file: "a/b.parquet" }, { file: ".x.parquet" },
-    { file: "x.csv" }, { file: 5 }, { rows: 0 }, { rows: "10" }, { rows: 1.5 }, { data_date: "2026-02-30" }, { data_date: "yesterday" }, { sha256: "abc" }, { sha256: undefined },
+    { file: "x.csv" }, { file: 5 }, { rows: 0 }, { rows: "10" }, { rows: 1.5 }, { data_date: "2026-02-30" }, { data_date: "yesterday" }, { data_date: "2099-12-31" }, { data_date: "2026-12-19" }, { downloads: 0 }, { downloads: undefined }, { sha256: "0".repeat(64) }, { sha256: "abc" }, { sha256: undefined },
   ]) {
     assert.throws(() => parseCurrent(JSON.stringify({ ...good, ...bad }), "spending"), Error, JSON.stringify(bad));
   }
@@ -196,4 +196,139 @@ test("the engine reads only the data folder, installs nothing and keeps its sett
     ]) {
       await assert.rejects(store.read(t, [{ sql }]), undefined, sql);
     }
+  }));
+
+// ─── Review of #75 ───────────────────────────────────────────────────────────
+
+/** Another good file, for putting under the first one's name. */
+function otherFile() {
+  const dir = newDir();
+  const { file } = build(dir, { rows: [row({ "Check Amount": "550.00" })] });
+  return { path: join(dir, "spending", file), remove: () => removeDir(dir) };
+}
+
+test("a file replaced under its own name is never read as the checked one", () =>
+  withStore({}, async ({ store, dir }) => {
+    const other = otherFile();
+    const t = await store.table("spending");
+    const path = join(dir, "spending", t.file);
+    copyFileSync(other.path, `${path}.new`);
+    renameSync(`${path}.new`, path);
+    await assert.rejects(count(store, t), problem("unavailable"));
+    await assert.rejects(store.table("spending"), problem("unavailable"), "the new content fails its hash");
+    other.remove();
+  }));
+
+test("a file replaced between its hash and its first read is refused", () =>
+  withStore({}, async ({ store, dir, log }) => {
+    const other = otherFile();
+    const path = join(dir, "spending", readCurrent(dir).file);
+    const query = store.query.bind(store);
+    store.query = async (...a) => {
+      copyFileSync(other.path, `${path}.new`);
+      renameSync(`${path}.new`, path);
+      return query(...a);
+    };
+    await assert.rejects(store.table("spending"), problem("unavailable"));
+    assert.match(log.join(), /could not be read/);
+    other.remove();
+  }));
+
+test("current.json changed under the same file is checked again: a wrong row count keeps the good one", () =>
+  withStore({}, async ({ store, dir, log, later }) => {
+    const t = await store.table("spending");
+    writeCurrent(dir, { ...readCurrent(dir), rows: 999 });
+    later();
+    await store.table("spending");
+    while (!log.some((l) => /has 10 rows, not 999/.test(l))) await settle();
+    assert.equal(store.peek("spending"), t);
+  }));
+
+test("while the first check runs: 'starting' after the wait, 'canceled' at once when canceled, and it finishes for the next question", () =>
+  withStore({ limits: { waitMs: 100 } }, async ({ store }) => {
+    let go;
+    const gate = new Promise((r) => (go = r));
+    const verify = store.verify.bind(store);
+    store.verify = async (...a) => (await gate, verify(...a));
+    const stop = new AbortController();
+    const t0 = performance.now();
+    const canceled = assert.rejects(store.table("spending", stop.signal), problem("canceled")).then(() => performance.now() - t0);
+    stop.abort();
+    assert.ok((await canceled) < 80);
+    await assert.rejects(store.table("spending"), problem("starting"));
+    await assert.rejects(store.table("spending", AbortSignal.abort()), problem("canceled"));
+    go();
+    while (!store.peek("spending")) await settle();
+    assert.equal((await store.table("spending")).rows, ROWS.length);
+  }));
+
+test("a first check that runs out of time is 'starting', and the next question tries again", () =>
+  withStore({}, async ({ store }) => {
+    const verify = store.verify.bind(store);
+    store.verify = async () => {
+      throw new LocalStoreError("too-slow", "x");
+    };
+    await assert.rejects(store.table("spending"), problem("starting"));
+    store.verify = verify;
+    assert.equal((await store.table("spending")).rows, ROWS.length);
+  }));
+
+test("the wait for the check and the wait in line share one limit", () =>
+  withStore({ limits: { waitMs: 400, lanes: 1 } }, async ({ store }) => {
+    const t = await store.table("spending");
+    const stop = new AbortController();
+    const running = store.read(t, SLOW, stop.signal);
+    running.catch(() => {});
+    const table = store.table.bind(store);
+    store.table = async (...a) => (await new Promise((r) => setTimeout(r, 300)), table(...a));
+    const t0 = performance.now();
+    await assert.rejects(store.ask("spending", () => [{ sql: "select 1" }]), problem("busy"));
+    const ms = performance.now() - t0;
+    assert.ok(ms >= 380 && ms < 600, `${ms} ms`);
+    stop.abort();
+    await assert.rejects(running, problem("canceled"));
+  }));
+
+test("a question stopped as its last rows arrive is stopped, not answered", () =>
+  withStore({}, async ({ store }) => {
+    const t = await store.table("spending");
+    const stop = new AbortController();
+    const { db } = await store.start();
+    const connect = db.connect.bind(db);
+    db.connect = async () => {
+      const c = await connect();
+      const run = c.runAndReadAll.bind(c);
+      c.runAndReadAll = async (...a) => {
+        const r = await run(...a);
+        stop.abort();
+        return r;
+      };
+      return c;
+    };
+    await assert.rejects(store.read(t, [{ sql: "select 1" }], stop.signal), problem("canceled"));
+  }));
+
+test("45 first questions at once: the file is checked once, and none looks anything up on its own", () =>
+  withStore({}, async ({ store }) => {
+    let checks = 0;
+    const verify = store.verify.bind(store);
+    store.verify = (...a) => (checks++, verify(...a));
+    let queries = 0;
+    const query = store.query.bind(store);
+    store.query = (...a) => (queries++, query(...a));
+    const rs = await Promise.allSettled(Array.from({ length: 45 }, () => store.ask("spending", () => [{ sql: "select count(*) n from t" }])));
+    const answered = rs.filter((r) => r.status === "fulfilled").length;
+    assert.equal(answered, 42, "two run, 40 wait");
+    assert.ok(rs.filter((r) => r.status === "rejected").every((r) => problem("busy")(r.reason)));
+    assert.equal(checks, 1);
+    assert.equal(queries, 42 + 2, "the check's own two, then one per question");
+  }));
+
+test("the build repairs a damaged file of the same name before it points at it", () =>
+  withStore({}, async ({ store, dir }) => {
+    const first = readCurrent(dir);
+    writeFileSync(join(dir, "spending", first.file), "damaged");
+    build(dir, { rows: [row()], date: "2026-12-25" });
+    assert.deepEqual(build(dir), first);
+    assert.equal(await count(store, await store.table("spending")), ROWS.length);
   }));

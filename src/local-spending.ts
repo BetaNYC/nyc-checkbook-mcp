@@ -30,6 +30,13 @@ export const SPENDING_TABLE: LocalTableSpec = {
     industry: "VARCHAR",
     is_sub_vendor: "BOOLEAN",
   },
+  // In this order for knownIn().
+  facts: [
+    { sql: "select distinct agency_code c from t where agency_code is not null" },
+    { sql: "select distinct mwbe_category_code c from t where mwbe_category_code is not null" },
+    { sql: "select distinct expense_category_code c from t where expense_category_code is not null" },
+    { sql: "select fiscal_year c, count(*) n from t group by 1" },
+  ],
 };
 
 /** Most rows on one page from the local copy (the API's own limit is 20,000). */
@@ -63,7 +70,12 @@ export type SumGroup = keyof typeof SUM_GROUPS;
 /** A filter value that cannot be right on either side. The message says what to send. */
 export class BadFilterError extends Error {}
 /** A filter this copy has no answer for, though the live API may. */
-export class NotInCopyError extends Error {}
+export class NotInCopyError extends Error {
+  /** `advice` is what to do instead when only the copy can answer. */
+  constructor(message: string, readonly advice = "Leave that filter out, or use search_spending to list the checks.") {
+    super(message);
+  }
+}
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 function realDate(s: string): string {
@@ -73,19 +85,52 @@ function realDate(s: string): string {
   return s;
 }
 function amount(s: string): string {
-  const n = Number(s);
-  if (!Number.isFinite(n) || Math.abs(n) >= 1e13) throw new BadFilterError("amount_min and amount_max must be ordinary dollar amounts.");
-  return n.toFixed(2);
+  if (Math.abs(Number(s)) >= 1e13) throw new BadFilterError("amount_min and amount_max must be ordinary dollar amounts.");
+  // Not rounded: a rounded limit would let in checks outside the one asked for.
+  if (!/^-?\d+(\.\d{1,2})?$/.test(s)) throw new BadFilterError("amount_min and amount_max must be in whole cents, for example 100 or 99.95.");
+  return s;
 }
 
-/** The codes the copy has. A code that is missing goes to the live API, never to "no records". */
-export interface KnownCodes {
+/** What the copy has. A code or year it lacks goes to the live API, never to "no records". */
+export interface Known {
   agency: ReadonlySet<string>;
   mwbe: ReadonlySet<string>;
+  expense: ReadonlySet<string>;
+  /** Every fiscal year with a record, and how many records. */
+  years: ReadonlyMap<number, number>;
+  dataDate: string;
+}
+export function knownIn(table: LocalTable): Known {
+  const [agency, mwbe, expense, years] = table.facts;
+  const set = (rows: LocalRow[]) => new Set(rows.map((r) => String(r.c)));
+  return { agency: set(agency), mwbe: set(mwbe), expense: set(expense), years: new Map(years.map((r) => [Number(r.c), Number(r.n)])), dataDate: table.dataDate };
+}
+
+/** The City's fiscal year of a day: July 2024 is in fiscal year 2025. */
+const fiscalYearOf = (day: string) => Number(day.slice(0, 4)) + (Number(day.slice(5, 7)) >= 7 ? 1 : 0);
+const OTHER_YEAR = "Ask about a year the copy has, or use search_spending to list the checks.";
+
+/** The fiscal years the copy covers, in words, and the few stray ones (a mistyped year is a record
+ * or two; a real one is millions). */
+export function yearsIn(table: LocalTable): { text: string; first: number; unfinished?: number; stray: number[] } {
+  const { years } = knownIn(table);
+  const most = Math.max(...years.values());
+  const all = [...years.keys()].sort((x, y) => x - y);
+  const real = all.filter((y) => years.get(y)! >= most / 1000);
+  const runs: [number, number][] = [];
+  for (const y of real) {
+    const last = runs.at(-1);
+    if (last && y === last[1] + 1) last[1] = y;
+    else runs.push([y, y]);
+  }
+  const text = `fiscal year${real.length > 1 ? "s" : ""} ${runs.map(([x, y]) => (x === y ? `${x}` : `${x} to ${y}`)).join(", ")}`;
+  // The year the download fell in: its later checks were not there yet.
+  const now = fiscalYearOf(table.dataDate);
+  return { text, first: real[0], ...(real.includes(now) ? { unfinished: now } : {}), stray: all.filter((y) => !real.includes(y)) };
 }
 
 /** The where clause for a set of API criteria. Every value is a parameter. */
-export function whereClause(criteria: readonly Criteria[], known: KnownCodes): { where: string; values: string[] } {
+export function whereClause(criteria: readonly Criteria[], known: Known): { where: string; values: string[] } {
   const parts: string[] = [];
   const values: string[] = [];
   const p = (v: string) => `$${values.push(v)}`;
@@ -94,10 +139,11 @@ export function whereClause(criteria: readonly Criteria[], known: KnownCodes): {
     switch (c.name) {
       case "fiscal_year":
         if (!/^\d{4}$/.test(v)) throw new BadFilterError('fiscal_year must be a 4-digit year, for example "2025".');
+        if (!known.years.has(Number(v))) throw new NotInCopyError(`BetaNYC's copy has no checks for fiscal year ${v}`, OTHER_YEAR);
         parts.push(`fiscal_year = ${p(v)}::smallint`);
         break;
       case "agency_code":
-        if (!known.agency.has(v)) throw new NotInCopyError(`BetaNYC's copy cannot look up agency code ${v.slice(0, 20)}`);
+        if (!known.agency.has(v)) throw new NotInCopyError(`BetaNYC's copy cannot look up agency code ${v.slice(0, 20)}`, 'Leave agency_code out and use group_by="agency": the agency is listed there by name.');
         parts.push(`agency_code = ${p(v)}`);
         break;
       case "mwbe_category":
@@ -117,14 +163,25 @@ export function whereClause(criteria: readonly Criteria[], known: KnownCodes): {
         parts.push(`contract_id = ${p(v)}`);
         break;
       case "expense_category":
+        if (!known.expense.has(v)) throw new NotInCopyError(`BetaNYC's copy has no expense category code ${v.slice(0, 20)}`);
         parts.push(`expense_category_code = ${p(v)}`);
         break;
-      case "issue_date":
-        parts.push(`issue_date between ${p(realDate(c.start ?? ""))}::date and ${p(realDate(c.end ?? ""))}::date`);
+      case "issue_date": {
+        const [from, to] = [realDate(c.start ?? ""), realDate(c.end ?? "")];
+        if (from > to) throw new BadFilterError("issue_date_from is after issue_date_to. Swap them.");
+        if (from > known.dataDate) throw new NotInCopyError(`BetaNYC's copy ends on ${known.dataDate}`, OTHER_YEAR);
+        if (![...known.years.keys()].some((y) => y >= fiscalYearOf(from) && y <= fiscalYearOf(to))) {
+          throw new NotInCopyError(`BetaNYC's copy has no checks for the fiscal years from ${from} to ${to}`, OTHER_YEAR);
+        }
+        parts.push(`issue_date between ${p(from)}::date and ${p(to)}::date`);
         break;
-      case "check_amount":
-        parts.push(`check_amount between ${p(amount(c.start ?? ""))}::decimal(18,2) and ${p(amount(c.end ?? ""))}::decimal(18,2)`);
+      }
+      case "check_amount": {
+        const [min, max] = [amount(c.start ?? ""), amount(c.end ?? "")];
+        if (Number(min) > Number(max)) throw new BadFilterError("amount_min is more than amount_max. When amount_min is left out, it is 0.");
+        parts.push(`check_amount between ${p(min)}::decimal(18,2) and ${p(max)}::decimal(18,2)`);
         break;
+      }
       default:
         // Never drop a filter without saying so (#19).
         throw new NotInCopyError(`BetaNYC's copy cannot filter by ${c.name}`);
@@ -163,69 +220,61 @@ function dollars(c: bigint): string {
   return `${c < 0n ? "-" : ""}${digits.slice(0, -2)}.${digits.slice(-2)}`;
 }
 
-export class LocalSpending {
-  private codes?: { sha256: string; known: KnownCodes };
-  constructor(readonly store: LocalStore) {}
-
-  private async open(signal?: AbortSignal): Promise<{ table: LocalTable; known: KnownCodes }> {
-    const table = await this.store.table(SPENDING_TABLE.name);
-    if (this.codes?.sha256 !== table.sha256) {
-      const [a, m] = await this.store.read(table, [
-        { sql: "select distinct agency_code c from t where agency_code is not null" },
-        { sql: "select distinct mwbe_category_code c from t where mwbe_category_code is not null" },
-      ], signal);
-      const set = (rows: LocalRow[]) => new Set(rows.map((r) => String(r.c)));
-      this.codes = { sha256: table.sha256, known: { agency: set(a), mwbe: set(m) } };
-    }
-    return { table, known: this.codes.known };
+/** The questions behind one sum: the totals, then the groups. */
+function sumQueries({ where, values }: { where: string; values: string[] }, groupBy: SumGroup | undefined, limit: number): LocalQuery[] {
+  const queries: LocalQuery[] = [
+    {
+      sql:
+        "select coalesce(sum(check_amount) filter (not is_sub_vendor), 0)::decimal(38,2)::varchar a, count(*) filter (not is_sub_vendor) n, " +
+        "coalesce(sum(check_amount) filter (is_sub_vendor), 0)::decimal(38,2)::varchar sa, count(*) filter (is_sub_vendor) sn " +
+        `from t where ${where}`,
+      values,
+    },
+  ];
+  if (groupBy) {
+    const g = SUM_GROUPS[groupBy];
+    queries.push({
+      sql:
+        "select g, a::decimal(38,2)::varchar a, n, count(*) over () k from " +
+        `(select ${g.sql} g, sum(check_amount) a, count(*) n from t where ${where} and not is_sub_vendor group by 1) s ` +
+        `order by ${g.byTime ? "s.g" : "s.a desc, s.g"} limit ${limit}`,
+      values,
+    });
   }
+  return queries;
+}
+
+export class LocalSpending {
+  constructor(readonly store: LocalStore) {}
 
   /** One page of checks, newest first, with the total. */
   async search(criteria: readonly Criteria[], page: number, pageSize: number, signal?: AbortSignal): Promise<LocalSearch> {
-    const { table, known } = await this.open(signal);
-    const { where, values } = whereClause(criteria, known);
     const order = "order by issue_date desc, check_amount desc, row_no";
     const offset = (page - 1) * pageSize;
     if (!Number.isSafeInteger(offset)) throw new BadFilterError("page is too large.");
     // Two steps: pick the page by its narrow sort columns, then read the wide rows. In one step,
     // a page deep in a big year does not fit in the memory limit.
-    const [[count], records] = await this.store.read(table, [
-      { sql: `select count(*) n from t where ${where}`, values },
-      {
-        sql:
-          `with page as materialized (select row_no from t where ${where} ${order} limit ${pageSize} offset ${offset}) ` +
-          `select ${RECORD_COLUMNS} from t where ${where} and row_no in (select row_no from page) ` +
-          "order by t.issue_date desc, t.check_amount desc, t.row_no",
-        values,
-      },
-    ], signal);
+    const { table, results } = await this.store.ask(SPENDING_TABLE.name, (t) => {
+      const { where, values } = whereClause(criteria, knownIn(t));
+      return [
+        { sql: `select count(*) n from t where ${where}`, values },
+        {
+          sql:
+            `with page as materialized (select row_no from t where ${where} ${order} limit ${pageSize} offset ${offset}) ` +
+            `select ${RECORD_COLUMNS} from t where ${where} and row_no in (select row_no from page) ` +
+            "order by t.issue_date desc, t.check_amount desc, t.row_no",
+          values,
+        },
+      ];
+    }, signal);
+    const [[count], records] = results;
     return { table, total: Number(count.n), records };
   }
 
   /** The total of the matching checks, sub-vendor rows left out, and its largest groups. */
   async sum(criteria: readonly Criteria[], groupBy: SumGroup | undefined, limit: number, signal?: AbortSignal): Promise<LocalSum> {
-    const { table, known } = await this.open(signal);
-    const { where, values } = whereClause(criteria, known);
-    const queries: LocalQuery[] = [
-      {
-        sql:
-          "select coalesce(sum(check_amount) filter (not is_sub_vendor), 0)::decimal(38,2)::varchar a, count(*) filter (not is_sub_vendor) n, " +
-          "coalesce(sum(check_amount) filter (is_sub_vendor), 0)::decimal(38,2)::varchar sa, count(*) filter (is_sub_vendor) sn " +
-          `from t where ${where}`,
-        values,
-      },
-    ];
-    if (groupBy) {
-      const g = SUM_GROUPS[groupBy];
-      queries.push({
-        sql:
-          "select g, a::decimal(38,2)::varchar a, n, count(*) over () k from " +
-          `(select ${g.sql} g, sum(check_amount) a, count(*) n from t where ${where} and not is_sub_vendor group by 1) s ` +
-          `order by ${g.byTime ? "s.g" : "s.a desc, s.g"} limit ${limit}`,
-        values,
-      });
-    }
-    const [[t], groups] = await this.store.read(table, queries, signal);
+    const { table, results } = await this.store.ask(SPENDING_TABLE.name, (t) => sumQueries(whereClause(criteria, knownIn(t)), groupBy, limit), signal);
+    const [[t], groups] = results;
     const total = String(t.a);
     const out: LocalSum = { table, total, checks: Number(t.n), subVendor: { amount: String(t.sa), checks: Number(t.sn) } };
     if (groups) {
@@ -246,8 +295,8 @@ export function copyAgeDays(table: LocalTable, now: Date = new Date()): number {
 export function aboutCopy(table: LocalTable, live: string, now: Date = new Date()): string {
   const days = copyAgeDays(table, now);
   return days > LOCAL_OLD_AFTER_DAYS
-    ? `This copy is old: BetaNYC downloaded it from Checkbook NYC on ${table.dataDate}, ${days} days ago, so newer checks are missing. ${live}`
-    : `From BetaNYC's copy of Checkbook NYC spending, downloaded ${table.dataDate}. Checks added since then are not in it. ${live}`;
+    ? `This copy is old: BetaNYC downloaded it from Checkbook NYC on ${table.dataDate}, ${days} days ago, so newer checks are missing. It has ${yearsIn(table).text}. ${live}`
+    : `From BetaNYC's copy of Checkbook NYC spending, downloaded ${table.dataDate}. It has ${yearsIn(table).text}. Checks added since then are not in it. ${live}`;
 }
 
 /** The local spending copy named by CHECKBOOK_LOCAL_DATA_DIR, or undefined when that is not set. */

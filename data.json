@@ -275,8 +275,8 @@
       ],
       "provenance": [
         "BetaNYC modified this data: joined it with other data, reshaped it, left some fields out, left some records out, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC spending data feed (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
-        "BetaNYC downloaded all years of spending from Checkbook NYC's data feeds page as files and built one file from them. The server answers from that file. Each answer gives the day of the download.",
-        "Modified by BetaNYC: The first download was missing 8,000,000 records, so BetaNYC joined two downloads by check amount; where they overlap they match. BetaNYC added a 3-digit code to agency names and M/WBE categories where it could confirm the code, left some fields out, and sorted the records. No amounts were changed and no records were removed. sum_spending adds up the checks and leaves out sub-vendor records, because they repeat money already in the prime vendor's checks; it shows how much it left out."
+        "BetaNYC downloaded all years of spending from Checkbook NYC's data feeds page as files and built one file from them. The server answers from that file. Each answer gives the day of the download, the fiscal years in the file, and how many downloads were joined to make it.",
+        "Modified by BetaNYC: BetaNYC's first file, from December 2026, was joined from two downloads by check amount, because one of them was missing 8,000,000 records; where they overlap they match. BetaNYC added a 3-digit code to agency names and M/WBE categories where it could confirm the code, left some fields out, and sorted the records. No amounts were changed and no records were removed. sum_spending adds up the checks and leaves out sub-vendor records, because they repeat money already in the prime vendor's checks; it shows how much it left out."
       ],
       "page": [
         {

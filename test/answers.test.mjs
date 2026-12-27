@@ -138,7 +138,7 @@ const kindOf = (s) => (!s.official ? "produced-by-betanyc" : s.changes?.changed 
 test("review of #65: every tool's answer says what about_data says about its source", () => {
   for (const s of DS.sources) {
     for (const tool of s.tools) {
-      const p = answerProvenance(tool, new Date("2026-11-18T18:05:42Z"), s.id === "spending-copy" ? "2026-11-17" : undefined);
+      const p = answerProvenance(tool, new Date("2026-11-18T18:05:42Z"), s.id === "spending-copy" ? { dataDate: "2026-11-17", downloads: 2 } : undefined);
       assert.equal(p.provenance.source, s.source_name, tool);
       const kind = kindOf(s);
       assert.equal(p.provenance.changed_by_betanyc?.kind ?? "published-as-is", kind, `${tool}: about_data says ${kind}`);

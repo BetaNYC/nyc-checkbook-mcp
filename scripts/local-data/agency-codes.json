@@ -1,5 +1,5 @@
 {
- "about": "Checkbook NYC's 3-digit agency codes for the agency names in its spending download, which has names only. A code is listed only when the file's own contract and purchase order numbers show it (the 3 digits after CT1, DO1, PON1, POD and so on), or NYC's Expense Budget on NYC Open Data (mwzb-yiwb) does (850, 856), or, for the 59 community boards, the numbering by borough that every board's own contracts agree with. Names under 'unresolved' get no code, so a question about those codes goes to the live API. A name in neither list stops the build.",
+ "about": "Checkbook NYC's 3-digit agency codes for the agency names in its spending download, which has names only. A code is listed only when the file's own contract and purchase order numbers show it (the 3 digits after CT1, DO1, PON1, POD and so on), or NYC's Expense Budget on NYC Open Data (mwzb-yiwb) does (850), or, for the 59 community boards, the numbering by borough that every board's own contracts agree with. Names under 'unresolved' get no code, and neither does a name whose code another, unclear name may share, so a question about those codes goes to the live API. A name in neither list stops the build.",
  "codes": {
   "002": [
    "Mayoralty"
@@ -422,9 +422,6 @@
   "850": [
    "Department of Design and Construction"
   ],
-  "856": [
-   "Department of Citywide Administrative Services"
-  ],
   "858": [
    "Department of Information Technology and Telecommunications"
   ],
@@ -457,6 +454,7 @@
   "DCASDIVISION OF MUNICIPAL SUPPLY SERVICE": "may be 856 or 857",
   "DISTRICTING COMMISSION": "025 is the Law Department",
   "Debt Service": "contracts are numbered under the Comptroller, 015",
+  "Department of Citywide Administrative Services": "856, but DCASDIVISION OF MUNICIPAL SUPPLY SERVICE may belong to it",
   "Department of Environmental Protection": "826, but WATER SUPPLY may belong to it",
   "Department of Investigation": "no contract numbers to go by",
   "District Attorney - Bronx County": "no contract numbers to go by",
