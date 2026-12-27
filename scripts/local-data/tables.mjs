@@ -180,6 +180,7 @@ export const TABLES = {
       emerging: yes("Emerging Business"),
     },
     money: ["current_amount", "original_amount"],
+    unique: [{ where: "true", by: ["Contract ID", "Version"] }],
     order: "agency_code, received_date, contract_id, version",
     rules: { "every row has a kind and an agency code": "kind is null or not regexp_full_match(coalesce(agency_code, ''), '[0-9]{3}')" },
   },
@@ -273,12 +274,14 @@ export const TABLES = {
     money: ["current_amount", "original_amount", "invoiced_amount"],
     order: "kind, contract_id, try_cast(release_number as integer), try_cast(line_number as integer), try_cast(shipment_number as integer)",
     repeats: [{ where: `"Record Type" = 'Agreement'`, by: ["Contract ID"], mayDiffer: [] }],
+    unique: [{ where: `"Record Type" = 'Release'`, by: ["Contract ID", "Release Number"] }],
     rules: {
       "every contract has its amount": "kind = 'contract' and current_amount is null",
     },
   },
 
   budget: {
+    yearly: "Year",
     columns: ["Accrued Expense", "Adopted", "Agency", "Budget Code", "Budget Name", "Cash Expense", "Committed", "Department", "Encumbered", "Expense Category", "Expense Category Code", "Modified", "Post Adjustments", "Pre-Encumbered", "Year"],
     checks: {
       Year: "year", Agency: AGENCY_NAMES,
@@ -308,6 +311,7 @@ export const TABLES = {
   },
 
   "budget-nycha": {
+    yearly: "Year",
     columns: ["Year", "Adopted", "Modified", "Budget Type", "Budget Name", "Encumbered", "Actual Amount", "Committed", "Remaining", "Expense Category Code", "Expense Category", "Funding Source", "Responsibility Center", "Program", "Project"],
     checks: { Year: "year", ...Object.fromEntries(["Adopted", "Modified", "Encumbered", "Actual Amount", "Committed"].map((c) => [c, "money"])), Remaining: "money or none" },
     select: {
@@ -332,6 +336,7 @@ export const TABLES = {
   },
 
   revenue: {
+    yearly: "Budget Fiscal Year",
     columns: ["Adopted", "Agency", "Budget Fiscal Year", "Closing Classification Name", "Fiscal Year", "Fund Class", "Funding Class", "Modified", "Recognized", "Revenue Category", "Revenue Class", "Revenue Source"],
     checks: { "Budget Fiscal Year": "year", "Fiscal Year": "year", Agency: AGENCY_NAMES, Adopted: "money or none", Modified: "money or none", Recognized: "money" },
     select: {
@@ -355,6 +360,7 @@ export const TABLES = {
   },
 
   "revenue-nycha": {
+    yearly: "Budget Fiscal Year",
     columns: ["Budget Fiscal Year", "Adopted", "Revenue Expense Category", "Remaining", "Modified", "Recognized", "Budget Type", "Budget Name", "Funding Source", "Responsibility Center", "Program", "Project", "Closing Classification Name", "Revenue Category", "Revenue Class"],
     checks: { "Budget Fiscal Year": "year", ...Object.fromEntries(["Adopted", "Modified", "Recognized", "Remaining"].map((c) => [c, "money"])) },
     select: {

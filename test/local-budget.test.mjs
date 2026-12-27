@@ -12,7 +12,7 @@ test("City budget: every filter, totals to the cent, and groups", async () => {
   await withCopies(dir, async ({ ask, calls }) => {
     const all = (await ask("search_budget", {})).json;
     assert.deepEqual(all.totals, { records: 8, adopted: "607.00", modified: "880.00", committed: "630.00", encumbered: "69.30", cash_expense: "480.50" });
-    assert.match(all.answered_by, /It has fiscal years 2024 to 2025, one record per budget line/);
+    assert.match(all.answered_by, /It has fiscal years 2024 to 2025, one or more records per budget line/);
     assert.deepEqual([all.records[0].agency, all.records[0].modified, all.records[0].year], ["Department of Education", "500.00", "2025"], "the API's own field names");
     for (const [args, n] of [
       [{ fiscal_year: "2024" }, 2], [{ agency_code: "056" }, 2], [{ agency_code: "police department", fiscal_year: "2025" }, 1], [{ budget_code: "0020" }, 5], [{ budget_code: "m511" }, 1], [{ agency_code: "Bronx Community Board #1" }, 2], [{ agency_code: "381" }, 2], [{ department_code: "reserve" }, 1],
@@ -130,6 +130,24 @@ test("a canceled budget question sends nothing", async () => {
     c.abort();
     await assert.rejects(p);
     await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("a yearly table must have one year for each download, and no file twice", () => {
+  const d = newDir();
+  try {
+    const row = { Year: "2023", Adopted: "1.00", Modified: "1.00", Encumbered: "0.00", "Actual Amount": "1.00", Committed: "1.00", Remaining: "-" };
+    assert.throws(() => buildTable(d, "budget-nycha", [row, row], { downloads: 2 }), (e) => /1 different years in "Year", and --downloads says 2/.test(String(e.stderr)));
+    assert.throws(() => buildTable(d, "budget-nycha", [row], { again: true }), (e) => /named by more than one --input/.test(String(e.stderr)));
+  } finally {
+    removeDir(d);
+  }
+});
+
+test("the first question after a start: a short name is still not sent as a code", async () => {
+  await withCopies(dir, async ({ ask, calls }) => {
+    assert.match((await ask("search_budget", { department_code: "RENT", fiscal_year: "2010" })).text, /takes department_code only as a code/);
     assert.equal(calls.length, 0);
   });
 });

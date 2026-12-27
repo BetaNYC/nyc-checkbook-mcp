@@ -438,7 +438,7 @@ The list is public: [BetaNYC/mcp-notices](https://github.com/BetaNYC/mcp-notices
 
 A server can answer spending, contracts, budget and revenue questions from files instead of the live API. This is **off** unless `CHECKBOOK_LOCAL_DATA_DIR` is set, and nothing in this package downloads the files. When it is off, the only difference is that `about_data` lists the copies as not available on this server. Payroll always comes from the live API.
 
-Each table is its own file and works without the others. If one is missing or damaged, its questions go to the live API, and the answers say so.
+Each table is its own file and works without the others. If one is missing or damaged, its questions go to the live API, and the answers say so. NYCHA's budget and revenue have no live version in this server, so there you get a plain error.
 
 ### Spending
 
@@ -477,7 +477,7 @@ What to know about the answers:
 
 * **Each contract is counted once.** The live API counts versions of a contract, so its totals are higher.
 * **Repeats are left out.** The download has about 1,900 subcontracts more than once, the same but for the M/WBE category. Each is counted once, with all its categories, and a search for one category finds it. A pending contract can have several versions: it is counted once, and its latest version that matches is added up.
-* **Kinds of record are never added together.** `counts` lists contracts, master agreements and the orders under them apart. A master agreement's amount is a ceiling, and what was spent on it is what was spent on the orders under it. Other kinds that match are named in `also_match_but_not_counted`: 5.6 million delivery orders, sub-vendor records, revenue contracts.
+* **Kinds of record are never added together.** `counts` lists contracts, master agreements and the orders under them apart. A master agreement's amount is a ceiling, and what was spent on it is mostly the same money as on the orders under it, though the two can differ. Other kinds that match are named in `also_match_but_not_counted`: 5.6 million delivery orders, sub-vendor records, revenue contracts.
 * **The file has no year.** `fiscal_year` is BetaNYC's own reading, and each answer says so: for the City, contracts registered from July 1 to June 30; for NYCHA, the calendar year of the approval (or of the start, where there is no approval date); for NYCEDC, contracts that start in the City's fiscal year. `live=true` gives Checkbook NYC's own list.
 * **Days from start to registration** are given for each City contract that has both dates, with the middle value (the median) for the ones that match.
 * **NYCEDC contracts are nearly all orders under a master agreement**; the few master agreements are counted apart. **Their amounts are not added up**, because each line of a contract carries amounts for about the whole contract.

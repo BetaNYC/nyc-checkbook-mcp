@@ -3,8 +3,8 @@
  * has no tool for here. Each is its own table.
  *
  * City revenue has one record per amount recognized, and each record repeats the whole budget of its
- * revenue line, so `recognized` is the only column that is added up there. The budgets are clean: one record per
- * budget line, so every column adds up.
+ * revenue line, so `recognized` is the only column that is added up there. The budgets repeat nothing, so
+ * every column adds up.
  */
 import type { LocalTable } from "./local-store.js";
 import { codeOrName, containsAny, lookupFacts, NotInCopyError, TEXT, yearIn, type CopyTable, type Filter } from "./local-tables.js";
@@ -38,7 +38,7 @@ export const CITY_BUDGET: SimpleTable = {
   source: "budget-copy",
   years: "fiscal_year",
   title: "Checkbook NYC's City budget",
-  note: "It has fiscal years {years}, one record per budget line.",
+  note: "It has fiscal years {years}, one or more records per budget line.",
   changes: "joined one Checkbook NYC download per year into one file; added agency codes; no amounts changed",
   codes: { agency_code: /^\d{3}$/, department_code: /^\w{1,4}$/ },
   filters: {
@@ -58,7 +58,7 @@ export const CITY_BUDGET: SimpleTable = {
   order: "t.fiscal_year desc, t.modified desc",
   says: "newest year first, then largest modified budget first",
   sums: ["adopted", "modified", "committed", "encumbered", "cash_expense"],
-  adding: () => "Totals include money that moves between City agencies, so they are higher than the City's own budget total. For the City's published budget books, see BetaNYC's NYC Budget server.",
+  adding: () => "A whole year's total includes money that moves between City agencies, so it is higher than the City's own budget total. For the City's published budget books, see BetaNYC's NYC Budget server.",
 };
 
 export const NYCHA_BUDGET: SimpleTable = {
