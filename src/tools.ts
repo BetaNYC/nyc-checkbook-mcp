@@ -569,7 +569,7 @@ interface CityInput extends ContractsSearchInput {
 /** Filters that rest on a date or an amount, which delivery orders do not have in the file. */
 const NOT_ON_DELIVERY_ORDERS = [
   "fiscal_year", "amount_min", "amount_max", "start_date_from", "start_date_to", "end_date_from", "end_date_to", "registration_date_from", "registration_date_to",
-  "award_method", "contract_type", "industry",
+  "award_method", "contract_type", "industry", "contract_includes_sub_vendors",
 ];
 
 /** Refuses filters the other status has: the request to the API would leave them out without a word. */
@@ -583,15 +583,16 @@ function checkStatusFilters(input: ContractsSearchInput): void {
 async function cityFromCopy(store: LocalStore, input: CityInput, signal: AbortSignal): Promise<CallToolResult | undefined> {
   const pending = input.status === "pending";
   const def = pending ? CITY_PENDING : CITY_CONTRACTS;
-  const what = (input.records ?? "").replace("_", " ").replace("vendors", "vendor records");
+  const what = (input.records ?? "").replace("sub_vendors", "sub-vendor records").replace("_", " ");
   if (pending && input.records && input.records !== "contracts") throw new GuidanceError(`Pending contracts have no ${what} here. Leave out records.`);
   if (input.category === "revenue" && input.records && input.records !== "contracts") throw new GuidanceError(`Revenue contracts have no ${what}. Leave out category, or records.`);
   // A contract number says what kind it is, so it is found without saying `records` or `category`.
   const id = input.contract_id || undefined;
-  if (id) checkCategory(id, input.category);
+  if (id && !pending) checkCategory(id, input.category);
   const records: CityRecords = input.records ?? (id?.startsWith("DO") ? "delivery_orders" : "contracts");
   const { category } = input;
-  const only = cityOnly(records, category);
+  // A pending contract asked for by its number: a few revenue ones do not start with RCT.
+  const only = cityOnly(records, pending && id && category === "expense" ? "all" : category);
   const noUse: string[] = records === "delivery_orders" ? usedCopyOnly({ ...input }, NOT_ON_DELIVERY_ORDERS) : [];
   if (records === "delivery_orders" && input.group_by && NOT_ON_DELIVERY_ORDERS.includes(input.group_by)) noUse.push(`group_by="${input.group_by}"`);
   if (input.group_by === "sub_contract_status" && records !== "sub_vendors") throw new GuidanceError('Only sub-vendor records have a sub_contract_status. Call again with records="sub_vendors".');
@@ -656,7 +657,7 @@ const SUBS_IN_ONE_CONTRACT = 50;
 
 /** get_contract from the copy. Undefined when it is not there. */
 async function oneFromCopy(store: LocalStore, contract_id: string, pending: boolean, asked: string, signal: AbortSignal): Promise<CallToolResult | undefined> {
-  checkCategory(contract_id, asked);
+  if (!pending) checkCategory(contract_id, asked);
   const def = pending ? CITY_PENDING : CITY_CONTRACTS;
   const kind: CityRecords = contract_id.startsWith("DO") ? "delivery_orders" : "contracts";
   const category = asked === "revenue" ? "revenue" : "expense";
@@ -716,7 +717,7 @@ const NYCHA_LINES_ONLY = ["responsibility_center", "funding_source"];
 async function nychaFromCopy(store: LocalStore, input: EntityInput & { records?: NychaRecords; responsibility_center?: string }, criteria: Criteria[], signal: AbortSignal): Promise<CallToolResult | undefined> {
   const def = NYCHA_CONTRACTS;
   const records = input.records ?? "contracts";
-  const lineOnly = records === "lines" ? undefined : input.responsibility_center ? "responsibility_center" : NYCHA_LINES_ONLY.find((k) => k === input.group_by);
+  const lineOnly = records === "lines" ? undefined : input.responsibility_center && isKnownName(store.peek(def.spec.name), "responsibility_center", input.responsibility_center) ? "responsibility_center" : NYCHA_LINES_ONLY.find((k) => k === input.group_by);
   if (lineOnly) throw new GuidanceError(`Only lines have a ${lineOnly.replace("_", " ")}. Call again with records="lines".`);
   const { page, page_size: pageSize, group_by: by } = input;
   const base = { criteria: [...openEnds(criteria, { ...input }).filter((c) => c.name !== "vendor_name"), ...vendorCriteria(input)], only: NYCHA_RECORDS[records], page, pageSize, measures: NYCHA_MEASURES, kind: "kind" };
