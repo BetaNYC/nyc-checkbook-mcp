@@ -89,7 +89,7 @@ export const TITLE_WORK =
   "GASKETS|STRIKE|GUARDS|GARDENS|GARD|PLACE|ST|INC|HOLDINGS|LLC|SOFTWARE|ENHANCEMENTS|MAXIMO|HYGIENIST|RETARDANT|COMPONENTS|CERTIFIED|GRAFFITI|" +
   "STAKEHOLDERS|NEXTGEN|TSD|CPD|PMD|LOCKBOX|DEVELOPER|LAB|RESIDENTIAL|MIXED|ATTACHED|BPA|COMBO|EAST|SIDE|ACTIVITIES|TAI|REDD|ELECTRIC|WHITNEY|ENERGY|RISK|AUDIT|RESIDENT|BUDGET";
 /** One word that can be a surname, with or without an initial before it, and the words and short forms that are none. */
-const SURNAME = "([A-Z][. ] ?)?[A-Z][a-z]+[A-Za-z'’-]*[a-z]";
+const SURNAME = "([A-Z][., ] ?)?[A-Z][a-z]+[A-Za-z'’-]*[a-z]";
 const NO_SURNAME = TITLE_WORK.split("|").map((w) => w[0] + w.slice(1).toLowerCase()).join("|") + "|Tort|Torts|Man|Bdgt|GenSvc|Varp?|Sunshine|RiskFin|Citywid[A-Za-z]*|ComOps[A-Za-z]*|ADGMOp[A-Za-z]*";
 export const TITLE_NAMES = [
   [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*[^A-Za-z0-9]{1,6})((${WORK})( (${WORK})){0,2}[.]? *([)/&,;]|$))`, "$10\u0001$2"],
@@ -100,7 +100,10 @@ export const TITLE_NAMES = [
   [`([(][A-Z/&]+ ?- ?)((${NO_SURNAME})[)])`, "$10\u0001$2"],
   [`([(][A-Z/&]+ ?- ?)${SURNAME}([)])`, "$1[name left out]$3"],
   ["(_ ?)[A-Z] [A-Z][a-z]{2,}( *[(])", "$1[name left out]$2"],
-  ["([)] )[A-Z] [A-Z][a-z]{2,}$", "$1[name left out]"],
+  ["([)] )[A-Z] [A-Z][A-Za-z]{2,}$", "$1[name left out]"],
+  // "(ABC_N/A_DE.Roe)" and "Strategic Operations - Roe PACT".
+  ["(_)[A-Z]{1,2}[.] ?[A-Z][a-z]{2,}([)])", "$1[name left out]$2"],
+  [`(Operations *- *)${SURNAME}( PACT )`, "$1[name left out]$3"],
   ["0\u0001", ""],
   // "Asbestos: Pat Roe - ABCDEF012345", "Special Repair Projects - Pat Roe - MSA 1234567" and "Law Dept: Pat Roe".
   [`(: *)${SOMEONE}( *${DASH} *| *: *)((MSA |[A-Z]{3,}_?)[0-9]{4,})`, "$1[name left out]$3$5"],
@@ -108,7 +111,14 @@ export const TITLE_NAMES = [
   ["( [-–] *)[A-Z][a-z]+ [A-Z][.] [A-Z][a-z]+$", "$1[name left out]"],
   ["\\b([A-Z])[.]( ?)(Brighton|BRIGHTON|Jamaica|JAMAICA|Garvey|GARVEY|River|RIVER|Tremont|TREMONT|Robinson|ROBINSON|Hook|HOOK|Hood|Floor|Duty|Exhaust|THOMPSON|Ops|Office|COP|BK)\\b", "$1\u0001$2$3"],
   ["(^|[^A-Za-z.&'’])[A-Z][.] ?[.]?([A-Z]['’])?[A-Z][A-Za-z'’]+(-[A-Z][a-z]+)?", "$1[name left out]"],
+  // What is left of a name after a comma: "[name left out],.Roe)".
+  [`(\\[name left out\\]),[. ]*${NAME_WORD}([)])`, "$1$2"],
   ["\u0001", "."],
+];
+/** The same in the description of an item: after a request number, and "AS PER P.ROE". */
+export const ITEM_NAMES = [
+  [`([A-Z]{4,}_?[0-9]{5,}[A-Z0-9]*[^A-Za-z0-9]{1,6})[A-Z][.] ?${NAME_WORD}`, "$1[name left out]"],
+  ["\\b((?:PER|Per|per|BY|By|by) )[A-Z][.] ?[A-Z][A-Za-z'’-]{2,}", "$1[name left out]"],
 ];
 /** Places in a title where some have a person's name: two words, with none of TITLE_WORK in them. The whole title is left out then, also of some
  * where it is not a name: nobody can tell for sure. */
@@ -116,8 +126,8 @@ const TWO_WORDS = "([A-Za-z][A-Za-z'’\u00e2\u0080\u0099-]*[.]?,? [A-Za-z][A-Za
 const ANY_DASH = "(?:-|–|—|\u00e2\u0080[\u0093\u0094])";
 export const TITLE_PERSON = [
   `[(](?:[A-Za-z&/_. ]*[-_/] ?)? *${TWO_WORDS}(?:,? Jr[., ]*)? *(?:[-,/][^()]*)?[)]`,
-  `[0-9]{5,}[A-Z]? *[-_] *${TWO_WORDS} *(?:[)]|$)`,
-  `(?:${ANY_DASH}|[/:]) *${TWO_WORDS} *$`,
+  `[0-9]{5,}[A-Z]? *[-_]? *${TWO_WORDS} *(?:[)]|$)`,
+  `(?:${ANY_DASH}|[/:]) *${TWO_WORDS} *${ANY_DASH}? *$`,
   `(?:${ANY_DASH}|/) *${TWO_WORDS}(?:, |-[A-Z]+_| *- *MSA)`,
   `(?:Consultant|${ANY_DASH}) *${TWO_WORDS} *(?:[(]|[A-Z]{5,}[0-9]{5,})`,
   `[(] *${TWO_WORDS} *(?:[-,/]|[)])`,
@@ -125,6 +135,7 @@ export const TITLE_PERSON = [
 /** One of NYCHA's contract types ends with who asked for it. */
 const nychaType = (c) => `regexp_replace(${text(c)}, '[ ?]*created at the request of .*$', '', 'i')`;
 
+const replaceAll = (sql, rules) => rules.reduce((out, [from, to]) => `regexp_replace(${out}, ${q(from)}, ${q(to.replaceAll("$", "\\"))}, 'g')`, sql);
 const withoutPerson = (sql) =>
   `(select case when not list_bool_or(list_transform(${TITLE_PERSON.map((rx) => `regexp_extract_all(t, ${q(rx)}, 1)`).join(" || ")} || [''], lambda x: x <> '' and not regexp_matches(upper(x), ${q(`(^|[^A-Z])(${TITLE_WORK})([^A-Z]|$)`)}))) then t end from (select ${sql} t))`;
 
@@ -133,7 +144,7 @@ const withoutPerson = (sql) =>
  * numbers from the rest. Ten digits in a row stay: in the titles those are quote and contract numbers. */
 export const nychaPurpose = (c, type) =>
   `case when "${type}" in ('BLANKET AGREEMENT', 'PLANNED AGREEMENT') and not regexp_matches(upper("${c}"), ${q("RELOCATION SERVICES DEP|\\bATTN\\b|\\bM(R|S|RS)[.] ")}) then ` +
-  withoutPerson(`regexp_replace(regexp_replace(${TITLE_NAMES.reduce((sql, [from, to]) => `regexp_replace(${sql}, ${q(from)}, ${q(to.replaceAll("$", "\\"))}, 'g')`, text(c))}, ${q("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+[.][A-Za-z0-9.-]+")}, '[email left out]', 'g'), ${q("[(][0-9]{3}[)][-. ]*[0-9]{3}[-. ]?[0-9]{4}|\\b[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}\\b")}, '[phone left out]', 'g')`) + " end";
+  `regexp_replace(regexp_replace(${withoutPerson(replaceAll(text(c), TITLE_NAMES))}, ${q("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+[.][A-Za-z0-9.-]+")}, '[email left out]', 'g'), ${q("[(][0-9]{3}[)][-. ]*[0-9]{3}[-. ]?[0-9]{4}|\\b[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}\\b")}, '[phone left out]', 'g') end`;
 
 /** Kinds of citywide contract, from the document code. */
 const KINDS = { CT1: "contract", CTR: "contract", CTA1: "order", MA1: "master", MMA1: "master", MAR: "master", DO1: "delivery_order", RCT1: "revenue" };
@@ -473,7 +484,7 @@ export const TABLES = {
       purpose: withoutVendor(nychaPurpose("Purpose", "Purchase Order Type"), "Purpose", 1),
       item_category: text("Item Category"),
       // Two words or more: one alone is the kind of thing, or a maker's name.
-      item_description: withoutVendor(text("Item Description"), "Item Description", 2),
+      item_description: withoutVendor(replaceAll(text("Item Description"), ITEM_NAMES), "Item Description", 2),
       quantity_ordered: text("Quantity Ordered"),
       ...Object.fromEntries([["current_amount", "Current Amount"], ["original_amount", "Original Amount"], ["invoiced_amount", "Invoiced Amount"]].map(([name, m]) => [
         name,
@@ -508,6 +519,7 @@ export const TABLES = {
       "no note of a purchase order, email address or phone number got through": "purpose is not null and (purchase_order_type = 'PURCHASE ORDER' or contains(purpose, '@') and regexp_matches(purpose, '@[A-Za-z]+[.]') or regexp_matches(purpose, '(^|[^0-9])[0-9]{3}[^0-9A-Za-z]{1,3}[0-9]{3}[^0-9A-Za-z]?[0-9]{4}([^0-9]|$)'))",
       // Another way than the one that took the names out.
       "a staff member's name got through": "regexp_matches(contract_type, '(?i)(request of|created by|attn)') or regexp_matches(purpose, '[A-Z]{4,}[0-9]{6} *[-–] *[A-Z][.] ?[A-Z][a-z]+') or regexp_matches(purpose, ': *[A-Z][a-z]+ [A-Z][A-Za-z-]+[^A-Za-z0-9]{1,5}(MSA |[A-Z]{4,})[0-9]{5}')",
+      "a staff member's name got through in an item": "regexp_matches(item_description, '[A-Z]{4,}[0-9]{6} *[-–] *[A-Z][.] ?[A-Z][a-z]+')",
       "every contract has its amount": "kind = 'contract' and current_amount is null",
     },
   },

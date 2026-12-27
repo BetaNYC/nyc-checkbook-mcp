@@ -4,8 +4,8 @@
  */
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { callCheckbookApi, DEFAULT_COLUMNS, MAX_RECORDS_PER_CALL, type Criteria, type DataDomain } from "./checkbook.js";
-import { textResult, showing } from "./answers.js";
+import { callCheckbookApi, CheckbookApiError, DEFAULT_COLUMNS, MAX_RECORDS_PER_CALL, type Criteria, type DataDomain } from "./checkbook.js";
+import { GuidanceError, textResult, showing } from "./answers.js";
 import { NAME_LEFT_OUT } from "./local-tables.js";
 
 // ─── Criteria construction ───────────────────────────────────────────────────
@@ -47,6 +47,8 @@ export const GET_CONTRACT_MAX = 10;
 
 /** Records a search by a NYCHA name reads at once. The most any name that is left out had in 2026 is 66. */
 const FIRST_RECORDS = 1000;
+const incomplete = () =>
+  new GuidanceError("Checkbook NYC did not send all the records it matched, so this search has no answer. Do not conclude that there are none, or that there are some. Try again in a few minutes, or search by contract_id.");
 
 
 export async function runSearch(
@@ -69,13 +71,27 @@ export async function runSearch(
   const from = (page - 1) * pageSize;
   const get = (start: number, max: number) => callCheckbookApi({ type_of_data: domain, records_from: start + 1, max_records: max, criteria, response_columns: columns }, canceled);
   let result: Awaited<ReturnType<typeof get>>;
+  let shown: string | undefined;
   if (edit?.unfindable) {
     // The count of the matches would say that a name left out is there. So the first records are read at once, whatever the page, and those
-    // are taken out before anything is counted. Only words that match more than a thousand records keep Checkbook NYC's own count.
-    const first = await get(0, FIRST_RECORDS);
-    const kept = first.records.filter((r) => !edit.unfindable!(r));
-    if (first.total_records <= FIRST_RECORDS) result = { total_records: first.total_records - (first.records.length - kept.length), records: kept.slice(from, from + pageSize) };
-    else result = { total_records: first.total_records, records: (from + pageSize <= FIRST_RECORDS ? first.records.slice(from, from + pageSize) : (await get(from, pageSize)).records).filter((r) => !edit.unfindable!(r)) };
+    // are taken out before anything is counted. Only words that match more than a thousand records keep Checkbook NYC's own count and pages.
+    // A reply without all its records is an error that says no number: it could be the number of those left out.
+    const whole = async (start: number, max: number) => {
+      const r = await get(start, max).catch((e: unknown) => { throw e instanceof CheckbookApiError && e.kind === "silent-empty" ? incomplete() : e; });
+      if (r.records.length < Math.min(max, r.total_records - start)) throw incomplete();
+      return r;
+    };
+    const first = await whole(0, FIRST_RECORDS);
+    const findable = (records: Record<string, unknown>[]) => records.filter((r) => !edit.unfindable!(r));
+    if (first.total_records <= FIRST_RECORDS) {
+      const kept = findable(first.records);
+      result = { total_records: kept.length, records: kept.slice(from, from + pageSize) };
+    } else {
+      const total = first.total_records;
+      result = { total_records: total, records: findable(from + pageSize <= FIRST_RECORDS ? first.records.slice(from, from + pageSize) : (await whole(from, pageSize)).records) };
+      if (from < total) shown = `This page is records ${from + 1} to ${Math.min(from + pageSize, total)} of the ${total} that Checkbook NYC counts. A vendor that BetaNYC leaves out is not listed but is in that count, so a page can have fewer records. ` +
+        (total > from + pageSize ? `For more, call again with page=${page + 1}.` : "It is the last page.");
+    }
   } else result = await get(from, pageSize);
 
   // No `error` field here: callCheckbookApi THROWS on any upstream failure
@@ -88,7 +104,7 @@ export async function runSearch(
     page,
     page_size: pageSize,
     has_more: result.total_records > page * pageSize,
-    showing: showing(result.total_records, page, pageSize, result.records.length),
+    showing: shown ?? showing(result.total_records, page, pageSize, result.records.length),
     records: edit ? result.records.map(edit.row) : result.records,
   }, undefined, edit?.says);
 }
@@ -332,7 +348,7 @@ export const TITLE_WORK =
   "GASKETS|STRIKE|GUARDS|GARDENS|GARD|PLACE|ST|INC|HOLDINGS|LLC|SOFTWARE|ENHANCEMENTS|MAXIMO|HYGIENIST|RETARDANT|COMPONENTS|CERTIFIED|GRAFFITI|" +
   "STAKEHOLDERS|NEXTGEN|TSD|CPD|PMD|LOCKBOX|DEVELOPER|LAB|RESIDENTIAL|MIXED|ATTACHED|BPA|COMBO|EAST|SIDE|ACTIVITIES|TAI|REDD|ELECTRIC|WHITNEY|ENERGY|RISK|AUDIT|RESIDENT|BUDGET";
 /** One word that can be a surname, with or without an initial before it, and the words and short forms that are none. */
-const SURNAME = "([A-Z][. ] ?)?[A-Z][a-z]+[A-Za-z'’-]*[a-z]";
+const SURNAME = "([A-Z][., ] ?)?[A-Z][a-z]+[A-Za-z'’-]*[a-z]";
 const NO_SURNAME = TITLE_WORK.split("|").map((w) => w[0] + w.slice(1).toLowerCase()).join("|") + "|Tort|Torts|Man|Bdgt|GenSvc|Varp?|Sunshine|RiskFin|Citywid[A-Za-z]*|ComOps[A-Za-z]*|ADGMOp[A-Za-z]*";
 export const TITLE_NAMES: readonly (readonly [string, string])[] = [
   [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*[^A-Za-z0-9]{1,6})((${WORK})( (${WORK})){0,2}[.]? *([)/&,;]|$))`, "$10\u0001$2"],
@@ -343,7 +359,10 @@ export const TITLE_NAMES: readonly (readonly [string, string])[] = [
   [`([(][A-Z/&]+ ?- ?)((${NO_SURNAME})[)])`, "$10\u0001$2"],
   [`([(][A-Z/&]+ ?- ?)${SURNAME}([)])`, "$1[name left out]$3"],
   ["(_ ?)[A-Z] [A-Z][a-z]{2,}( *[(])", "$1[name left out]$2"],
-  ["([)] )[A-Z] [A-Z][a-z]{2,}$", "$1[name left out]"],
+  ["([)] )[A-Z] [A-Z][A-Za-z]{2,}$", "$1[name left out]"],
+  // "(ABC_N/A_DE.Roe)" and "Strategic Operations - Roe PACT".
+  ["(_)[A-Z]{1,2}[.] ?[A-Z][a-z]{2,}([)])", "$1[name left out]$2"],
+  [`(Operations *- *)${SURNAME}( PACT )`, "$1[name left out]$3"],
   ["0\u0001", ""],
   // "Asbestos: Pat Roe - ABCDEF012345", "Special Repair Projects - Pat Roe - MSA 1234567" and "Law Dept: Pat Roe".
   [`(: *)${SOMEONE}( *${DASH} *| *: *)((MSA |[A-Z]{3,}_?)[0-9]{4,})`, "$1[name left out]$3$5"],
@@ -351,7 +370,14 @@ export const TITLE_NAMES: readonly (readonly [string, string])[] = [
   ["( [-–] *)[A-Z][a-z]+ [A-Z][.] [A-Z][a-z]+$", "$1[name left out]"],
   ["\\b([A-Z])[.]( ?)(Brighton|BRIGHTON|Jamaica|JAMAICA|Garvey|GARVEY|River|RIVER|Tremont|TREMONT|Robinson|ROBINSON|Hook|HOOK|Hood|Floor|Duty|Exhaust|THOMPSON|Ops|Office|COP|BK)\\b", "$1\u0001$2$3"],
   ["(^|[^A-Za-z.&'’])[A-Z][.] ?[.]?([A-Z]['’])?[A-Z][A-Za-z'’]+(-[A-Z][a-z]+)?", "$1[name left out]"],
+  // What is left of a name after a comma: "[name left out],.Roe)".
+  [`(\\[name left out\\]),[. ]*${NAME_WORD}([)])`, "$1$2"],
   ["\u0001", "."],
+];
+/** The same in the description of an item: after a request number, and "AS PER P.ROE". */
+export const ITEM_NAMES: readonly (readonly [string, string])[] = [
+  [`([A-Z]{4,}_?[0-9]{5,}[A-Z0-9]*[^A-Za-z0-9]{1,6})[A-Z][.] ?${NAME_WORD}`, "$1[name left out]"],
+  ["\\b((?:PER|Per|per|BY|By|by) )[A-Z][.] ?[A-Z][A-Za-z'’-]{2,}", "$1[name left out]"],
 ];
 /** Places in a title where some have a person's name: two words, with none of TITLE_WORK in them. The whole title is left out then, also of some
  * where it is not a name: nobody can tell for sure. */
@@ -359,12 +385,13 @@ const TWO_WORDS = "([A-Za-z][A-Za-z'’\u00e2\u0080\u0099-]*[.]?,? [A-Za-z][A-Za
 const ANY_DASH = "(?:-|–|—|\u00e2\u0080[\u0093\u0094])";
 export const TITLE_PERSON: readonly string[] = [
   `[(](?:[A-Za-z&/_. ]*[-_/] ?)? *${TWO_WORDS}(?:,? Jr[., ]*)? *(?:[-,/][^()]*)?[)]`,
-  `[0-9]{5,}[A-Z]? *[-_] *${TWO_WORDS} *(?:[)]|$)`,
-  `(?:${ANY_DASH}|[/:]) *${TWO_WORDS} *$`,
+  `[0-9]{5,}[A-Z]? *[-_]? *${TWO_WORDS} *(?:[)]|$)`,
+  `(?:${ANY_DASH}|[/:]) *${TWO_WORDS} *${ANY_DASH}? *$`,
   `(?:${ANY_DASH}|/) *${TWO_WORDS}(?:, |-[A-Z]+_| *- *MSA)`,
   `(?:Consultant|${ANY_DASH}) *${TWO_WORDS} *(?:[(]|[A-Z]{5,}[0-9]{5,})`,
   `[(] *${TWO_WORDS} *(?:[-,/]|[)])`,
 ];
+const replaceAll = (text: string, rules: typeof TITLE_NAMES) => rules.reduce((t, [from, to]) => t.replace(new RegExp(from, "g"), to), text);
 const PERSON_RES = TITLE_PERSON.map((rx) => new RegExp(rx, "g"));
 const WORK_RE = new RegExp(`(^|[^A-Z])(${TITLE_WORK})([^A-Z]|$)`);
 const namesSomebody = (title: string) => PERSON_RES.some((rx) => [...title.matchAll(rx)].some((m) => !WORK_RE.test(m[1]!.toUpperCase())));
@@ -390,10 +417,11 @@ export function withoutPrivateNotes(record: Record<string, unknown>): Record<str
   if (record.responsibility_center) record = { ...record, responsibility_center: String(record.responsibility_center).replace(CENTER_RE, "$1") };
   // The title and the item can have the name too.
   if (privateNychaVendor(record.vendor)) return { ...record, vendor: NAME_LEFT_OUT, purpose: "", ...(record.item_description ? { item_description: "" } : {}) };
+  if (record.item_description) record = { ...record, item_description: replaceAll(String(record.item_description), ITEM_NAMES) };
   if (!record.purpose) return record;
   // On the title as it came, as in the build: the names rule can take out the very word that says to blank it.
   const title = /^(BLANKET|PLANNED) AGREEMENT$/i.test(String(record.purchase_order_type ?? "")) && !/RELOCATION SERVICES DEP|\bATTN\b|\bM(R|S|RS)[.] /i.test(String(record.purpose));
-  const purpose = TITLE_NAMES.reduce((t, [from, to]) => t.replace(new RegExp(from, "g"), to), String(record.purpose));
+  const purpose = replaceAll(String(record.purpose), TITLE_NAMES);
   return {
     ...record,
     purpose: title && !namesSomebody(purpose)

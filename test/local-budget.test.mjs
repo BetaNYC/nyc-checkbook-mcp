@@ -198,7 +198,8 @@ test("NYCHA: a borough office keeps its place and loses its manager's name, in a
         assert.equal(r.json.total_records, cases.length, tool);
         assert.doesNotMatch(r.text + grouped.text, /\broe\b|\bpat\b/i, tool);
         const search = await ask(tool, { ...all, ...(tool === "search_nycha_contracts" ? { responsibility_center: "roe" } : { keyword: "pat roe" }) });
-        assert.equal(search.json?.total_records ?? 0, 0, tool);
+        if (tool === "search_nycha_contracts") assert.match(search.text, /has no responsibility center "roe"/);
+        else assert.equal(search.json.total_records, 0, tool);
       }
     });
     // A file with such a name is refused, if the rule that takes it out ever misses it.

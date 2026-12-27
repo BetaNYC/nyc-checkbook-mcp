@@ -572,10 +572,12 @@ const TITLES = [
   ["Report (Roe_RFQ12345,1)", "Report ([name left out]_RFQ12345,1)"], ["Report (McRoe_RFQ-12345)", "Report ([name left out]_RFQ-12345)"], ["Svsc.(Roe_ABCDEF012345)", "Svsc.([name left out]_ABCDEF012345)"],
   ["Work (P Roe_ABCDEF012345)", "Work ([name left out]_ABCDEF012345)"], ["Searches (P Roe ABC012345678)", "Searches ([name left out] ABC012345678)"], ["Services for Development_P Roe (REDD)", "Services for Development_[name left out] (REDD)"],
   ["Review(N/A-Roe)", "Review(N/A-[name left out])"], ["Training (HR-Roe)", "Training (HR-[name left out])"], ["Boxes (Tech Srvs) P Roe", "Boxes (Tech Srvs) [name left out]"],
+  ["Hoods (TECH SRVS) P ROE", "Hoods (TECH SRVS) [name left out]"], ["Staff Services (P, Roe ABCDEF012345)", "Staff Services ([name left out] ABCDEF012345)"], ["Claims (ABC000012345 - P. Doe) (ABCDEF012345 - K. Doe,.Roe)", "Claims (ABC000012345 - [name left out]) (ABCDEF012345 - [name left out])"],
+  ["Assessment (ABC_N/A_DE.Roe)", "Assessment (ABC_N/A_[name left out])"], ["Strategic Operations - Roe PACT Mold Analyst - ABCDEF012345", "Strategic Operations - [name left out] PACT Mold Analyst - ABCDEF012345"],
   ...["Inspection (Tech_RFQ12345)", "Fuel (Energy_ENERGY012345)", "Claims (Tort_LAW012345)", "Cleaning (IT-Maintenance)", "Tiles, V/C Floor (Bronx)", "Hearing (NYCHA v. Roe) (LAW012345678)"].map((t) => [t, t]),
   // Two words that can be a name, where some titles have one: the whole title is left out.
   ...["Court Reporting (Pat Roe)", "Software - (Pat Roe Jr.)", "Space Analysis (ABC_N/A-Pat Roe)", "Sewer Line ( Pat Roe- Bronx Mgmt.)", "League (Pat Roe/Deputy Director, CityWide)", "ROOFING (WORDS#012345 - ROE PAT)", "Piping-012345-Pat Roe", "Kitchen Upgrade-Pat Roe",
-    "UPGRADE-ROE, PAT", "Law Dept: Pat Roe", "Software - Pat Roe, Lease Housing", "Painting - Bronx Management/Pat Roe-Doe - MSA 1234567, ABCDEF012345", "Referee Consultant Pat Roe (AB_ABCDEF012345)", "Contracts-MSA- Pat Roe ABCDEF012345", "Litigation (Pat Roe,et al. v. X, 1)"].map((t) => [t, ""]),
+    "UPGRADE-ROE, PAT", "Law Dept: Pat Roe", "Software - Pat Roe, Lease Housing", "Painting - Bronx Management/Pat Roe-Doe - MSA 1234567, ABCDEF012345", "Referee Consultant Pat Roe (AB_ABCDEF012345)", "Contracts-MSA- Pat Roe ABCDEF012345", "Litigation (Pat Roe,et al. v. X, 1)", "Resident Economic Empowerment: Pat Roe -", "Web Security # 12345 Pat Roe", "Studies - Pat Roe (212) 555-0100"].map((t) => [t, ""]),
   ...["Moving Services - Citywide (Labor Only)", "Sewer Work (Bronx Management)", "KITCHEN REPAIR/ROOFING MATERIAL", "Program Consultant (Com Ops Adm_COMMUN012345)", "Services: ASBESTOS - ASBEST012345", "Heating Supplies (Valves, Elbow, Coupling)", "JACKIE ROBINSON - INSTALLATION OF TILES"].map((t) => [t, t]),
   ["Modeling - A&CM Architecture & Engineering Services: Pat Roe - ACMAR062372", "Modeling - A&CM Architecture & Engineering Services: [name left out] - ACMAR062372"],
   ["BOILER REPAIR - (ABCDEF012345 - J. Doe)", "BOILER REPAIR - (ABCDEF012345 - [name left out])"],
@@ -611,6 +613,25 @@ test("names of NYCHA's staff are left out of titles and contract types, the same
   } finally {
     removeDir(d);
   }
+});
+
+test("names of NYCHA's staff are left out of the descriptions of items, the same in the copy and from the API", async () => {
+  const [{ ITEM_NAMES: file }, live] = [await import("../scripts/local-data/tables.mjs"), await import("../dist/requests.js")];
+  assert.deepEqual(file, live.ITEM_NAMES);
+  const items = [
+    ["Training Services - (ABCDEF012345 - P. Roe)", "Training Services - (ABCDEF012345 - [name left out])"], ["HEX SET, NO LONGER AVAILABLE AS PER P.ROE.,ACME #1", "HEX SET, NO LONGER AVAILABLE AS PER [name left out].,ACME #1"],
+    ...["OFFSET, AS PER H.A. SPECS", "HEATER, P.J.ACME CO. PJA12345,P.J.ACME CO. #PJA12345", "E.Coli Sample Testing", "Category E. American Sign Language", "BOX, 12 PER C.Y. LOAD", "PIPE (ABCDEF012345 - Boiler Welding)"].map((i) => [i, i]),
+  ];
+  const d = newDir();
+  try {
+    buildTable(d, "contracts-nycha", [nycha("Agreement"), nycha("Release"), ...items.map(([i], n) => nycha("Line", { "Line Number": String(n + 1), "Item Description": i }))]);
+    await withTools(async ({ ask }) => {
+      assert.deepEqual((await ask("search_nycha_contracts", { records: "lines", page_size: 50 })).json.records.map((x) => x.item_description).sort(), items.map((i) => i[1]).sort());
+    }, d);
+  } finally {
+    removeDir(d);
+  }
+  assert.deepEqual(items.map(([i]) => live.withoutPrivateNotes({ vendor: "ACME INC", item_description: i }).item_description), items.map((i) => i[1]));
 });
 
 test("a NYCHA vendor's name that is left out of its spending is not in its contracts either, by any way of asking, and a child, a guardian or a joint payee not from the API", async () => {
@@ -691,6 +712,19 @@ test("a NYCHA vendor's name that is left out of its spending is not in its contr
       globalThis.fetch = api([...never, ...Array.from({ length: 1500 }, (_, i) => `ROE WORKS ${i} INC`)]);
       const many = (page) => ask("search_nycha_contracts", { vendor_name: "roe", live: true, page, page_size: 500 });
       assert.deepEqual([(await many(1)).json.records.length, (await many(3)).json.records.length, (await many(4)).json.records.length], [500 - never.length, 500, never.length]);
+      for (const [page, says] of [[1, /^This page is records 1 to 500 of the 1504 .* can have fewer records\. For more, call again with page=2\.$/], [4, /^This page is records 1501 to 1504 of the 1504 .* It is the last page\.$/], [5, /^No records on page 5/]]) {
+        const { showing, has_more } = (await many(page)).json;
+        assert.match(showing, says);
+        assert.equal(has_more, page < 4);
+      }
+      // A reply without all its records says no number, which could be the number of those left out.
+      for (const [count, sent] of [[1, 0], [2, 1], [1203, 0], [1203, 7]]) {
+        globalThis.fetch = async () => new Response(`<response><status><result>success</result></status><result_records><record_count>${count}</record_count>${sent ? `<t>${row(never[0]).repeat(sent)}</t>` : ""}</result_records></response>`, { status: 200 });
+        const r = await ask("search_nycha_contracts", { vendor_name: never[0], live: true });
+        assert.equal(r.error, true);
+        assert.match(r.text, /did not send all the records it matched/);
+        assert.doesNotMatch(r.text, new RegExp(`ROE|\\b${count}\\b`));
+      }
       // By its number the contract is there, without the name, in no field.
       globalThis.fetch = async () => new Response(`<response><status><result>success</result></status><result_records><record_count>1</record_count><t>${row(never[1]).replace("</transaction>", `<item_description>FOR ${never[1]}</item_description></transaction>`)}</t></result_records></response>`, { status: 200 });
       const one = await ask("search_nycha_contracts", { contract_id: "BA1", live: true });
