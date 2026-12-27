@@ -730,7 +730,7 @@ test("a NYCHA vendor's name that is left out of its spending is not in its contr
       assert.deepEqual(await counted({ page_size: 2000 }), [1, 1500, 1500, false]);
       assert.deepEqual(await counted({ page: 9, page_size: 1000 }), [1, 1500 + never.length, 0, false]);
       // A search by title does not say that its words are in a note or a name that was left out, of any vendor.
-      const titled = [["PURCHASE ORDER", "MOVE PAT ROE"], ["BLANKET AGREEMENT", "Boiler work (ABCDEF012345 - P. Roe)"], ["BLANKET AGREEMENT", "Court Reporting (Pat Roe)"], ["BLANKET AGREEMENT", "Boiler parts for Roe Houses"], ["BLANKET AGREEMENT", "Spray equipment (ABCDEF012345 - P. Ray)"], ["PURCHASE ORDER", "MOVE #7"]];
+      const titled = [["PURCHASE ORDER", "MOVE PAT ROE"], ["BLANKET AGREEMENT", "Boiler work (ABCDEF012345 - P. Roe)"], ["BLANKET AGREEMENT", "Court Reporting (Pat Roe)"], ["BLANKET AGREEMENT", "Boiler parts for Roe Houses"], ["BLANKET AGREEMENT", "Spray equipment (ABCDEF012345 - P. Ray)"], ["PURCHASE ORDER", "MOVE #7"], ["BLANKET AGREEMENT", "Heroes Program (ABCDEF012345 - A. Roe)"], ["BLANKET AGREEMENT", "Fence contact pat.left@example.com, 212-555-0100"]];
       globalThis.fetch = async (_url, init) => {
         const word = String(init.body).match(/<name>purpose<\/name>\s*<type>value<\/type>\s*<value>([^<]*)</)[1].toLowerCase();
         const found = titled.filter(([, p]) => p.toLowerCase().includes(word));
@@ -742,9 +742,11 @@ test("a NYCHA vendor's name that is left out of its spending is not in its contr
         assert.doesNotMatch(r.text, /rows not dropped/);
         return r.json.records.map((x) => x.purpose);
       };
-      assert.deepEqual([await byTitle("pat roe"), await byTitle("p. roe"), await byTitle("roe"), await byTitle("move"), await byTitle("name")], [[], [], [titled[3][1]], [], []]);
+      assert.deepEqual([await byTitle("pat roe"), await byTitle("p. roe"), await byTitle("roe h"), await byTitle("move"), await byTitle("name")], [[], [], [titled[3][1]], [], []]);
       // Nor when the pieces of the name, each alone, are in the rest of the title, or when the words are only a mark.
-      assert.deepEqual([await byTitle("P. Ray"), await byTitle("012345 - P"), await byTitle("- P. R"), await byTitle("#"), await byTitle(")")], [[], [], [], [], ["Boiler work (ABCDEF012345 - [name left out])", "Spray equipment (ABCDEF012345 - [name left out])"]]);
+      assert.deepEqual([await byTitle("P. Ray"), await byTitle("012345 - P"), await byTitle("- P. R"), await byTitle("#"), await byTitle(")")], [[], [], [], [], ["Boiler work", "Spray equipment", "Heroes Program"].map((t) => `${t} (ABCDEF012345 - [name left out])`)]);
+      for (const words of ["A. Roe", "a. r", "@", "left", "email", "phone", "212", "roe)", "pat.", "move ", "e "]) assert.deepEqual((await byTitle(words)).filter((t) => !t.toLowerCase().includes(words.toLowerCase())), [], words);
+      assert.deepEqual([await byTitle("A. Roe"), await byTitle("@"), await byTitle("left"), await byTitle("212"), await byTitle("contact")], [[], [], [], [], ["Fence contact [email left out], [phone left out]"]]);
       assert.deepEqual(await byTitle("spray equipment (abc"), ["Spray equipment (ABCDEF012345 - [name left out])"]);
       assert.deepEqual(await byTitle("BOILER"), ["Boiler work (ABCDEF012345 - [name left out])", titled[3][1]]);
       // A reply without all its records says no number, which could be the number of those left out.

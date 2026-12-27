@@ -436,7 +436,7 @@ export function withoutPrivateNotes(record: Record<string, unknown>): Record<str
 }
 /** Whether a search for `words` in titles met them only in what is left out of this record: to list it would say that they are there. */
 export function onlyInWhatIsLeftOut(record: Record<string, unknown>, words: string): boolean {
-  const plain = (text: unknown) => String(text ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+  const plain = (text: unknown) => String(text ?? "").toLowerCase().replace(/\s+/g, " ");
   // The words as one piece, as Checkbook NYC looks for them: apart, the pieces of a name can be in the rest of the title. Nothing is met across a mark, or in it.
   const shown = plain(withoutPrivateNotes(record).purpose);
   return shown !== plain(record.purpose) && !shown.split(/\[(?:name|email|phone) left out\]/).some((part) => part.includes(plain(words)));
