@@ -23,7 +23,7 @@ test("City budget: groups page by page are the whole list, ties by name, and a p
       assert.deepEqual(paged, all.groups, group_by);
       if (group_by !== "fiscal_year") {
         const cents = (g) => Number(g.modified.replace(".", ""));
-        assert.deepEqual(all.groups, [...all.groups].sort((a, b) => cents(b) - cents(a) || (a[group_by].toUpperCase() < b[group_by].toUpperCase() ? -1 : 1)), group_by);
+        assert.deepEqual(all.groups, [...all.groups].sort((a, b) => cents(b) - cents(a) || b.records - a.records || (a[group_by].toUpperCase() < b[group_by].toUpperCase() ? -1 : 1)), group_by);
       }
       assert.deepEqual((await get({ page: 50, page_size: 100 })).groups ?? [], []);
       const none = await get({ keyword: "no such words" });

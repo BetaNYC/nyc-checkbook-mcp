@@ -316,7 +316,7 @@ export const TITLE_NAMES: readonly (readonly [string, string])[] = [
 ];
 /** A NYCHA vendor that is a guardian, a child, an estate or a joint payee: as personOnContract in scripts/local-data/tables.mjs, and the same text. */
 export const LEGAL_PERSON =
-  "\\bAD[ .-]+LITEM\\b|\\b[A-Z] ?/ ?N ?/ ?G\\b|\\bN ?/ ?G\\b|\\b[A-Z][.]N[.]G\\b|J ?/ ?W ?/ ?O|\\bJ[.]W[.]O|\\bINFANTS?\\b|\\bA MINOR\\b|, ?MINORS?\\b|\\bMINORS?[. ]*$|[(]MINOR|\\bMINOR CHILD|\\bGUARDIANS? (OF|FOR)\\b|\\b(LEGAL|AS|NATURAL) GUARDIAN|[,(] ?GUARDIAN|\\bGUARDIANS?[. ]*$|\\bC ?/ ?O\\b|\\bESTATE OF\\b|\\bDECEASED\\b|\\bEXECUT(OR|RIX)\\b|\\bADMINISTRAT(OR|RIX) OF\\b|, ?ADMINISTRAT(OR|RIX)\\b|BENEFIT OF|\\bEST[.]? OF\\b|\\bC[.]O[.]|\\bF ?/ ?B ?/ ?O\\b|\\bF[.]B[.]O|\\bFBO\\b|\\bINF[.]|, ?INF\\b|\\bDEC'D";
+  "\\bAD[ .-]+LITEM\\b|\\b[A-Z] ?/ ?N ?/ ?G\\b|\\bN ?/ ?G\\b|\\b[A-Z][.]N[.]G\\b|J ?/ ?W ?/ ?O|\\bJ[.]W[.]O|\\bINFANTS?\\b|\\bA MINOR\\b|, ?MINORS?\\b|\\bMINORS?[. ]*$|[(]MINOR|\\bMINOR CHILD|\\bGUARDIANS? (OF|FOR)\\b|\\b(LEGAL|AS|NATURAL) GUARDIAN|[,(] ?GUARDIAN|\\bGUARDIANS?[. ]*$|\\bC ?/ ?O\\b|\\bESTATE OF\\b|\\bDECEASED\\b|\\bEXECUT(OR|RIX)\\b|\\bADMINISTRAT(OR|RIX) OF\\b|\\bAS ADMINISTRAT(OR|RIX)\\b|, ?ADMINISTRAT(OR|RIX)\\b|BENEFIT OF|\\bEST[.]? OF\\b|\\bC[.]O[.]|\\bF ?/ ?B ?/ ?O\\b|\\bF[.]B[.]O|\\bFBO\\b|\\bINF[.]|, ?INF\\b|\\bDEC'D";
 export const TWO_BY_OR = "^[^0-9]*[^0-9 ].*\\bOR\\b[^0-9]*[^0-9 ][^0-9]*$";
 export const ORGANIZATION_ENDING = "\\b(INC|INCORPORATED|LLC|L[.]L[.]C|L L C|CORP|CORPORATION|LTD|LIMITED|LLP|L[.]?P|COMPANY|HDFC|ASSOCIATION|AUTHORITY|FOUNDATION)[., ]*$";
 /** The organizations on the build's lists that have such a shape. */
