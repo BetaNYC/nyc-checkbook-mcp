@@ -123,6 +123,8 @@ export const daysInYears = (column: string, what: string, years: string): Filter
   if (c.start !== undefined && c.end !== undefined && realDate(c.start) > realDate(c.end)) throw new BadFilterError(`${what}_from is after ${what}_to. Swap them.`);
   const known = sql.lookup(years).map((k) => k.name ?? "").sort();
   const [first, last] = [`${known[0]}-01-01`, `${known.at(-1)}-12-31`];
+  // Open at the start, the range has years the file lacks.
+  if (c.start === undefined && c.end !== undefined && realDate(c.end) >= first) throw new NotInCopyError(`BetaNYC's copy starts on ${first}, and ${what}_to alone asks for everything before it too`, `Add ${what}_from="${first}", or a later day.`);
   if ((c.start !== undefined && (realDate(c.start) < first || realDate(c.start) > last)) || (c.end !== undefined && (realDate(c.end) < first || realDate(c.end) > last))) {
     throw new NotInCopyError(`BetaNYC's copy has ${first} to ${last < sql.table.dataDate ? last : sql.table.dataDate}, and those dates go beyond it`, "Ask about dates inside it.");
   }

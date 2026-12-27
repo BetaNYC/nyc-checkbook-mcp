@@ -93,8 +93,9 @@ const PERSON =
 /** Kinds of payment that go to people: no payee of these is named, whatever the name says. */
 const TO_PEOPLE = "^(ACCRUED CONTINGENCY LIABILITY|TEMPORARY STAFF|FAM(ILY)? SELF SUFF|LOCAL CARFARE)";
 /** Section 8 pays many small landlords whose company is their own name with REALTY LLC after it, or only LLC. So one
- * of their companies is named only when its name has a number or one of these words, AND, unless it starts with a
- * number as an address does, has at most one word that is neither in this list nor in the next: a full name needs two. */
+ * of their companies is named only when its name has a number or one of these words, AND what is left without these
+ * words, the ones in the next list and, after a number, the ones of an address, cannot be somebody: at most one word,
+ * and no initial beside it. */
 const BUSINESS_WORD =
   "\\b(REAL|REALTY|RLTY|REIT|PROPERTY|PROPERTIES|PROPCO|HOLDINGS?|HOLDCO|MANAGE?MENT|MGMT|MGT|ASSOCIATES|ASSOCIATION|ASSOCS?|EQUITY|EQUITIES|HOUSING|HSG|HOUSES?|HOMES?|APARTMENTS?|APTS?|DEVELOPMENTS?|DEVELOPERS?|DEV|AVE|AVENUE|STREET|ESTATES?|TOWERS?|TERRACE|PLAZA|COURT|GARDENS?|" +
   "VENTURES?|PARTNERS|PARTNERSHIP|GROUP|ENTERPRISES?|INVESTMENTS?|INVESTORS?|INVESTING|CAPITAL|OWNERS?|RENTALS?|BUILDINGS?|BUILDERS?|LEASING|ASSETS?|MANOR|VILLAGE|HEIGHTS|RESIDENCES?|RESIDENTIAL|CONSTRUCTION|SERVICES?|CENTER|BROOKLYN|BRONX|QUEENS|HARLEM|NY|NYC|YORK|CONCOURSE|PARKWAY|BLVD|BOULEVARD|ROAD|" +
@@ -103,10 +104,17 @@ const NOT_A_NAME =
   "\\b(INC|INCORPORATED|LLC|CORP|CORPORATION|LTD|LIMITED|LLP|LP|COMPANY|CO|THE|OF|AT|ON|IN|BY|AND|FOR|NEW|EAST|WEST|NORTH|SOUTH|EASTERN|CENTRAL|GRAND|PLACE|SQUARE|CORNER|BRIDGE|OCEAN|VIEW|MASTER|LOW|MIXED|MODERATE|SENIOR|SUPPORTIVE|CITY|STATE|COUNTY|TOWN|II|III|IV|VI|VII|VIII|IX|PHASE|SERIES|" +
   "ONE|TWO|THREE|FOUR|FIVE|SIX|TEN|FIRST|SECOND|THIRD|FOURTH|FIFTH|SIXTH|ST|TH|ND|RD|AV|UNITED|AMERICAN|NATIONAL|METRO|URBAN|GLOBAL|USA|US|INTERNATIONAL|FAMILY|LIVING|MULTIFAMILY|CONDO|COOP|LOFTS?|CLUSTER|COMMONS|TRUST FUND|FUNDING|MUTUAL|NEIGHBORHOOD|IMPROVEMENT|SHORE|OZ|EXPERIENCE|TOGETHER|" +
   "BEDFORD|FLATBUSH|BUSHWICK|CROWN|JAMAICA|FLUSHING|CONEY|ISLAND|STATEN|MANHATTAN|ASTORIA|RIDGEWOOD|FORDHAM|TREMONT|MORRISANIA|HAVEN|CROTONA|KINGSBRIDGE|ROCKAWAY|FAR|LAURELTON|ELMHURST|WOODSIDE|SUNNYSIDE|EASTCHESTER|WILLIAMSBURG|GREENPOINT|BRIGHTON|SEAVIEW|PARKCHESTER|BROADWAY|NOSTRAND|ATLANTIC)\\b";
-const nameWords = `regexp_replace(regexp_replace(upper("Vendor"), ${q(BUSINESS_WORD)}, ' ', 'g'), ${q(NOT_A_NAME)}, ' ', 'g')`;
-/** A word that could be read aloud, so part of a name. */
-const WORD = "\\b([A-Z]+[AEIOUY]|[A-Z]*[AEIOUY][A-Z]+)\\b";
-const businessOnly = `(regexp_matches(upper("Vendor"), ${q("[0-9]|" + BUSINESS_WORD)}) and (regexp_matches("Vendor", '^ *[0-9]') or not regexp_matches(${nameWords}, ${q(`${WORD}.*${WORD}`)})))`;
+/** Places whose name has several words, and other words of an address: taken out only of a name that starts with a number. */
+const PLACE =
+  "\\b(BEACH CHANNEL|WHITE PLAINS|MORRIS PARK|CASTLE HILL|GUN HILL|KINGS HIGHWAY|REGO PARK|VAN CORTLANDT|VAN DUZER|VAN SICLEN|VAN BUREN|VAN PELT|(SAINT|ST) (MARKS|MARYS)|DE SALES|DE REIMER|LA SALLE|FOREST HILLS|PORT RICHMOND|MARBLE HILL|MOUNT HOPE|HUTCHINSON RIVER|" +
+  "FRESH POND|MARCUS GARVEY|GUY R BREWER|BED STUY|FORT WASHINGTON|OZONE PARK|SILVER LAKE|SEA BREEZE|OVAL|DRIVE|LANE|LN|WAY|PARK|PKWY|HIGHWAY|UNIT|STUDIOS|COMPLEX|RESIDENTS?|SI|E|W|N|S)\\b";
+const without = (sql, words) => `regexp_replace(${sql}, ${q(words)}, ' ', 'g')`;
+const nameWords = without(without(without(`upper("Vendor")`, "'S\\b"), BUSINESS_WORD), NOT_A_NAME);
+/** A word that could be read aloud, so part of a name, and an initial: two of the first, or one of each, can be somebody. */
+const WORD = "\\b([A-Z]+[AEIOUY]|[A-Z]*[AEIOUY][A-Z]+|NG)\\b";
+const SOMEBODY = `${WORD}.*${WORD}|\\b[A-Z]\\b.*${WORD}|${WORD}.*\\b[A-Z]\\b`;
+const businessOnly =
+  `(regexp_matches(upper("Vendor"), ${q("[0-9]|" + BUSINESS_WORD)}) and not regexp_matches(case when regexp_matches("Vendor", '^ *[0-9]') then ${without(without(without(`upper("Vendor")`, PLACE), BUSINESS_WORD), NOT_A_NAME)} else ${nameWords} end, ${q(SOMEBODY)}))`;
 const vendor = `upper("Vendor")`;
 const nychaNamed =
   `"Spending Category" = 'Contracts' or "Vendor" in ('N/A', 'N/A(Privacy/Security)') ` +

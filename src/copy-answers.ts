@@ -196,7 +196,7 @@ export async function copyOrLive(
   checkValues({ ...input }); // before choosing a side: a value that is wrong on both is never sent on
   // The copy takes names where the API takes codes only: a name is never sent there as a code. The
   // names come from the copy, so wait for its first check.
-  if (Object.keys(def.codes ?? {}).some((k) => (input as Record<string, unknown>)[k])) {
+  if (Object.keys(def.codes ?? {}).some((k) => /\D/.test(String((input as Record<string, unknown>)[k] ?? "")))) {
     await local.store.table(def.spec.name, signal).catch((err) => {
       if (signal.aborted) throw new LocalStoreError("canceled", "the question was canceled");
       if (err instanceof LocalStoreError && err.problem === "starting") throw new GuidanceError(COPY_PROBLEMS(def.title).starting ?? err.message);
@@ -434,7 +434,7 @@ export async function oneFromCopy(store: LocalStore, contract_id: string, pendin
     "get_contract",
     {
       contract_id,
-      answered_by: aboutTable(def, table, "For newer versions, call search_contracts with this contract_id and live=true."),
+      answered_by: aboutTable(def, table, "For newer versions, call again with live=true."),
       total_records: total,
       showing:
         total > records.length

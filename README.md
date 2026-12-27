@@ -54,7 +54,7 @@ Note that the API is rate-limited to **one request per second**. This server enf
 
 ## What it does
 
-Exposes 13 tools over MCP. One of them, `smart_search`, is off unless the server is started with the environment variable `CHECKBOOK_ENABLE_SMART_SEARCH` set to `1` or `true`. While it is off, it sends nothing and answers that it is disabled, pointing to the structured tools. A server set up with [BetaNYC's copies of the data](#betanycs-copies-of-the-data) has one more, `sum_spending`, and its contracts, budget and revenue tools can count and add up. Contracts can be searched by vendor name, and budget and revenue have NYCHA's too.
+Exposes 13 tools over MCP. One of them, `smart_search`, is off unless the server is started with the environment variable `CHECKBOOK_ENABLE_SMART_SEARCH` set to `1` or `true`. While it is off, it sends nothing and answers that it is disabled, pointing to the structured tools. A server set up with [BetaNYC's copies of the data](#betanycs-copies-of-the-data) has one more, `sum_spending`, and its contracts, budget and revenue tools can count and add up. Contracts can be searched by vendor name, and budget, revenue and spending have NYCHA's too, and spending NYCEDC's.
 
 | Tool | Description |
 |---|---|
@@ -107,6 +107,11 @@ Search registered or pending NYC contracts with structured filters.
 | `mwbe_category` | string | no | — | M/WBE category code |
 | `industry` | string | no | — | Industry code |
 | `contract_type` | string | no | — | Contract type code |
+| `purpose` | string | no | — | Words in the contract's purpose |
+| `pin` | string | no | — | Contract PIN |
+| `registration_date_from` / `registration_date_to` | string | no | — | YYYY-MM-DD, registered contracts only |
+| `received_date_from` / `received_date_to` | string | no | — | YYYY-MM-DD, pending contracts only |
+| `contract_includes_sub_vendors` | number | no | — | `1` for contracts with sub-vendors, registered contracts only |
 | `include_sub_vendors` | boolean | no | `false` | Append sub-vendor / subcontractor detail columns (`sub_vendor`, `sub_vendor_mwbe_category`, `sub_contract_current_amount`, …) to the response. Registered `expense` or `all` only; ignored for `pending` and for `category="revenue"`, whose domains list no sub-vendor columns. |
 | `page` | number | no | `1` | Pagination |
 | `page_size` | number | no | `50` | Results per page (max 20000) |
@@ -174,7 +179,7 @@ Search NYC spending records (checks issued to vendors).
 | `page_size` | number | no | `50` | Results per page (max 20000; 1000 from [BetaNYC's copy](#betanycs-copies-of-the-data)) |
 | `live` | boolean | no | — | Only on a server with BetaNYC's copy: `true` asks the live API |
 
-*Either `fiscal_year` or `issue_date_from` is required (enforced).
+*Either `fiscal_year` or `issue_date_from` is required (enforced). On a server with BetaNYC's copies, `entity="nycedc"` and `entity="nycha"` need neither.
 
 The `spending_category` codes are Checkbook NYC's own ([its code list](https://www.checkbooknyc.com/ref_code_list/spending_category), read 2026-12-23). Up to version 1.8.0 the description said `"c"` was capital and `"e"` expense: `"c"` is Contracts, and `"e"` matched nothing, which read as "no spending".
 

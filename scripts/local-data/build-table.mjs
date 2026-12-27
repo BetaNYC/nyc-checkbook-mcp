@@ -32,6 +32,7 @@ function fail(msg) {
 const def = Object.hasOwn(TABLES, o.table ?? "") ? TABLES[o.table] : fail(`--table must be one of: ${Object.keys(TABLES).join(", ")}`);
 if (!o.input || !o.out || !o["data-date"] || !o["expect-rows"]) fail("--input, --out, --data-date and --expect-rows are needed");
 if (!/^[1-9]\d?$/.test(o.downloads)) fail("--downloads must be a number, 1 or more");
+if (!/^[1-9]\d*$/.test(o["expect-rows"])) fail("--expect-rows must be a number, 1 or more: an empty download is not a table");
 const date = o["data-date"];
 if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || new Date(`${date}T00:00:00Z`).toJSON()?.slice(0, 10) !== date) fail("--data-date must be a real date, YYYY-MM-DD");
 if (Date.parse(date) > Date.now() + 86_400_000) fail("--data-date is in the future");

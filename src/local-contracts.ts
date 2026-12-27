@@ -159,6 +159,8 @@ export const cityMeasures = (pending: boolean) => (pending ? PENDING_MEASURES : 
 /** Group rows for City contracts: each kind in columns of its own, never in one sum. Only the
  * order, largest first, looks at contracts and orders together. */
 export function cityGroupMeasures(records: CityRecords, category: Category, pending: boolean): { groupMeasures: string; largest: string } {
+  // Delivery orders have no amount in the file, so none is given: "0.00" would read as one.
+  if (records === "delivery_orders") return { groupMeasures: `count(*) as records, ${SUM("spent_to_date")} as spent_to_date`, largest: "spent_to_date::decimal(38,2) desc, records desc" };
   if (records !== "contracts") {
     return { groupMeasures: `count(*) as records, ${CITY_MEASURES}`, largest: "current_amount::decimal(38,2) desc, spent_to_date::decimal(38,2) desc, records desc" };
   }
@@ -194,6 +196,7 @@ export const leftOut = (r: LocalRow): Record<string, number> => Object.fromEntri
 export function countsOf(counts: readonly LocalRow[], asked: readonly string[]): { total: number; matching: Record<string, unknown>[]; others: Record<string, unknown>[] } {
   const named = (r: LocalRow) => {
     const { kind, n, contracts, without_invoiced_amount: without, lines_left_out_of_current_amount: a, lines_left_out_of_invoiced_amount: b, with_both_dates, registered_after_start, median_days_from_start_to_registration: median, ...sums } = r;
+    if (kind === "delivery_order") delete sums.current_amount;
     // Pending: `contracts` is how many contracts the records are versions of.
     const count = { kind: KIND_NAMES[String(kind)] ?? String(kind), count: Number(contracts ?? n), ...(contracts === undefined ? {} : { pending_versions: Number(n) }), ...sums, ...(Number(without) > 0 ? { without_invoiced_amount: Number(without) } : {}), ...leftOut({ lines_left_out_of_current_amount: a, lines_left_out_of_invoiced_amount: b }) };
     return Number(with_both_dates) > 0 && ["contract", "order", "master", "revenue"].includes(String(kind))
