@@ -159,8 +159,8 @@ export function coverage(table: LocalTable): string {
     // A fiscal year starts in July.
     first.endsWith("-07") ? "" : `Fiscal year ${fiscalYearOf(first)} is not complete: it starts in ${monthName(first)}.`,
     k.years.includes(now) ? `Fiscal year ${now} was not over when it was downloaded.` : "",
-    k.lastDay > k.dataDate ? `Some checks are dated after the download, up to ${k.lastDay}; sums include them.` : "",
-    k.strayMonths ? "A few records are dated outside those months; sums that do not filter by date include them." : "",
+    k.lastDay > k.dataDate ? `It also covers checks dated after the download, to ${k.lastDay}; sums include the ones that match.` : "",
+    k.strayMonths ? "A few records are dated outside those months; sums include the ones that match." : "",
     k.strayYears.length ? `A few records carry other years, probably mistyped: ${k.strayYears.join(", ")}.` : "",
   ].filter(Boolean).join(" ");
 }
@@ -222,7 +222,7 @@ export function whereClause(criteria: readonly Criteria[], known: Known, forSum 
         break;
       case "issue_date": {
         const [from, to] = [c.start ?? "", c.end ?? ""];
-        if (from > known.lastDay) notInCopy(`BetaNYC's copy has no checks dated after ${known.lastDay}`, OTHER_TIME);
+        if (from > known.lastDay) notInCopy(`BetaNYC's copy does not cover dates after ${known.lastDay}`, OTHER_TIME);
         // Some checks are dated ahead. The copy can add those up, but the live API's list is fuller.
         else if (from > known.dataDate && !forSum) notInCopy(`BetaNYC's copy was downloaded on ${known.dataDate}, before those dates`);
         else if (!known.months.some((m) => m >= from.slice(0, 7) && m <= to.slice(0, 7))) {

@@ -312,7 +312,7 @@ test("review of #75: an expense code or a year the copy lacks is asked live, nev
       [{ fiscal_year: "2025", expense_category: "999999" }, /no expense category code 999999/],
       [{ fiscal_year: "1999" }, /does not cover fiscal year 1999/],
       [{ issue_date_from: "2015-07-01", issue_date_to: "2016-06-30" }, /does not cover 2015-07-01 to 2016-06-30/],
-      [{ issue_date_from: "2026-12-21" }, /no checks dated after 2025-06-30/],
+      [{ issue_date_from: "2026-12-21" }, /does not cover dates after 2025-06-30/],
     ];
     for (const [i, [args, words]] of cases.entries()) {
       const r = await ask("search_spending", args);
@@ -458,7 +458,7 @@ test("final review of #75: the coverage does not deny the few records dated outs
     await withTools(local(d), async ({ ask }) => {
       const { coverage } = (await ask("sum_spending", {})).json;
       assert.match(coverage, /with almost all checks dated December 2026\./);
-      assert.match(coverage, /dated after the download, up to 2026-12-31; sums include them\. A few records are dated outside those months/);
+      assert.match(coverage, /covers checks dated after the download, to 2026-12-31; sums include the ones that match\. A few records are dated outside those months; sums include the ones that match\./);
       const s = (await ask("search_spending", { issue_date_from: "2026-01-01" })).json;
       assert.equal(s.records[0].issue_date, "2029-03-30");
       assert.match(s.answered_by, /almost all checks dated/);
