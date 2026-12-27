@@ -120,6 +120,12 @@ export const containsAny = (...columns: string[]): Filter => (c, { p }) => {
   const v = p(c.value ?? "");
   return `(${columns.map((k) => `contains(upper(coalesce(${k}, '')), upper(${v}))`).join(" or ")})`;
 };
+/** A code spelled one way for every table, as the names in the file. */
+export const namedCode = (column: string, names: Readonly<Record<string, string>>, what: string): Filter => (c, { p }) => {
+  const v = c.value ?? "";
+  if (!Object.hasOwn(names, v)) throw new NotInCopyError(`BetaNYC's copy has no ${what} "${v.slice(0, 20)}" here`, `Use ${Object.entries(names).map(([k, name]) => `${k} (${name})`).join(", ")}, or leave it out.`);
+  return `${column} = ${p(names[v])}`;
+};
 /** A category column that can hold several, as "Black American + Women (Non-Minority)" and "2 + 9":
  * a record matches each of its own. */
 export const oneOfSeveral = (column: string, codeColumn: string, what: string): Filter => (c, { p, lookup }) => {
@@ -150,7 +156,7 @@ export const amounts = (column: string): Filter => (c, { p }) => {
 export function openEnds(criteria: readonly Criteria[], input: Readonly<Record<string, unknown>>): Criteria[] {
   return criteria.map((c) => {
     if (c.type !== "range") return c;
-    const [from, to] = c.name === "current_amount" ? ["amount_min", "amount_max"] : [`${c.name}_from`, `${c.name}_to`];
+    const [from, to] = c.name === "current_amount" || c.name === "check_amount" ? ["amount_min", "amount_max"] : [`${c.name}_from`, `${c.name}_to`];
     const given = (k: string) => input[k] !== undefined && input[k] !== "";
     return { ...c, start: given(from) ? c.start : undefined, end: given(to) ? c.end : undefined };
   });

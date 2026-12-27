@@ -186,6 +186,9 @@ export function whereClause(criteria: readonly Criteria[], known: Known, forSum 
       case "payee_name":
         parts.push(`contains(upper(payee_name), upper(${p(v)}))`);
         break;
+      case "payee_name_exact":
+        parts.push(`upper(payee_name) = upper(${p(v)})`);
+        break;
       case "contract_id":
         parts.push(`contract_id = ${p(v)}`);
         break;

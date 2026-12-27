@@ -148,6 +148,122 @@
       "corrections": []
     },
     {
+      "id": "nycedc-spending-copy",
+      "title": "NYCEDC spending, BetaNYC's copy",
+      "what": "Payments on contracts that the New York City Economic Development Corporation manages for the City, fiscal years 2010 on. Only on servers that BetaNYC has set up with the file; the others cannot answer this.",
+      "source_name": "Checkbook NYC data feeds",
+      "publisher": {
+        "name": "Office of the New York City Comptroller",
+        "url": "https://comptroller.nyc.gov/"
+      },
+      "source_url": "https://www.checkbooknyc.com/data-feeds",
+      "official": true,
+      "how_gathered": "BetaNYC downloaded all years of NYCEDC spending from Checkbook NYC's data feeds page and built one file from the download. The server answers from that file, and each answer gives the day of the download.",
+      "changes": {
+        "changed": true,
+        "steps": [
+          "reshaped",
+          "counted"
+        ],
+        "detail": "BetaNYC wrote the download into a smaller file. No amounts were changed. The server adds up records."
+      },
+      "verify_at": "https://www.checkbooknyc.com/",
+      "freshness": {
+        "kind": "hook",
+        "key": "nycedc-spending-copy"
+      },
+      "update_frequency": "unknown",
+      "coverage": {
+        "start": "2009-07-01",
+        "end": null,
+        "geography": "New York City: NYCEDC (Economic Development Corporation)",
+        "known_gaps": [
+          "The file has a fiscal year but no dates.",
+          "Payments made after the download are missing."
+        ]
+      },
+      "terms": {
+        "license_name": "None stated by the publisher",
+        "terms_url": "https://comptroller.nyc.gov/disclaimer/",
+        "credit_line": "Source: Checkbook NYC, Office of the New York City Comptroller."
+      },
+      "report_errors": {
+        "upstream_url": "https://groups.google.com/group/checkbooknyc",
+        "upstream_email": "checkbooknyc@googlegroups.com"
+      },
+      "tools": [
+        "search_spending",
+        "sum_spending"
+      ],
+      "caveats": [
+        "These payments are in the City's own spending too. Never add the two together.",
+        "514 records are exact copies of another. They are kept: with them, the sums per contract match the City's own spending for 2,630 of 2,671 contracts.",
+        "Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission.",
+        "Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com."
+      ],
+      "corrections": []
+    },
+    {
+      "id": "nycha-spending-copy",
+      "title": "NYCHA spending, BetaNYC's copy",
+      "what": "Payments by the New York City Housing Authority: contracts, Section 8 rent, payroll totals and other payments. Only on servers that BetaNYC has set up with the file; the others cannot answer this.",
+      "source_name": "Checkbook NYC data feeds",
+      "publisher": {
+        "name": "Office of the New York City Comptroller",
+        "url": "https://comptroller.nyc.gov/"
+      },
+      "source_url": "https://www.checkbooknyc.com/data-feeds",
+      "official": true,
+      "how_gathered": "BetaNYC downloaded one file per year from Checkbook NYC's data feeds page and joined them into one file. The server answers from that file, and each answer gives the day of the download.",
+      "changes": {
+        "changed": true,
+        "steps": [
+          "merged",
+          "reshaped",
+          "fields-removed",
+          "filtered",
+          "counted"
+        ],
+        "detail": "BetaNYC joined the yearly files; left out invoice numbers; left out checks that were voided; and left out payee names that may be a person's, such as a tenant in a savings program or a paid worker. A payee is named only when the name says it is an organization, or when it is paid on a contract. No amounts were changed. The server adds up each line's own share of its check."
+      },
+      "verify_at": "https://www.checkbooknyc.com/",
+      "freshness": {
+        "kind": "hook",
+        "key": "nycha-spending-copy"
+      },
+      "update_frequency": "unknown",
+      "coverage": {
+        "start": "2018-01-01",
+        "end": null,
+        "geography": "New York City: NYCHA (Housing Authority)",
+        "known_gaps": [
+          "Payments made after the download are missing.",
+          "Payees without a name cannot be searched by name, and count as one group."
+        ]
+      },
+      "terms": {
+        "license_name": "None stated by the publisher",
+        "terms_url": "https://comptroller.nyc.gov/disclaimer/",
+        "credit_line": "Source: Checkbook NYC, Office of the New York City Comptroller."
+      },
+      "report_errors": {
+        "upstream_url": "https://groups.google.com/group/checkbooknyc",
+        "upstream_email": "checkbooknyc@googlegroups.com"
+      },
+      "tools": [
+        "search_spending",
+        "sum_spending"
+      ],
+      "caveats": [
+        "NYCHA's fiscal year is the calendar year.",
+        "Each record is one line of an invoice and repeats the whole check's amount. Only amount_spent adds up.",
+        "Payroll is in totals only. The file has no employee names.",
+        "Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission.",
+        "Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com."
+      ],
+      "corrections": []
+    },
+    {
       "id": "contracts",
       "title": "City contracts",
       "what": "Registered and pending City contracts: vendor, purpose, agency, original and current amounts, amount spent, dates, award method, contract type, industry, PIN and M/WBE category, with subcontractor details on request.",

@@ -181,6 +181,6 @@ export const BUDGET_TABLES: readonly SimpleTable[] = [CITY_BUDGET, NYCHA_BUDGET,
 export const sumsOf = (def: SimpleTable): string => def.sums.map(SUM).join(", ");
 /** Largest first by the column that says most about it. */
 export const largestOf = (def: SimpleTable): string => {
-  const main = def.sums.includes("recognized") ? "recognized" : def.sums.includes("actual_amount") ? "actual_amount" : "modified";
+  const main = ["recognized", "actual_amount", "modified"].find((c) => def.sums.includes(c)) ?? def.sums[0];
   return `${main}::decimal(38,2) desc, records desc`;
 };

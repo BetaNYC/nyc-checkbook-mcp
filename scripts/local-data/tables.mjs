@@ -62,6 +62,23 @@ const allOf = (sql) => `string_agg(distinct ${sql}, ' + ' order by ${sql}) over 
 /** One value for the prime contract's rows, another for the sub-vendor rows. */
 const bySub = (sub, prime) => `case when "Vendor Record Type" = 'Sub Vendor' then ${sub} else ${prime} end`;
 
+/**
+ * NYCHA's spending names people who get a payment, tenants in a savings program and paid workers among
+ * them. A payee is named in the file only when the name says it is an organization, or when it is
+ * paid on a contract. Everyone else is WITHHELD, and so cannot be searched. The published record is the
+ * Comptroller's; this is BetaNYC's choice about its own copy.
+ */
+export const WITHHELD = "Name left out by BetaNYC: may be a person";
+const ORGANIZATION =
+  "\\b(INC|INCORPORATED|LLC|L[.]L[.]C|CORP|CORPORATION|LTD|LIMITED|LP|L[.]P|LLP|PLLC|P[.]?C|DPC|COMPANY|ASSOCIATION|ASSOCIATES|ASSOC|GROUP|SERVICES?|DEPARTMENT|DEPT|BANK|AUTHORITY|UNIVERSITY|COLLEGE|SCHOOL|FOUNDATION|" +
+  "INSURANCE|REALTY|MANAGEMENT|MGMT|PROPERTIES|PROPERTY|HOLDINGS?|HOUSING|HDFC|APARTMENTS?|HOUSES|EQUITIES|VENTURES|PARTNERS|PARTNERSHIP|ENTERPRISES?|SOLUTIONS|SYSTEMS|CENTER|COUNCIL|CORPS|CLUB|UNION|MUSEUM|LIBRARY|" +
+  "COMMISSION|COMMISSIONER|AGENCY|EDISON|GRID|VERIZON|POSTAL|FEDERAL|STATE OF|CITY OF|NEW YORK CITY|NYC|NYCHA|OFFICE OF|TRUST FUND|ANNUITY|TEAMSTERS|PITNEY BOWES)\\b";
+const nychaPayee =
+  `case when "Vendor" is null or "Vendor" in ('', '-') then null when starts_with("Vendor", 'N/A') then "Vendor" ` +
+  `when "Spending Category" = 'Contracts' or regexp_matches(upper("Vendor"), ${q(ORGANIZATION)}) then "Vendor" else ${q(WITHHELD)} end`;
+/** A voided check is in the file as its own lines and again as VOIDED ones. */
+const NYCHA_VOID = `bool_or("Check Status" = 'VOIDED') over (partition by "Document ID", "Spending Category")`;
+
 export const TABLES = {
   contracts: {
     columns: [
@@ -373,5 +390,66 @@ export const TABLES = {
     },
     money: ["adopted", "modified", "recognized", "remaining"],
     order: "budget_fiscal_year, revenue_category, revenue_class, responsibility_center",
+  },
+
+  "spending-nycedc": {
+    columns: ["Budget Name", "Capital Project", "Check Amount", "Commodity Line", "Contract ID", "Contract Purpose", "Department", "Entity Contract #", "Expense Category", "Expense Category Code", "Fiscal year", "Other Government Entities", "Payee Name", "Spending Category"],
+    checks: { "Fiscal year": "year", "Check Amount": "money", "Contract ID": "contract id", "Spending Category": ["Capital Contracts", "Contracts"], "Other Government Entities": "any id" },
+    select: {
+      fiscal_year: '"Fiscal year"::smallint',
+      payee_name: text("Payee Name"),
+      contract_id: '"Contract ID"',
+      entity_contract_number: text("Entity Contract #"),
+      commodity_line: text("Commodity Line"),
+      contract_purpose: text("Contract Purpose"),
+      budget_name: text("Budget Name"),
+      capital_project: text("Capital Project"),
+      other_government_entities: '"Other Government Entities"',
+      expense_category: text("Expense Category"),
+      expense_category_code: text("Expense Category Code"),
+      spending_category: '"Spending Category"',
+      check_amount: money("Check Amount"),
+    },
+    money: ["check_amount"],
+    order: "fiscal_year, payee_name, contract_id, commodity_line",
+  },
+
+  "spending-nycha": {
+    columns: [
+      "Year", "Issue Date", "Document ID", "Section 8", "Purchase Order Type", "Contract ID", "Release Number", "Invoice Number", "Line Number", "Distribution Line Number", "Check Status", "Check Amount", "Amount Spent", "Vendor", "Purpose",
+      "Spending Category", "Industry", "Funding Source", "Responsibility Center", "Expense Category Code", "Expense Category", "Program", "Project",
+    ],
+    checks: {
+      Year: "year", "Issue Date": "day", "Check Amount": "money", "Amount Spent": "money or none", "Spending Category": ["Contracts", "Other", "Payroll", "Section 8"],
+      "Check Status": ["NEGOTIABLE", "PAID", "RECONCILED", "STOP INITIATED", "VOIDED", "CLEARED", "OVERFLOW", "ISSUED"], "Section 8": ["Y", "N"],
+    },
+    select: {
+      fiscal_year: '"Year"::smallint',
+      issue_date: '"Issue Date"::date',
+      document_id: text("Document ID"),
+      payee_name: nychaPayee,
+      spending_category: '"Spending Category"',
+      check_status: '"Check Status"',
+      is_void: NYCHA_VOID,
+      // Each line's share of its check. Payroll lines have only the check itself.
+      amount_spent: `case when "Spending Category" = 'Payroll' then ${money("Check Amount")} else ${money("Amount Spent")} end`,
+      check_amount: money("Check Amount"),
+      contract_id: text("Contract ID"),
+      purchase_order_type: text("Purchase Order Type"),
+      release_number: text("Release Number"),
+      purpose: text("Purpose"),
+      industry: `trim(${text("Industry")})`,
+      funding_source: text("Funding Source"),
+      responsibility_center: text("Responsibility Center"),
+      expense_category: text("Expense Category"),
+      expense_category_code: text("Expense Category Code"),
+      program: text("Program"),
+      project: text("Project"),
+    },
+    money: ["amount_spent", "check_amount"],
+    order: "fiscal_year, spending_category, payee_name, issue_date, document_id",
+    rules: {
+      "no person's name got through": `payee_name is not null and spending_category <> 'Contracts' and payee_name <> ${q(WITHHELD)} and not starts_with(payee_name, 'N/A') and not regexp_matches(upper(payee_name), ${q(ORGANIZATION)})`,
+    },
   },
 };
