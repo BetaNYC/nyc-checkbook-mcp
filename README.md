@@ -95,7 +95,7 @@ Search registered or pending NYC contracts with structured filters.
 | `fiscal_year` | string | no | — | e.g. `"2024"` |
 | `agency_code` | string | no | — | 3-digit code, e.g. `"858"` for OTI/DoITT |
 | `vendor_name` | string | no | — | On a server with [BetaNYC's copy](#betanycs-copies-of-the-data): the vendor's name, or part of it. Elsewhere **not a supported contracts filter**: the Checkbook API has no vendor-name parameter and no name→code lookup. Supplying it returns actionable guidance (use `vendor_code`, or `search_spending(payee_name=…)` for name search). |
-| `vendor_code` | string | no | — | Vendor ID code (the only vendor filter for contracts) |
+| `vendor_code` | string | no | — | Vendor ID code (the live API's only vendor filter for contracts) |
 | `contract_id` | string | no | — | e.g. `"CT185820201424467"` |
 | `amount_min` | number | no | — | Minimum current contract amount |
 | `amount_max` | number | no | — | Maximum current contract amount |
@@ -111,7 +111,7 @@ Search registered or pending NYC contracts with structured filters.
 | `page` | number | no | `1` | Pagination |
 | `page_size` | number | no | `50` | Results per page (max 20000) |
 
-**Amounts with `fiscal_year`:** a registered contract's amount and version are the ones in that fiscal year, which can be an older version, while spent to date is not limited to that year. So spending can look higher than the amount (seen 2026-12-23: version 1 at $1.2M beside $2.9M spent; `get_contract` showed version 3 at $2.9M). Such answers carry a `note` saying so. For the latest amount, use `get_contract`.
+**Amounts with `fiscal_year`, from the live API:** a registered contract's amount and version are the ones in that fiscal year, which can be an older version, while spent to date is not limited to that year. So spending can look higher than the amount (seen 2026-12-23: version 1 at $1.2M beside $2.9M spent; `get_contract` showed version 3 at $2.9M). Such answers carry a `note` saying so. For the latest amount, use `get_contract`.
 
 **Known API limitation:** registered `revenue` searches with `fiscal_year` return no rows. Checkbook NYC reports a match count but sends no records, whatever columns are requested (live, 2026-10-16). The tool refuses that combination with an error and guidance, without sending a request. Search without `fiscal_year` and narrow by date range instead.
 
@@ -480,7 +480,7 @@ What to know about the answers:
 * **Kinds of record are never added together.** `counts` lists contracts, master agreements and the orders under them apart. A master agreement's amount is a ceiling, and what was spent on it is what was spent on the orders under it. Other kinds that match are named in `also_match_but_not_counted`: 5.6 million delivery orders, sub-vendor records, revenue contracts.
 * **The file has no year.** `fiscal_year` is BetaNYC's own reading, and each answer says so: for the City, contracts registered from July 1 to June 30; for NYCHA, the calendar year of the approval (or of the start, where there is no approval date); for NYCEDC, contracts that start in the City's fiscal year. `live=true` gives Checkbook NYC's own list.
 * **Days from start to registration** are given for each City contract that has both dates, with the middle value (the median) for the ones that match.
-* **NYCEDC amounts are not added up**, because each line of a contract carries amounts for about the whole contract.
+* **NYCEDC contracts are nearly all orders under a master agreement**; the few master agreements are counted apart. **Their amounts are not added up**, because each line of a contract carries amounts for about the whole contract.
 * **Codes or names.** Award methods, contract types, industries, agencies and M/WBE categories can be a code or the name the records show. NYCHA's can only be names. Vendor codes are not in the files, so a search with one goes to the live API.
 * **A contract the copy does not have** is looked up in the live API.
 * **A name match is not proof** that two records are the same company or group.
@@ -498,7 +498,7 @@ With the files, `search_budget` and `search_revenue` answer from them, with tota
 
 What to know about the answers:
 
-* **City revenue: only `recognized` is added up.** Each record is one amount and repeats the adopted and modified budget of its whole revenue line. Adding those up would count the same budget thousands of times.
+* **City revenue: only `recognized` is added up.** Each record is one amount. Its adopted and modified budgets are the whole revenue line's, repeated on each record or left blank. Adding those up would count the same budget thousands of times.
 * **Two years for revenue.** `budget_fiscal_year` is the year the money was budgeted for, `fiscal_year` the year it was recorded. They give different totals. The files start with budget year 2011, so a total by the year recorded leaves out amounts for older budget years, which changes 2011 by billions. Use `budget_fiscal_year` for whole years.
 * **City budget totals include money that moves between agencies**, so they are higher than the City's own budget total.
 * **NYCHA's expense budget amounts, adopted and modified, are all 0 from 2024 on** in Checkbook NYC's own file. What NYCHA spent is there. Its revenue has only the budget year. NYCHA's fiscal year is the calendar year.
@@ -549,7 +549,7 @@ node scripts/local-data/build-table.mjs --table contracts --input 'download/*.cs
 
 `--table` is `contracts` (registered City contracts), `contracts-pending`, `contracts-nycedc`, `contracts-nycha`, `budget`, `budget-nycha`, `revenue` or `revenue-nycha`. Budget and revenue come as one download per year: repeat `--input` or use a glob, and give their number as `--downloads`. `--expect-rows` is the count the site gave for the download. The script stops at a value, a category or a column it does not know, and checks the rows and every amount column, by kind of record, against the download.
 
-The spending script stops at an agency name it does not know. Add the name to `scripts/local-data/agency-codes.json`: under its code if you can confirm it, otherwise under `unresolved`.
+The spending script stops at an agency name it does not know. Add the name to `scripts/local-data/agency-codes.json`: under its code if you can confirm it, otherwise under `unresolved`. The budget and revenue tables stop the same way: add the spelling to `agency-codes.json`, or to `NO_CODE` in `scripts/local-data/tables.mjs` if it has no code.
 
 ---
 

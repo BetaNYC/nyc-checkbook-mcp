@@ -11,17 +11,22 @@ after(() => removeDir(dir));
 test("City budget: every filter, totals to the cent, and groups", async () => {
   await withCopies(dir, async ({ ask, calls }) => {
     const all = (await ask("search_budget", {})).json;
-    assert.deepEqual(all.totals, { records: 7, adopted: "607.00", modified: "874.00", committed: "630.00", encumbered: "69.30", cash_expense: "480.50" });
+    assert.deepEqual(all.totals, { records: 8, adopted: "607.00", modified: "880.00", committed: "630.00", encumbered: "69.30", cash_expense: "480.50" });
     assert.match(all.answered_by, /It has fiscal years 2024 to 2025, one record per budget line/);
     assert.deepEqual([all.records[0].agency, all.records[0].modified, all.records[0].year], ["Department of Education", "500.00", "2025"], "the API's own field names");
     for (const [args, n] of [
-      [{ fiscal_year: "2024" }, 1], [{ agency_code: "056" }, 2], [{ agency_code: "police department", fiscal_year: "2025" }, 1], [{ budget_code: "0020" }, 4], [{ budget_code: "m511" }, 1], [{ agency_code: "Bronx Community Board #1" }, 2], [{ agency_code: "381" }, 2], [{ department_code: "reserve" }, 1],
-      [{ keyword: "library" }, 1], [{ keyword: "100%" }, 0], [{ keyword: "books", agency_code: "040" }, 1],
+      [{ fiscal_year: "2024" }, 2], [{ agency_code: "056" }, 2], [{ agency_code: "police department", fiscal_year: "2025" }, 1], [{ budget_code: "0020" }, 5], [{ budget_code: "m511" }, 1], [{ agency_code: "Bronx Community Board #1" }, 2], [{ agency_code: "381" }, 2], [{ department_code: "reserve" }, 1],
+      [{ keyword: "library" }, 1], [{ keyword: "100%" }, 0], [{ keyword: "books", agency_code: "040" }, 1], [{ department_code: "rent" }, 1],
     ]) assert.equal((await ask("search_budget", args)).json.total_records, n, JSON.stringify(args));
     const g = (await ask("search_budget", { group_by: "agency", fiscal_year: "2025", page_size: 1 })).json;
     assert.deepEqual([g.total_groups, g.groups], [5, [{ agency: "Department of Education", records: 1, adopted: "100.00", modified: "500.00", committed: "90.00", encumbered: "9.90", cash_expense: "80.10" }]]);
     assert.deepEqual((await ask("search_budget", { group_by: "fiscal_year" })).json.groups.map((x) => x.fiscal_year), ["2024", "2025"]);
     assert.deepEqual((await ask("search_budget", { group_by: "agency", agency_code: "381" })).json.groups.map((x) => [x.agency, x.modified]), [["Bronx Community Board # 1", "7.00"]], "two spellings, one agency");
+    // The name a group shows can be searched, though no record spells it that way.
+    const oath = (await ask("search_budget", { group_by: "agency", agency_code: "820" })).json.groups[0].agency;
+    assert.deepEqual([oath, (await ask("search_budget", { agency_code: oath })).json.total_records], ["Office of Administrative Trials and Hearings", 1]);
+    const books = (await ask("search_budget", { group_by: "expense_category", keyword: "books" })).json.groups;
+    assert.deepEqual(books.map((x) => [x.expense_category, x.records]), [["Books", 2]], "BOOKS and Books are one group");
     const none = (await ask("search_budget", { keyword: "zzz" })).json;
     assert.deepEqual([none.totals.records, none.totals.modified, none.showing], [0, "0.00", "No records match."]);
     assert.equal(calls.length, 0);
@@ -34,6 +39,11 @@ test("City budget: every filter, totals to the cent, and groups", async () => {
     const n = calls.length;
     assert.match((await ask("search_budget", { agency_code: "Police Department", department_code: "001" })).text, /no department "001", and the live API takes agency_code only as a code/);
     assert.match((await ask("search_budget", { group_by: "agency", page_size: 5000 })).text, /page through\.$/);
+    // A department called RENT looks like a code. The copy knows it is a name, and does not suggest what would be refused.
+    assert.match((await ask("search_budget", { department_code: "RENT", live: true })).text, /takes department_code only as a code/);
+    assert.doesNotMatch((await ask("search_budget", { department_code: "RENT" })).json.answered_by, /live=true/);
+    assert.match((await ask("search_budget", { department_code: "RENT", page_size: 5000 })).text, /page through\.$/);
+    assert.match((await ask("search_budget", { budget_code: "9999", group_by: "agency" })).text, /or leave it out\.$/);
     assert.equal(calls.length, n);
     assert.ok(!("answered_by" in (await ask("search_budget", { live: true })).json));
   });

@@ -42,7 +42,7 @@ const AGENCIES = new Map([
 ].filter(([, k]) => k !== "128"));
 /** Names that get no code: no code of their own is known, or a second name may share it. */
 const NO_CODE = [
-  "OFFICE OF CRIMINAL JUSTICE", "CRIMINAL JUSTICE COORDINATOR", "OFFICE OF COMMUNITY SAFETY", "OFFICE OF RACIAL EQUITY", "DEPARTMENT OF EMPLOYMENT", "DEPARTMENT OF MENTAL HEALTH",
+  "OFFICE OF CRIMINAL JUSTICE", "CRIMINAL JUSTICE COORDINATOR", "OFFICE OF COMMUNITY SAFETY", "DEPARTMENT OF EMPLOYMENT", "DEPARTMENT OF MENTAL HEALTH",
   "GENERAL RESERVE", "FEDERAL ACTIONS", "FEDERAL / STATE ACTIONS", "PRIOR YEAR PAYABLES", "PROCUREMENT PEG", "MAC DEBT SERVICE FUNDING", "IT EFFICIENCY SAVINGS",
   "ENERGY ADJUSTMENT", "LEASE ADJUSTMENT", "FRINGE BENEFITS  COST CONTAINMENT",
 ];
@@ -59,6 +59,10 @@ const kindOf = (c) => `case "${c}" ${Object.entries(KINDS).map(([k, v]) => `when
  * gets all of them, in one text ("Black American + Women (Non-Minority)"), and one row is kept. */
 const SUBCONTRACT = '"Prime Contract ID", "Vendor Record Type", "Sub Contract Reference ID"';
 const allOf = (sql) => `string_agg(distinct ${sql}, ' + ' order by ${sql}) over (partition by ${SUBCONTRACT})`;
+/** What a sub-vendor row says of its contract, from the contract's own record: some of those rows lack it,
+ * or have an older version's. */
+const ofPrime = (sql) =>
+  bySub(`first_value(${sql}) over (partition by "Prime Contract ID" order by "Vendor Record Type" = 'Prime Vendor' desc, "Prime Contract Version"::integer desc, "Prime Vendor Spend to Date"::decimal(18,2) desc)`, sql);
 /** One value for the prime contract's rows, another for the sub-vendor rows. */
 const bySub = (sub, prime) => `case when "Vendor Record Type" = 'Sub Vendor' then ${sub} else ${prime} end`;
 
@@ -98,24 +102,23 @@ export const TABLES = {
       spent_to_date: bySub(money("Sub Vendor Paid To Date"), money("Prime Vendor Spend to Date")),
       start_date: bySub(day("Sub Contract Start Date"), day("Prime Contract Start Date")),
       end_date: bySub(day("Sub Contract End Date"), day("Prime Contract End Date")),
-      // Some sub-vendor rows lack the date their own contract has.
-      registration_date: `coalesce(${day("Prime Contract Registration Date")}, max(${day("Prime Contract Registration Date")}) over (partition by "Prime Contract ID"))`,
+      registration_date: ofPrime(day("Prime Contract Registration Date")),
       version: '"Prime Contract Version"::integer',
-      parent_contract_id: text("Parent Contract ID"),
-      contract_type: text("Prime Contract Type"),
-      contract_type_code: code('"Prime Contract Type"', "contract_type"),
-      award_method: text("Prime Contract Award Method"),
-      award_method_code: code('"Prime Contract Award Method"', "award_method"),
-      expense_category: text("Prime Contract Expense Category"),
+      parent_contract_id: ofPrime(text("Parent Contract ID")),
+      contract_type: ofPrime(text("Prime Contract Type")),
+      contract_type_code: ofPrime(code('"Prime Contract Type"', "contract_type")),
+      award_method: ofPrime(text("Prime Contract Award Method")),
+      award_method_code: ofPrime(code('"Prime Contract Award Method"', "award_method")),
+      expense_category: ofPrime(text("Prime Contract Expense Category")),
       industry: bySub(text("Sub Contract Industry"), text("Prime Contract Industry")),
       industry_code: code(bySub('"Sub Contract Industry"', '"Prime Contract Industry"'), "industry"),
-      contract_class: text("Contract Class"),
-      pin: text("Prime Contract PIN"),
+      contract_class: ofPrime(text("Contract Class")),
+      pin: ofPrime(text("Prime Contract PIN")),
       apt_pin: text("Prime Contract APT PIN"),
       oca_number: text("Prime OCA Number"),
       percent_covid_spending: text("% Covid Spending"),
       percent_other_spending: text("% Other Spending"),
-      includes_sub_vendors: text("Contract Includes Sub Vendors"),
+      includes_sub_vendors: ofPrime(text("Contract Includes Sub Vendors")),
       woman_owned: bySub(yes("Sub Woman Owned Business"), yes("Prime Woman Owned Business")),
       emerging: bySub(yes("Sub Emerging Business"), yes("Prime Emerging Business")),
       prime_vendor: bySub(text("Prime Vendor"), "null"),
@@ -130,13 +133,12 @@ export const TABLES = {
     money: ["current_amount", "original_amount", "spent_to_date"],
     // Delivery orders last, by the agreement they are under: most questions never read them.
     order: "kind = 'delivery_order', kind, case when kind = 'delivery_order' then parent_contract_id end, agency_code, registration_date, contract_id",
-    rules: {
-      "every row has a kind and an agency code": "kind is null or not regexp_full_match(coalesce(agency_code, ''), '[0-9]{3}')",
-      // The rows of one subcontract may differ only in their M/WBE category, or keeping one would lose something.
-      "repeats of a subcontract say the same":
-        "kind = 'sub_vendor' and is_repeat and (contract_id, sub_contract_reference_id, vendor, current_amount, spent_to_date, sub_contract_status) not in " +
-        "(select (contract_id, sub_contract_reference_id, vendor, current_amount, spent_to_date, sub_contract_status) from read_parquet(FILE) where kind = 'sub_vendor' and not is_repeat and vendor is not null)",
-    },
+    // Repeats may differ only in these, or keeping one row would lose something.
+    repeats: [
+      { where: `"Vendor Record Type" = 'Sub Vendor'`, by: ["Prime Contract ID", "Sub Contract Reference ID"], mayDiffer: ["Sub Vendor M/WBE Category"] },
+      { where: `"Vendor Record Type" = 'Prime Vendor'`, by: ["Prime Contract ID"], mayDiffer: ["Prime Contract Version", "Prime Vendor Spend to Date"] },
+    ],
+    rules: { "every row has a kind and an agency code": "kind is null or not regexp_full_match(coalesce(agency_code, ''), '[0-9]{3}')" },
   },
 
   "contracts-pending": {
@@ -270,6 +272,7 @@ export const TABLES = {
     },
     money: ["current_amount", "original_amount", "invoiced_amount"],
     order: "kind, contract_id, try_cast(release_number as integer), try_cast(line_number as integer), try_cast(shipment_number as integer)",
+    repeats: [{ where: `"Record Type" = 'Agreement'`, by: ["Contract ID"], mayDiffer: [] }],
     rules: {
       "every contract has its amount": "kind = 'contract' and current_amount is null",
     },
