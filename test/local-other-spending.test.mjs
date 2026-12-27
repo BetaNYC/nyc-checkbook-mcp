@@ -112,3 +112,28 @@ test("the build stops at a check status or category it does not know", () => {
     removeDir(d);
   }
 });
+
+test("a filter by payee name says which names it met, and an exact one which it left out: City, NYCEDC and NYCHA", async () => {
+  await withCopies(dir, async ({ ask, calls }) => {
+    for (const [args, exact, others, joined] of [
+      [{ fiscal_year: "2025" }, "acme", ["ACME INC", "Acme Holdings"], 2],
+      [{ entity: "nycedc" }, "Skanska USA", ["SKANSKA USA BUILDING"], 2],
+      [{ entity: "nycha", spending_category: "s8" }, "housing", ["TWSP HOUSING AUTHORITY"], 1],
+    ]) {
+      for (const tool of ["search_spending", "sum_spending"]) {
+        for (const more of tool === "sum_spending" ? [{}, { group_by: "fiscal_year" }] : [{}]) {
+          const r = (await ask(tool, { ...args, ...more, payee_name: exact, payee_match: "exact" })).json;
+          assert.deepEqual(r.other_payee_names_not_counted.names.map((x) => x.name), others, `${tool} ${JSON.stringify(args)}`);
+          assert.match(r.other_payee_names_not_counted.note, /NOT in the counts and sums here\. To include (it|them), leave out payee_match/);
+          const all = (await ask(tool, { ...args, ...more, payee_name: exact })).json;
+          assert.equal(all.payee_names_counted?.names.length ?? 1, joined);
+        }
+      }
+    }
+    // Sub-vendor records are not in a sum, so their names are not in its list.
+    assert.ok(!("payee_names_counted" in (await ask("sum_spending", { fiscal_year: "2025", payee_name: "SMALL SUB" })).json));
+    // A name left out of the NYCHA copy is not in a list either.
+    assert.doesNotMatch((await ask("sum_spending", { entity: "nycha", payee_name: "a" })).text, /robin|jones|\bdoe\b|\broe\b|landlord/i);
+    assert.equal(calls.length, 0);
+  });
+});

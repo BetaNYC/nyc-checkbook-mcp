@@ -47,7 +47,7 @@ import {
   type SumGroup,
 } from "./local-spending.js";
 import type { LocalRow, LocalStore, LocalTable } from "./local-store.js";
-import { aboutTable, copyGroups, copyPage, hasContract, isKnownName, openEnds, type CopyTable } from "./local-tables.js";
+import { aboutNames, aboutTable, copyGroups, copyPage, hasContract, isKnownName, openEnds, type CopyTable, type NamesMet } from "./local-tables.js";
 import { BUDGET_TABLES, CITY_BUDGET, CITY_REVENUE, largestOf, NYCHA_BUDGET, NYCHA_REVENUE, sumsOf, type SimpleTable } from "./local-budget.js";
 import { NYCEDC_SPENDING, NYCHA_SPENDING, OTHER_SPENDING_TABLES } from "./local-other-spending.js";
 import {
@@ -380,6 +380,7 @@ async function spendingPage(
     {
       ...extra,
       answered_by: aboutCopy(table, criteria.some((c) => c.name === "payee_name_exact") ? "" : ASK_LIVE).trim(),
+      ...payeesMet(found, criteria),
       total_records: total,
       page,
       page_size,
@@ -391,6 +392,12 @@ async function spendingPage(
     },
     table
   );
+}
+
+/** What an answer says of the payee names a filter met. */
+function payeesMet(found: { names?: NamesMet }, criteria: readonly Criteria[]): Record<string, unknown> {
+  const c = criteria.find((x) => x.name === "payee_name" || x.name === "payee_name_exact");
+  return aboutNames(found.names, { value: c?.value ?? "", exact: c?.name === "payee_name_exact", what: "payee" }) ?? {};
 }
 
 /** Most groups one sum_spending answer lists. */
@@ -421,6 +428,7 @@ async function spendingSum(
       answered_by: aboutCopy(table, "Checkbook NYC's live API cannot add up checks; to see newer ones, use search_spending with live=true."),
       total_amount: sum.total,
       checks: sum.checks,
+      ...payeesMet(sum, criteria),
       sub_vendor_records_left_out: {
         checks: sum.subVendor.checks,
         amount: sum.subVendor.amount,
@@ -609,7 +617,7 @@ async function cityFromCopy(store: LocalStore, input: CityInput, signal: AbortSi
     ...valueCriteria({ parent_contract_id: input.parent_contract_id }, { parent_contract_id: "parent_contract_id" }),
   ];
   const { page, page_size: pageSize } = input;
-  const base = { criteria, only, page, pageSize, measures: cityMeasures(pending), kind: "kind" };
+  const base = { criteria, only, page, pageSize, measures: cityMeasures(pending), kind: "kind", ...vendorAsked(input, pending ? "count(distinct contract_id)" : undefined) };
   const by = input.group_by;
   if (by && !Object.hasOwn(def.groups, by)) throw new GuidanceError(`Pending contracts can be grouped by ${Object.keys(def.groups).join(", ")}.`);
   const listing = cityListing(records, category, pending);
@@ -627,6 +635,7 @@ async function cityFromCopy(store: LocalStore, input: CityInput, signal: AbortSi
     {
       answered_by: aboutTable(def, found.table, liveTip(def, input, store)),
       counts: matching,
+      ...vendorNames(found, input),
       ...(others.length ? { also_match_but_not_counted: others } : {}),
       notes: [
         ...(input.fiscal_year || by === "fiscal_year" ? [CITY_YEAR_NOTE] : []),
@@ -657,6 +666,11 @@ function checkCategory(contract_id: string, category: string): void {
 
 /** The category a contract number shows: a revenue contract's starts with RCT, in the copy and the API. */
 const categoryOf = <C extends string>(contract_id: string | undefined, category: C): C | "revenue" => (contract_id?.startsWith("RCT") ? "revenue" : category);
+
+/** For a filter by vendor name: the question which names it met, and what the answer says of them. */
+const vendorAsked = (input: { vendor_name?: string; vendor_match?: string }, count = "count(*)") => (input.vendor_name ? { names: { column: "vendor", value: input.vendor_name, count } } : {});
+const vendorNames = (found: { names?: NamesMet }, input: { vendor_name?: string; vendor_match?: string }) =>
+  aboutNames(found.names, { value: input.vendor_name ?? "", exact: input.vendor_match === "exact", what: "vendor" }) ?? {};
 
 /** Most sub-vendor records get_contract lists. */
 const SUBS_IN_ONE_CONTRACT = 50;
@@ -726,7 +740,7 @@ async function nychaFromCopy(store: LocalStore, input: EntityInput & { records?:
   const lineOnly = records === "lines" ? undefined : input.responsibility_center && isKnownName(store.peek(def.spec.name), "responsibility_center", input.responsibility_center) ? "responsibility_center" : NYCHA_LINES_ONLY.find((k) => k === input.group_by);
   if (lineOnly) throw new GuidanceError(`Only lines have a ${lineOnly.replace("_", " ")}. Call again with records="lines".`);
   const { page, page_size: pageSize, group_by: by } = input;
-  const base = { criteria: [...openEnds(criteria, { ...input }).filter((c) => c.name !== "vendor_name"), ...vendorCriteria(input)], only: NYCHA_RECORDS[records], page, pageSize, measures: NYCHA_MEASURES, kind: "kind" };
+  const base = { criteria: [...openEnds(criteria, { ...input }).filter((c) => c.name !== "vendor_name"), ...vendorCriteria(input)], only: NYCHA_RECORDS[records], page, pageSize, measures: NYCHA_MEASURES, kind: "kind", ...vendorAsked(input) };
   const found = by
     ? await copyGroups(store, def, { ...base, by, groupMeasures: `count(*) as ${records}, ${NYCHA_MEASURES}`, largest: "current_amount::decimal(38,2) desc" }, signal)
     : await copyPage(store, def, { ...base, columns: NYCHA_COLUMNS[records], order: "coalesce(t.approved_date, t.start_date) desc nulls last, t.current_amount desc" }, signal);
@@ -737,6 +751,7 @@ async function nychaFromCopy(store: LocalStore, input: EntityInput & { records?:
     {
       answered_by: aboutTable(def, found.table, liveTip(def, input, store)),
       counts: matching,
+      ...vendorNames(found, input),
       ...(others.length ? { also_match_but_not_counted: others } : {}),
       notes: [
         ...(input.fiscal_year || by === "fiscal_year" ? [NYCHA_YEAR_NOTE] : []),
@@ -760,7 +775,7 @@ async function nycedcFromCopy(store: LocalStore, input: EntityInput, criteria: C
   const count = "count(distinct contract_id) filter (document_code <> 'MMA1') as contracts, count(distinct contract_id) filter (document_code = 'MMA1') as master_agreements, count(commodity_line) as lines";
   const base = {
     criteria: [...openEnds(criteria, { ...input }).filter((c) => !["status", "category", "prime_vendor"].includes(c.name)), ...vendorCriteria(input, "prime_vendor")],
-    only: "true", page, pageSize, measures: count, kind: "'line'",
+    only: "true", page, pageSize, measures: count, kind: "'line'", ...vendorAsked(input, "count(distinct contract_id)"),
   };
   const found = by
     ? await copyGroups(store, def, { ...base, by, groupMeasures: count, largest: "contracts desc, lines desc" }, signal)
@@ -773,6 +788,7 @@ async function nycedcFromCopy(store: LocalStore, input: EntityInput, criteria: C
     {
       answered_by: aboutTable(def, found.table, liveTip(def, input, store)),
       counts: { contracts: Number(all?.contracts ?? 0), master_agreements: Number(all?.master_agreements ?? 0), commodity_lines: Number(all?.lines ?? 0) },
+      ...vendorNames(found, input),
       notes: [
         "Nearly all of these are orders under a master agreement; the master agreements in the file are counted apart.",
         ...(input.fiscal_year || by === "fiscal_year" ? [NYCEDC_YEAR_NOTE] : []), ...(input.vendor_name || by === "vendor" ? [NAME_NOTE] : [])],
@@ -791,6 +807,11 @@ async function nycedcFromCopy(store: LocalStore, input: EntityInput, criteria: C
 /** The copy of every table other than spending. */
 export const OTHER_COPIES: readonly CopyTable[] = [...CONTRACT_TABLES, ...BUDGET_TABLES, ...OTHER_SPENDING_TABLES];
 
+const payeeAsked = (criteria: readonly Criteria[]) => {
+  const value = criteria.find((c) => c.name === "payee_name" || c.name === "payee_name_exact")?.value;
+  return value ? { names: { column: "payee_name", value, count: "count(*)" } } : {};
+};
+
 interface SimpleInput {
   entity?: "city" | "nycha" | "nycedc";
   keyword?: string;
@@ -805,7 +826,7 @@ interface SimpleInput {
 async function simpleFromCopy(store: LocalStore, def: SimpleTable, tool: string, input: SimpleInput, criteria: Criteria[], signal: AbortSignal, totalsOnly = false): Promise<CallToolResult> {
   const { page, page_size: pageSize, group_by: by } = input;
   if (by && !Object.hasOwn(def.groups, by)) throw new GuidanceError(`${def.title.replace("Checkbook NYC's ", "")} can be grouped by ${Object.keys(def.groups).join(", ")}.`);
-  const base = { criteria: [...openEnds(criteria, { ...input }), ...valueCriteria({ keyword: input.keyword }, { keyword: "keyword" })], only: "true", page, pageSize, measures: sumsOf(def), kind: "'record'" };
+  const base = { criteria: [...openEnds(criteria, { ...input }), ...valueCriteria({ keyword: input.keyword }, { keyword: "keyword" })], only: "true", page, pageSize, measures: sumsOf(def), kind: "'record'", ...payeeAsked(criteria) };
   const found = by
     ? await copyGroups(store, def, { ...base, by, groupMeasures: `count(*) as records, ${sumsOf(def)}`, largest: largestOf(def) }, signal)
     : await copyPage(store, def, { ...base, columns: def.columns, order: def.order, countsOnly: totalsOnly }, signal);
@@ -816,6 +837,7 @@ async function simpleFromCopy(store: LocalStore, def: SimpleTable, tool: string,
     {
       answered_by: aboutTable(def, found.table, input.entity && input.entity !== "city" ? "" : liveTip(def, input, store)),
       totals: { records: Number(n ?? 0), ...(found.counts.length ? totals : Object.fromEntries(def.sums.map((k) => [k, "0.00"]))) },
+      ...payeesMet(found, criteria),
       ...(note ? { note } : {}),
       ...("groups" in found && by
         ? totalsOnly
@@ -934,7 +956,7 @@ const ENTITY_COPY_TIP = "Answers come from BetaNYC's copy, with counts; group_by
 const COPY_TIP = `Answers come from BetaNYC's copy (page_size up to ${LOCAL_PAGE_MAX}) unless live=true.`;
 
 // Inputs a contracts tool has only where there is a copy.
-const vendorMatchSchema = z.enum(["contains", "exact"]).optional().describe("How vendor_name matches, in any case: part of the name (default) or the whole name");
+const vendorMatchSchema = z.enum(["contains", "exact"]).optional().describe("How vendor_name matches, in any case: contains (default, and the safer choice: one vendor can be under several names, such as with and without INC.) or exact, which misses those");
 const groupBySchema = <K extends string>(names: readonly K[]) =>
   z.enum(names as unknown as [K, ...K[]]).optional().describe("Count and add up by this instead of listing records; page_size is then how many groups");
 const cityCopyShape = {
@@ -973,7 +995,7 @@ const spendingEntitySchema = z
 const SPENDING_GROUPS = [...new Set([SUM_GROUPS, NYCEDC_SPENDING.groups, NYCHA_SPENDING.groups].flatMap((g) => Object.keys(g)))];
 const otherSpendingShape = {
   entity: spendingEntitySchema,
-  payee_match: z.enum(["contains", "exact"]).optional().describe("How payee_name matches, in any case: part of the name (default) or the whole name"),
+  payee_match: z.enum(["contains", "exact"]).optional().describe("How payee_name matches, in any case: contains (default, and the safer choice: one payee can be under several names, such as with and without INC.) or exact, which misses those"),
   spending_category: z.enum([...SPENDING_CATEGORY_CODES, "s8"]).optional().describe("cc Capital Contracts, c Contracts, p Payroll, o Others, ta Trust & Agency, s8 Section 8 (nycha only); omit for all"),
   keyword: z.string().optional().describe("nycedc and nycha only: words in the purpose, budget name, expense category, funding source, responsibility center, program or project"),
 };
