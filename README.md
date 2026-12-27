@@ -466,7 +466,7 @@ With the files, `search_contracts`, `get_contract`, `search_nycha_contracts` and
 | Parameter | Tools | What it does |
 |---|---|---|
 | `vendor_name` | the three searches | Part of the vendor's name, in any case. The live contracts API has nothing like it for City contracts |
-| `vendor_match` | the three searches | `contains` (normal) or `exact`: the whole name, in any case |
+| `vendor_match` | the three searches | `contains` (normal, and safer) or `exact`: the whole name, in any case. One vendor can be under several names, such as with and without `INC.`; each answer lists the names it counted, or the ones an exact match left out |
 | `group_by` | the three searches | Counts and adds up instead of listing: by `vendor`, `agency`, `award_method`, `fiscal_year` and more. `page_size` is then how many groups |
 | `records` | `search_contracts` | `contracts` (normal), `delivery_orders` or `sub_vendors` |
 | `records` | `search_nycha_contracts` | `contracts` (normal), `releases` or `lines` |

@@ -398,3 +398,39 @@ test("a short name is not sent as a code while the copy is still being checked",
     assert.equal(calls.length, 0);
   });
 });
+
+test("a filter by vendor name says which names it met, and an exact one which it left out", async () => {
+  const d = newDir();
+  const names = ["FUND FOR X", "FUND FOR X, INC.", "Fund For X, Inc.", "FRIENDS OF THE FUND FOR X", "OTHER"];
+  const id = (i) => `CT10562025000010${i}`;
+  try {
+    buildTable(d, "contracts", names.map((n, i) => city({ "Prime Contract ID": id(i), "Prime Vendor": n })));
+    buildTable(d, "contracts-pending", names.map((n, i) => pending({ "Contract ID": id(i), "Document Code": "CT1", "Prime Vendor": n })));
+    buildTable(d, "contracts-nycedc", names.map((n, i) => edc({ "Contract ID": id(i), "Prime Vendor": n })));
+    buildTable(d, "contracts-nycha", names.map((n, i) => nycha("Agreement", { "Contract ID": `BA${i}`, Vendor: n })));
+    await withTools(async ({ client, ask, calls }) => {
+      for (const [tool, args] of [["search_contracts", {}], ["search_contracts", { status: "pending" }], ["search_nycedc_contracts", {}], ["search_nycha_contracts", {}], ["search_contracts", { group_by: "agency" }], ["search_nycha_contracts", { group_by: "vendor" }]]) {
+        const exact = (await ask(tool, { ...args, vendor_name: "Fund for X", vendor_match: "exact" })).json;
+        const left = exact.other_vendor_names_not_counted;
+        assert.deepEqual(left.names, [{ name: "Fund For X, Inc.", count: 2 }, { name: "FRIENDS OF THE FUND FOR X", count: 1 }], `${tool} ${JSON.stringify(args)}`);
+        assert.match(left.note, /^Only the exact name "Fund for X" is counted\. 2 other vendor names contain it and may be the same organization; they are NOT in the counts/);
+        const all = (await ask(tool, { ...args, vendor_name: "Fund for X" })).json;
+        assert.match(all.vendor_names_counted.note, /join 3 vendor names that contain "Fund for X"/);
+        assert.deepEqual(all.vendor_names_counted.names.map((x) => x.count), [2, 1, 1]);
+        // One name only, and a name nobody has: nothing to say.
+        const one = (await ask(tool, { ...args, vendor_name: "OTHER", vendor_match: "exact" })).json;
+        assert.ok(!("other_vendor_names_not_counted" in one) && !("vendor_names_counted" in one));
+      }
+      const none = (await ask("search_contracts", { vendor_name: "FUND", vendor_match: "exact" })).json;
+      assert.equal(none.total_records, 0);
+      assert.match(none.other_vendor_names_not_counted.note, /3 other vendor names contain it/);
+      // Only names that meet the other filters.
+      assert.ok(!("other_vendor_names_not_counted" in (await ask("search_contracts", { vendor_name: "FUND FOR X", vendor_match: "exact", agency_code: "056", fiscal_year: "2020" })).json));
+      const { tools } = await client.listTools();
+      for (const t of ["search_contracts", "search_nycedc_contracts", "search_nycha_contracts"]) assert.match(tools.find((x) => x.name === t).inputSchema.properties.vendor_match.description, /contains \(default, and the safer choice/);
+      assert.equal(calls.length, 0);
+    }, d);
+  } finally {
+    removeDir(d);
+  }
+});
