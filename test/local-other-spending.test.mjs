@@ -68,7 +68,7 @@ test("NYCHA: no person's name is in the file or an answer", async () => {
     assert.equal(r.json.records.filter((x) => x.payee_name === "Name left out by BetaNYC: may be a person").length, PEOPLE.length);
     assert.doesNotMatch(r.text, words);
     assert.match(r.json.answered_by, /left out payee names that may be a person's/);
-    assert.match(r.json.note, /many different payees, not one/);
+    assert.match(r.json.note, /many different payees, not one; BetaNYC left those names out\. "N\/A" and "N\/A\(Privacy\/Security\)" are different: Checkbook NYC itself does not give those names/);
     const g = (await ask("sum_spending", { entity: "nycha", group_by: "payee_name", spending_category: "s8" })).json.groups;
     assert.deepEqual(g.map((x) => [x.payee_name, x.records]), [["Name left out by BetaNYC: may be a person", 13], ["TWSP HOUSING AUTHORITY", 1], ["N/A(Privacy/Security)", 1]]);
     // A payee on a contract is named: that is a vendor.
