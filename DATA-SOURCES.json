@@ -574,8 +574,6 @@
         "changed": true,
         "steps": [
           "reshaped",
-          "fields-removed",
-          "filtered",
           "counted"
         ],
         "detail": "BetaNYC added the codes Checkbook NYC's own form gives for contract types, award methods and industries. No amounts were changed. The server counts contracts, master agreements and lines."

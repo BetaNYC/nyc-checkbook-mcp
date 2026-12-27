@@ -1068,7 +1068,7 @@
         }
       ],
       "provenance": [
-        "BetaNYC modified this data: reshaped it, left some fields out, left some records out, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
+        "BetaNYC modified this data: reshaped it and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
         "BetaNYC downloaded all years of NYCEDC contracts from Checkbook NYC's data feeds page and built one file from the download. The server answers from that file, and each answer gives the day of the download. The number of records in the file is the number the site gave.",
         "Modified by BetaNYC: BetaNYC added the codes Checkbook NYC's own form gives for contract types, award methods and industries. No amounts were changed. The server counts contracts, master agreements and lines."
       ],
@@ -1087,14 +1087,6 @@
         {
           "@type": "Activity",
           "label": "reshaped"
-        },
-        {
-          "@type": "Activity",
-          "label": "fields-removed"
-        },
-        {
-          "@type": "Activity",
-          "label": "filtered"
         },
         {
           "@type": "Activity",

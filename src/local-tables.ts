@@ -180,7 +180,7 @@ const matching = (def: CopyTable, where: string) => (def.over ? `(select *, ${de
 
 /** Whether the copy in use has this as a name in that column. */
 export const isKnownName = (table: LocalTable | undefined, column: string, value: string): boolean =>
-  (table?.facts[0] ?? []).some((r) => r.k === column && String(r.n).toUpperCase() === value.toUpperCase());
+  (table?.facts[0] ?? []).some((r) => r.k === column && r.n !== null && String(r.n).toUpperCase() === value.toUpperCase());
 
 /** Text of a column as an answer gives it: "" for none, as from the API. */
 export const TEXT = (column: string, as = column) => `coalesce(${column}::varchar, '') as ${as}`;

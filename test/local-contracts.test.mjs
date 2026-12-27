@@ -219,6 +219,7 @@ test("what only the live API can answer goes there and says so; what only the co
       ["search_nycha_contracts", { fiscal_year: "2028", pin: "1" }, /has nothing for year 2028: its last is 2027/],
       ["search_nycha_contracts", { vendor_code: "9", fiscal_year: "2025" }, /cannot filter by vendor_code/],
       ["search_nycedc_contracts", { expense_category: "1" }, /cannot filter by expense_category/],
+      ["search_nycha_contracts", { responsibility_center: "001" }, /no responsibility center "001"/],
     ]) {
       const n = calls.length;
       const r = await ask(tool, args);
@@ -233,7 +234,7 @@ test("what only the live API can answer goes there and says so; what only the co
       [{ live: true, award_method: "SOLE SOURCE" }, /^Error: The live API takes award_method only as a code/],
       [{ vendor_name: "acme", live: true }, /vendor_name works only with BetaNYC's copy/],
       [{ vendor_name: "acme", group_by: "agency", live: true }, /vendor_name and group_by work only/],
-      [{ status: "pending", records: "sub_vendors" }, /Pending contracts have no sub vendor records here/],
+      [{ status: "pending", records: "sub_vendors" }, /Pending contracts have no sub-vendor records here/],
       [{ status: "pending", group_by: "fiscal_year" }, /Pending contracts can be grouped by vendor/],
       [{ registration_date_from: "2025-02-30" }, /not a real date/],
       [{ amount_min: 5, amount_max: 1 }, /more than amount_max/],
@@ -263,6 +264,8 @@ test("pending contracts", async () => {
     assert.equal((await ask("search_contracts", { status: "pending", received_date_to: "2026-12-05", purpose: "tea" })).json.counts[0].current_amount, "12.00");
     assert.equal((await ask("search_contracts", { status: "pending", parent_contract_id: "MA1X" })).json.total_records, 1);
     assert.equal((await ask("search_contracts", { status: "pending", agency_code: "102", award_method: "competitive bid", received_date_from: "2026-12-05" })).json.total_records, 1);
+    for (const args of [{}, { category: "revenue" }]) assert.equal((await ask("search_contracts", { status: "pending", contract_id: "MAR06820238200436", ...args })).json.total_records, 1, "a revenue contract whose number does not say so");
+    assert.equal((await ask("get_contract", { status: "pending", contract_id: "MAR06820238200436", category: "revenue" })).json.total_records, 1);
     assert.equal((await ask("get_contract", { status: "pending", contract_id: "RCT184620270000002" })).json.total_records, 1);
     assert.equal(calls.length, 0);
   });
