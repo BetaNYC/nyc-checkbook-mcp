@@ -1,0 +1,303 @@
+// #77, #38, #8: contracts from BetaNYC's local copies, through the real tools. No network: fetch is stubbed.
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { registerTools } from "../dist/tools.js";
+import { serverInstructions, SERVER_INSTRUCTIONS } from "../dist/betanyc.js";
+import { LocalStore } from "../dist/local-store.js";
+import { LocalSpending, SPENDING_TABLE } from "../dist/local-spending.js";
+import { CONTRACT_TABLES } from "../dist/local-contracts.js";
+import { newDir, removeDir } from "./helpers/local-data.mjs";
+import { buildContracts, buildTable, CITY, city, edc } from "./helpers/local-tables.mjs";
+
+let dir;
+before(() => {
+  dir = newDir();
+  buildContracts(dir);
+});
+after(() => removeDir(dir));
+
+const REPLY = `<response><status><result>success</result></status><result_records><record_count>1</record_count><t><transaction><agency>LIVE</agency></transaction></t></result_records></response>`;
+const copies = (d = dir) => new LocalSpending(new LocalStore(d, [SPENDING_TABLE, ...CONTRACT_TABLES.map((t) => t.spec)], { log: () => {} }));
+async function withTools(fn, d = dir) {
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => (calls.push(String(init?.body)), new Response(REPLY, { status: 200 }));
+  const local = copies(d);
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
+  registerTools(server, local);
+  const client = new Client({ name: "local-contracts-test", version: "0" });
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(st), client.connect(ct)]);
+  const ask = async (name, args) => {
+    const res = await client.callTool({ name, arguments: args });
+    const text = res.content[0].text;
+    return { error: res.isError === true, text, json: res.isError ? undefined : JSON.parse(text.slice(0, text.lastIndexOf("\n}") + 2)) };
+  };
+  try {
+    return await fn({ client, ask, calls });
+  } finally {
+    globalThis.fetch = original;
+    await client.close();
+    await server.close();
+    await local.store.close();
+  }
+}
+const ids = (r) => r.json.records.map((x) => x.prime_contract_id ?? x.contract_id).sort();
+
+test("each contract is counted once, apart from delivery orders, sub-vendors and revenue (#38)", async () => {
+  await withTools(async ({ ask, calls }) => {
+    const r = await ask("search_contracts", {});
+    assert.equal(r.json.total_records, 5);
+    assert.deepEqual(ids(r), ["CT105620250000001", "CT182620210000006", "CT185020250000002", "CTA105620250000004", "MA104020200000003"]);
+    assert.deepEqual(r.json.counts.map((c) => [c.kind, c.count, c.current_amount]), [["contracts", 3, "900200.10"], ["master agreements", 1, "5000.00"], ["orders under a master agreement", 1, "70.00"]]);
+    assert.deepEqual(r.json.also_match_but_not_counted, [{ kind: "delivery orders", count: 2 }, { kind: "revenue contracts", count: 1 }, { kind: "sub-vendor records", count: 2 }]);
+    assert.ok(r.json.notes.some((n) => /Never add master agreements/.test(n)));
+    const four = r.json.records.find((x) => x.prime_contract_id === "CT182620210000006");
+    assert.deepEqual([four.prime_contract_version, four.prime_vendor_spent_to_date], ["21", "7.00"]);
+    // amount_min lets no $0 record through.
+    const big = await ask("search_contracts", { amount_min: 500000 });
+    assert.deepEqual([big.json.total_records, ids(big)], [1, ["CT185020250000002"]]);
+    assert.equal(calls.length, 0);
+    assert.match(r.json.answered_by, /BetaNYC's copy of Checkbook NYC's registered City contracts, downloaded 2026-12-20/);
+    assert.equal(r.json.source.as_of, "2026-12-20");
+    assert.match(r.text, /BetaNYC modified this data: made a smaller file/);
+    assert.equal((await ask("search_contracts", { category: "all" })).json.total_records, 6);
+    assert.deepEqual((await ask("search_contracts", { category: "revenue", fiscal_year: "2025" })).json.records.map((x) => x.contract_id), ["RCT184620250000005"], "the search the API cannot answer");
+  });
+});
+
+test("each filter gives exactly the contracts it should", async () => {
+  const prime = CITY.filter((c) => c["Vendor Record Type"] === "Prime Vendor" && !["DO1", "RCT1"].includes(c["Document Code"]) && !(c["Prime Contract ID"] === "CT182620210000006" && !(c["Prime Contract Version"] === "21" && c["Prime Vendor Spend to Date"] === "7.00")));
+  const reg = (c) => c["Prime Contract Registration Date"];
+  const cases = [
+    [{ vendor_name: "acme" }, (c) => /acme/i.test(c["Prime Vendor"])],
+    [{ vendor_name: "acme inc", vendor_match: "exact" }, (c) => c["Prime Vendor"] === "ACME INC"],
+    [{ vendor_name: "acme", vendor_match: "exact" }, () => false],
+    [{ vendor_name: "100%" }, (c) => c["Prime Vendor"].includes("100%")],
+    [{ vendor_name: "_CME" }, () => false],
+    [{ vendor_name: "') or 1=1 --" }, () => false],
+    [{ agency_code: "826" }, (c) => c["Prime Contracting Agency"] === "Department of Environmental Protection"],
+    [{ agency_code: "police department" }, (c) => c["Prime Contracting Agency"] === "Police Department"],
+    [{ fiscal_year: "2025" }, (c) => reg(c) >= "2024-07-01" && reg(c) <= "2025-06-30"],
+    [{ fiscal_year: "2026" }, (c) => reg(c) >= "2025-07-01"], // registered on the first day of the year
+    [{ fiscal_year: "2020" }, (c) => reg(c) === "2020-06-30"], // and on the last
+    [{ vendor_name: "acme", fiscal_year: "2025" }, (c) => /acme/i.test(c["Prime Vendor"]) && reg(c) === "2024-08-01"],
+    [{ registration_date_from: "2024-08-01", registration_date_to: "2025-07-01" }, (c) => reg(c) >= "2024-08-01" && reg(c) <= "2025-07-01"],
+    [{ start_date_to: "2020-12-31" }, (c) => c["Prime Contract Start Date"] <= "2020-12-31"],
+    [{ mwbe_category: "4~5~10" }, (c) => c["Prime Vendor M/WBE Category"] === "Asian American"],
+    [{ mwbe_category: "asian american" }, (c) => c["Prime Vendor M/WBE Category"] === "Asian American"],
+    [{ industry: "2" }, (c) => c["Prime Contract Industry"] === "Goods"],
+    [{ contract_includes_sub_vendors: 1 }, (c) => c["Contract Includes Sub Vendors"] === "Yes"],
+    [{ purpose: "pen" }, () => true],
+    [{ pin: "PIN" }, () => false],
+    [{ amount_min: 70, amount_max: 100 }, (c) => +c["Prime Contract Current Amount"] >= 70 && +c["Prime Contract Current Amount"] <= 100],
+    [{ parent_contract_id: "MMA185720200000009" }, (c) => c["Parent Contract ID"] === "MMA185720200000009"],
+  ];
+  await withTools(async ({ ask, calls }) => {
+    for (const [args, want] of cases) {
+      const r = await ask("search_contracts", args);
+      assert.equal(r.error, false, r.text);
+      const expect = prime.filter(want).map((c) => c["Prime Contract ID"]).sort();
+      assert.deepEqual(ids(r), expect, JSON.stringify(args));
+      assert.equal(r.json.total_records, expect.length, JSON.stringify(args));
+      if (args.fiscal_year) assert.ok(r.json.notes.some((n) => /BetaNYC's own reading/.test(n)), "the year is labeled as ours");
+      if (args.vendor_name) assert.ok(r.json.notes.some((n) => /does not prove/.test(n)));
+    }
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("sub-vendors: their own names, categories, amounts and status, and beside their contract (#8)", async () => {
+  await withTools(async ({ ask, calls }) => {
+    const r = await ask("search_contracts", { records: "sub_vendors", vendor_name: "acme" });
+    assert.deepEqual(r.json.records.map((x) => [x.sub_vendor, x.prime_vendor, x.sub_contract_current_amount, x.sub_contract_status]), [["ACME PAINT", "Acme Builders", "60.00", "ACCO Rejected Subcontract"]]);
+    const g = await ask("search_contracts", { records: "sub_vendors", group_by: "mwbe_category" });
+    assert.deepEqual(g.json.groups, [{ mwbe_category: "Women (Non-Minority)", records: 1, current_amount: "60.00", spent_to_date: "4.00" }, { mwbe_category: "Black American", records: 1, current_amount: "40.00", spent_to_date: "4.00" }]);
+    assert.ok(g.json.notes.some((n) => /rejected or canceled/.test(n)));
+    assert.equal((await ask("search_contracts", { records: "sub_vendors", group_by: "prime_vendor" })).json.groups[0].prime_vendor, "Acme Builders");
+    const w = await ask("search_contracts", { contract_id: "CT185020250000002", include_sub_vendors: true });
+    assert.equal(w.json.total_records, 1);
+    assert.deepEqual([w.json.records[0].sub_vendor_records, w.json.records[0].sub_vendors.map((s) => s.sub_vendor)], [2, ["ACME PAINT", "SMALL SUB LLC"]]);
+    const one = await ask("get_contract", { contract_id: "CT185020250000002" });
+    assert.deepEqual([one.json.sub_vendor_records, one.json.sub_vendors.length], [2, 2]);
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("groups: master agreements apart, time in order, pages of groups", async () => {
+  await withTools(async ({ ask }) => {
+    const g = (await ask("search_contracts", { group_by: "vendor" })).json;
+    assert.deepEqual(g.groups[0].vendor, "Acme Builders");
+    const acme = g.groups.find((x) => x.vendor === "ACME INC");
+    assert.deepEqual([acme.contracts, acme.current_amount, acme.master_agreements, acme.master_agreement_ceilings, acme.registered_after_start], [2, "170.00", 1, "5000.00", 2]);
+    assert.equal(g.total_groups, 3);
+    assert.match(g.showing, /groups 1 to 3 of 3/);
+    const page = (await ask("search_contracts", { group_by: "vendor", page_size: 1, page: 2 })).json;
+    assert.deepEqual([page.groups.length, page.groups[0].vendor, page.has_more], [1, g.groups[1].vendor, true]);
+    const years = (await ask("search_contracts", { group_by: "fiscal_year" })).json;
+    assert.deepEqual(years.groups.map((x) => x.fiscal_year), ["2020", "2021", "2025", "2026"]);
+    assert.ok(years.notes.some((n) => /own reading/.test(n)));
+    const r = (await ask("search_contracts", { contract_id: "CT105620250000001" })).json;
+    assert.equal(r.records[0].days_from_start_to_registration, "31");
+    assert.deepEqual([r.counts[0].registered_after_start, r.counts[0].median_days_from_start_to_registration], [1, "31.0"]);
+  });
+});
+
+test("a contract is found by its number whatever kind it is; one the copy lacks goes to the live API", async () => {
+  await withTools(async ({ ask, calls }) => {
+    assert.deepEqual(ids(await ask("search_contracts", { contract_id: "DO104020250000001" })), ["DO104020250000001"]);
+    assert.deepEqual(ids(await ask("search_contracts", { contract_id: "RCT184620250000005" })), ["RCT184620250000005"]);
+    const m = (await ask("get_contract", { contract_id: "MA104020200000003" })).json;
+    assert.deepEqual(m.orders_under_it, [{ kind: "delivery orders", count: 2, spent_to_date: "4.00" }]);
+    assert.equal((await ask("get_contract", { contract_id: "RCT184620250000005" })).json.records[0].contract_id, "RCT184620250000005");
+    assert.equal((await ask("search_contracts", { records: "delivery_orders", parent_contract_id: "MA104020200000003" })).json.total_records, 2);
+    assert.equal(calls.length, 0);
+    for (const tool of ["get_contract", "search_contracts"]) {
+      const r = await ask(tool, { contract_id: "CT105620279999999" });
+      assert.match(r.json.answered_by, /^Checkbook NYC's live API: BetaNYC's copy has no such contract\.$/);
+      assert.equal(r.json.source.as_of_kind, "retrieved");
+    }
+    assert.equal(calls.length, 2);
+  });
+});
+
+test("what only the live API can answer goes there and says so; what only the copy can answer never does", async () => {
+  await withTools(async ({ ask, calls }) => {
+    for (const [tool, args, why] of [
+      ["search_contracts", { vendor_code: "0001" }, /cannot filter by vendor_code/],
+      ["search_contracts", { award_method: "zz" }, /no award method "zz"/],
+      ["search_contracts", { registration_date_from: "2026-12-21" }, /downloaded on 2026-12-20/],
+      ["search_contracts", { fiscal_year: "2028" }, /before year 2028/],
+      ["search_nycha_contracts", { vendor_code: "9", fiscal_year: "2025" }, /cannot filter by vendor_code/],
+      ["search_nycedc_contracts", { expense_category: "1" }, /cannot filter by expense_category/],
+    ]) {
+      const n = calls.length;
+      const r = await ask(tool, args);
+      assert.equal(calls.length, n + 1, JSON.stringify(args));
+      assert.match(r.json.answered_by, why);
+    }
+    const n = calls.length;
+    for (const [args, says] of [
+      [{ vendor_name: "acme", vendor_code: "0001" }, /cannot filter by vendor_code\. Leave that filter out/],
+      [{ vendor_name: "acme", live: true }, /vendor_name works only with BetaNYC's copy/],
+      [{ vendor_name: "acme", group_by: "agency", live: true }, /vendor_name and group_by work only/],
+      [{ status: "pending", records: "sub_vendors" }, /Pending contracts have no sub vendors/],
+      [{ status: "pending", group_by: "fiscal_year" }, /Pending contracts can be grouped by vendor/],
+      [{ registration_date_from: "2025-02-30" }, /not a real date/],
+      [{ amount_min: 5, amount_max: 1 }, /more than amount_max/],
+      [{ page_size: 5000 }, /at most 1,000 from BetaNYC's copy/],
+      [{ vendor: "acme" }, /use 'vendor_name'/],
+    ]) {
+      const r = await ask("search_contracts", args);
+      assert.equal(r.error, true, JSON.stringify(args));
+      assert.match(r.text, says);
+    }
+    assert.equal(calls.length, n);
+    const live = await ask("search_contracts", { fiscal_year: "2025", live: true });
+    assert.equal(calls.length, n + 1);
+    assert.ok(!("answered_by" in live.json));
+  });
+});
+
+test("pending contracts", async () => {
+  await withTools(async ({ ask, calls }) => {
+    const r = (await ask("search_contracts", { status: "pending" })).json;
+    assert.equal(r.total_records, 2);
+    assert.deepEqual(r.records.map((x) => [x.contract_id, x.version, x.received_date]), [["CTR10220270000001", "3", "2026-12-10"], ["CTR10220270000001", "2", "2026-12-01"]]);
+    assert.equal((await ask("search_contracts", { status: "pending", agency_code: "102", award_method: "competitive bid", received_date_from: "2026-12-05" })).json.total_records, 1);
+    assert.equal((await ask("get_contract", { status: "pending", contract_id: "RCT184620270000002" })).json.total_records, 1);
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("NYCHA: contracts, releases and lines are never added together", async () => {
+  await withTools(async ({ ask, calls }) => {
+    const r = (await ask("search_nycha_contracts", {})).json; // refused with the live API alone
+    assert.deepEqual([r.total_records, r.counts[0].current_amount], [2, "25.00"]);
+    assert.deepEqual(r.also_match_but_not_counted, [{ kind: "lines", count: 2 }, { kind: "releases", count: 1 }]);
+    assert.equal(r.records[0].contract_id, "PO1000002");
+    const lines = (await ask("search_nycha_contracts", { records: "lines", vendor_name: "fastenal" })).json;
+    assert.deepEqual(lines.records.map((x) => [x.line_number, x.item_description, x.line_invoiced_amount]), [["1", "SOAP", "20.00"], ["2", "SOAP", ""]]);
+    assert.equal(lines.counts[0].invoiced_amount, "20.00");
+    // The year is the calendar year of approval, or of the start.
+    assert.deepEqual(ids({ json: (await ask("search_nycha_contracts", { fiscal_year: "2025" })).json }), ["PO1000002"]);
+    assert.deepEqual(ids({ json: (await ask("search_nycha_contracts", { fiscal_year: "2024" })).json }), ["BA1000001"]);
+    const g = (await ask("search_nycha_contracts", { group_by: "vendor" })).json;
+    assert.deepEqual(g.groups, [{ vendor: "FASTENAL COMPANY", contracts: 1, current_amount: "20.00", invoiced_amount: "20.00" }, { vendor: "ACME INC", contracts: 1, current_amount: "5.00", invoiced_amount: "20.00" }]);
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("NYCEDC: contracts are counted once, and amounts are not added up", async () => {
+  await withTools(async ({ ask, calls }) => {
+    const r = (await ask("search_nycedc_contracts", { vendor_name: "skanska" })).json;
+    assert.deepEqual(r.counts, { contracts: 1, commodity_lines: 2 });
+    assert.equal(r.total_records, 2);
+    assert.match(r.answered_by, /do not add them up/);
+    const g = (await ask("search_nycedc_contracts", { group_by: "vendor" })).json;
+    assert.deepEqual(g.groups.map((x) => [x.vendor, x.contracts, x.lines]), [["Skanska USA", 1, 2], ["To Be Announced", 1, 1]]);
+    assert.deepEqual((await ask("search_nycedc_contracts", { fiscal_year: "2025" })).json.counts, { contracts: 1, commodity_lines: 2 });
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("each table works alone: a missing one goes to the live API and says so, or explains", async () => {
+  const d = newDir();
+  try {
+    buildTable(d, "contracts-nycedc", [edc()]);
+    await withTools(async ({ client, ask, calls }) => {
+      assert.equal((await ask("search_nycedc_contracts", {})).json.counts.contracts, 1);
+      assert.equal(calls.length, 0);
+      const r = await ask("search_contracts", { fiscal_year: "2025", page_size: 5000 });
+      assert.match(r.json.answered_by, /copy of Checkbook NYC's registered City contracts is not available on this server right now/);
+      assert.equal(calls.length, 1);
+      const v = await ask("search_contracts", { vendor_name: "acme" });
+      assert.match(v.text, /not available on this server right now, and Checkbook NYC's API has nothing like vendor_name/);
+      assert.equal(calls.length, 1);
+      const s = (await client.callTool({ name: "about_data", arguments: { topic: "nycedc-contracts-copy" } })).structuredContent.sources;
+      assert.equal(s[0].as_of, "2026-12-20");
+    }, d);
+  } finally {
+    removeDir(d);
+  }
+});
+
+test("a canceled question sends nothing to Checkbook NYC", async () => {
+  await withTools(async ({ client, calls }) => {
+    for (const [name, args] of [["search_contracts", {}], ["get_contract", { contract_id: "CT1" }], ["search_nycha_contracts", { records: "lines" }], ["search_nycedc_contracts", {}]]) {
+      const c = new AbortController();
+      const p = client.callTool({ name, arguments: args }, undefined, { signal: c.signal });
+      c.abort();
+      await assert.rejects(p);
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("without a copy nothing about the contracts tools changes; with one, the instructions say how to search by vendor", () => {
+  assert.equal(serverInstructions(false), SERVER_INSTRUCTIONS);
+  assert.match(serverInstructions(true), /search_contracts takes vendor_name/);
+  assert.doesNotMatch(serverInstructions(true), /no vendor-name filter/);
+});
+
+test("the build script stops at a value it cannot read exactly, a new column, or a wrong count, and leaves no file", () => {
+  const d = newDir();
+  const refuses = (rows, re, opts) => assert.throws(() => buildTable(d, "contracts", rows, opts), (e) => re.test(String(e.stderr)));
+  try {
+    refuses([city({ "Prime Contract Current Amount": "10.005" })], /Prime Contract Current Amount: 1 records, for example "10\.005"/);
+    refuses([city({ "Prime Contract Registration Date": "08\/01\/2024" })], /Registration Date/);
+    refuses([city({ "Prime Contract Award Method": "BRAND NEW METHOD" })], /BRAND NEW METHOD/);
+    refuses([city({ "Document Code": "ZZ9" })], /ZZ9/);
+    refuses([city()], /1 rows; expected 2/, { expect: 2 });
+    refuses([city()], /New: Surprise/, { columns: [...Object.keys(city()), "Prime Contract Expense Category", "Prime Contract APT PIN", "% Other Spending", "Prime OCA Number", "Surprise"] });
+    assert.equal(existsSync(join(d, "contracts", "current.json")), false);
+  } finally {
+    removeDir(d);
+  }
+});

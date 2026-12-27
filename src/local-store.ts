@@ -1,9 +1,9 @@
 /**
  * BetaNYC's local copies of Checkbook NYC tables (#32). Off unless CHECKBOOK_LOCAL_DATA_DIR is set.
  *
- * This file knows nothing about spending: it opens a table by name, keeps it fresh, and runs
+ * This file knows nothing about what is in a table: it opens a table by name, keeps it fresh, and runs
  * read-only SQL on it within fixed limits. What a table means (its columns, its filters, its
- * answers) lives with that table, in src/local-spending.ts.
+ * answers) lives with that table: src/local-spending.ts, src/local-contracts.ts.
  *
  * On disk, one folder per table, which this server only reads:
  *   DATA_DIR/<table>/current.json                  {format, table, file, rows, data_date, sha256, downloads}
@@ -179,6 +179,11 @@ export class LocalStore {
   }
   private readonly now: () => number;
   private readonly log: (line: string) => void;
+
+  /** The tables this store was made for, whether or not a usable file is there. */
+  get names(): string[] {
+    return [...this.slots.keys()];
+  }
 
   /** The file in use, without looking for a newer one. For about_data. */
   peek(name: string): LocalTable | undefined {

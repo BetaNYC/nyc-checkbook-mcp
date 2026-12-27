@@ -32,7 +32,7 @@ import {
   type Criteria,
   type DataDomain,
 } from "./checkbook.js";
-import { BETANYC_INPUT_SCHEMAS, betanycTools, SPENDING_COPY_SOURCE } from "./betanyc.js";
+import { BETANYC_INPUT_SCHEMAS, betanycTools, COPY_SOURCES, SPENDING_COPY_SOURCE } from "./betanyc.js";
 import {
   aboutCopy,
   BadFilterError,
@@ -46,7 +46,12 @@ import {
   type LocalSpending,
   type SumGroup,
 } from "./local-spending.js";
-import type { LocalTable } from "./local-store.js";
+import type { LocalRow, LocalStore, LocalTable } from "./local-store.js";
+import { aboutTable, copyGroups, copyPage, type CopyTable } from "./local-tables.js";
+import {
+  CITY_CONTRACTS, CITY_PENDING, CITY_RECORDS, cityGroupMeasures, cityListing, cityMeasures, cityOnly, CONTRACT_TABLES, countsOf, kindsIn, NYCEDC_COLUMNS, NYCEDC_CONTRACTS,
+  NYCHA_COLUMNS, NYCHA_CONTRACTS, NYCHA_MEASURES, NYCHA_RECORDS, ordersUnder, SUBS_PER_CONTRACT, subsOf, vendorCriteria, type CityRecords, type NychaRecords,
+} from "./local-contracts.js";
 import { errorSummary, officialKind, parseDataSources, provenance, readOnlyAnnotations, toolError, type ToolAnnotations } from "./betanyc-tools.js";
 import { readFileSync } from "node:fs";
 
@@ -73,8 +78,9 @@ const API_CHANGES =
   "converted from XML to JSON; asks for fewer fields than the API offers; spaces trimmed from the ends of values; rows not dropped or reordered";
 const SMART_SEARCH_CHANGES =
   "fields picked out of the web page's text; results with no readable fields left out; only the first line of a value kept; a field name seen twice keeps its last value; total_results is this server's own count when the page shows no total";
-/** The copy an answer came from: its date, and how many downloads it was joined from. */
-export type AnswerCopy = Pick<LocalTable, "dataDate" | "downloads">;
+/** The copy an answer came from: its date, how many downloads it was joined from and, for a table
+ * other than spending, which one it is. */
+export type AnswerCopy = Pick<LocalTable, "dataDate" | "downloads"> & { def?: Pick<CopyTable, "source" | "changes"> };
 const spendingCopyChanges = ({ downloads: n }: AnswerCopy) =>
   `${n === 1 ? "made a smaller file from a Checkbook NYC download" : `joined ${n === 2 ? "two" : n} Checkbook NYC downloads into one file`}; added agency codes; left some fields out; sorted the records; no amounts changed`;
 const spendingSumChanges = ({ downloads: n }: AnswerCopy) =>
@@ -95,9 +101,10 @@ const CHANGES_BY_SOURCE: Record<string, string> = {
  * about_data says BetaNYC modified gets the same answer here: "BetaNYC modified this data: …
  * Official record: …" (module 1.5.2's changedByBetanyc), never a bare "Source: …". */
 export function answerProvenance(tool: string, now: Date = new Date(), copy?: AnswerCopy) {
-  // The local copy is its own source: an answer from it gives the copy's date, not "live" (#32).
+  // A local copy is its own source: an answer from it gives the copy's date, not "live" (#32).
+  const copyId = copy && (copy.def?.source ?? SPENDING_COPY_SOURCE);
   const s = DATA_SOURCES?.sources.find(
-    (x) => x.valid && x.tools.includes(tool) && (x.id === SPENDING_COPY_SOURCE) === (copy !== undefined)
+    (x) => x.valid && x.tools.includes(tool) && (copyId ? x.id === copyId : !(COPY_SOURCES as readonly string[]).includes(x.id ?? ""))
   );
   if (!s?.source_name || !s.publisher?.name || !s.source_url) {
     throw new Error(`DATA-SOURCES.json has no usable source for ${tool}`);
@@ -105,7 +112,9 @@ export function answerProvenance(tool: string, now: Date = new Date(), copy?: An
   const kind = officialKind(s.official === true, s.changes?.changed === true, s.changes?.steps ?? []);
   let changedByBetanyc: { kind: Exclude<typeof kind, "published-as-is">; detail: string } | undefined;
   if (kind !== "published-as-is") {
-    const detail = copy ? (tool === "sum_spending" ? spendingSumChanges : spendingCopyChanges)(copy) : CHANGES_BY_SOURCE[s.id ?? ""];
+    const detail = copy
+      ? copy.def?.changes ?? (tool === "sum_spending" ? spendingSumChanges : spendingCopyChanges)(copy)
+      : CHANGES_BY_SOURCE[s.id ?? ""];
     if (!detail) throw new Error(`No one-line description of BetaNYC's changes for source ${s.id}`);
     changedByBetanyc = { kind, detail };
   }
@@ -428,6 +437,276 @@ async function spendingSum(
   );
 }
 
+// ─── Contracts: BetaNYC's local copies, or the live API (#77) ────────────────
+
+/** What to say when a copy cannot answer now, for a table other than spending. */
+const COPY_PROBLEMS = (what: string): Partial<Record<LocalStoreError["problem"], string>> => ({
+  starting: `This server is still checking its copy of ${what}. Nothing is wrong with your question. Try again in a minute.`,
+  busy: "This server is busy: too many questions at once. Nothing is wrong with your question. Try again in a minute.",
+  "too-big": "That question is too big for this server's memory limit. Make it smaller: add a filter, or ask for a smaller page.",
+  "too-slow": "That question took too long, so it was stopped. Make it smaller: add a filter, or ask for a smaller page.",
+});
+
+/**
+ * An answer from a copy, or from the live API when there is no copy, the caller asked for live, or
+ * the copy cannot answer (then the answer says so). `copyOnly` names the inputs the API has nothing
+ * like: with one of those, the caller is told what to do instead, and nothing is sent.
+ */
+async function copyOrLive(
+  local: LocalSpending | undefined,
+  def: CopyTable,
+  input: { live?: boolean; page_size?: number },
+  copyOnly: string[],
+  signal: AbortSignal,
+  fromCopy: (store: LocalStore) => Promise<CallToolResult | undefined>,
+  live: (note?: Record<string, unknown>) => Promise<CallToolResult>
+): Promise<CallToolResult> {
+  if (!local) return live();
+  const [one, only] = [copyOnly.length === 1, copyOnly.join(" and ")];
+  if (input.live) {
+    if (copyOnly.length) throw new GuidanceError(`${only} ${one ? "works" : "work"} only with BetaNYC's copy: Checkbook NYC's API has nothing like ${one ? "it" : "them"}. Leave out live=true, or leave out ${only}.`);
+    return live();
+  }
+  let why: string;
+  try {
+    if ((input.page_size ?? 0) > LOCAL_PAGE_MAX) {
+      await local.store.table(def.spec.name, signal); // no usable copy: the live API takes this page size
+      throw new GuidanceError(
+        `page_size can be at most ${LOCAL_PAGE_MAX.toLocaleString("en-US")} from BetaNYC's copy. Use page_size=${LOCAL_PAGE_MAX} and page through, or send live=true for Checkbook NYC's live API (up to 20,000).`
+      );
+    }
+    const answer = await fromCopy(local.store);
+    if (answer) return answer;
+    why = `BetaNYC's copy has no such contract`;
+  } catch (err) {
+    if (signal.aborted) throw new LocalStoreError("canceled", "the question was canceled"); // nothing is sent
+    if (err instanceof NotInCopyError) {
+      if (copyOnly.length) throw new GuidanceError(`${err.message}. ${err.advice}`);
+      why = err.message;
+    } else if (err instanceof LocalStoreError && err.problem === "unavailable") {
+      why = `BetaNYC's copy of ${def.title} is not available on this server right now`;
+      if (copyOnly.length) throw new GuidanceError(`${why}, and Checkbook NYC's API has nothing like ${only}. Try again in a few minutes, or leave out ${only}.`);
+    } else {
+      const say = err instanceof LocalStoreError ? COPY_PROBLEMS(def.title)[err.problem] : undefined;
+      throw say ? new GuidanceError(say) : err;
+    }
+  }
+  return live({ answered_by: `Checkbook NYC's live API: ${why}.` });
+}
+
+/** The fields every listing from a copy has. */
+const pageFields = (total: number, page: number, page_size: number, returned: number) => ({
+  total_records: total,
+  page,
+  page_size,
+  has_more: total > page * page_size,
+  showing: showing(total, page, page_size, returned, LOCAL_PAGE_MAX),
+});
+const groupFields = (by: string, total: number, page: number, page_size: number, groups: LocalRow[]) => ({
+  group_by: by,
+  total_groups: total,
+  page,
+  page_size,
+  has_more: total > page * page_size,
+  showing: total === 0 ? "No records match." : showing(total, page, page_size, groups.length, LOCAL_PAGE_MAX).replace("records", "groups"),
+  groups: groups.map(({ group, ...rest }) => ({ [by]: group, ...Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, typeof v === "string" && /^\d+$/.test(v) ? Number(v) : v])) })),
+});
+
+const CITY_YEAR_NOTE =
+  "Checkbook NYC's all-years file has no year column. Here fiscal_year is BetaNYC's own reading: contracts registered between July 1 and June 30 of that year. Checkbook NYC's own list for a year also has other versions of contracts, so its count differs; send live=true for it.";
+const MASTER_NOTE =
+  "Never add master agreements to the rest: a master agreement's amount is a ceiling, and what was spent on it is what was spent on the orders under it. For money paid, use sum_spending.";
+const NAME_NOTE = "A name match does not prove that two records are the same company or group.";
+const SUB_NOTE =
+  "Sub-vendor amounts are part of the prime contract, so never add them to it. Sub-vendor records include ones the agency rejected or canceled: see sub_contract_status, or group_by it.";
+const DELIVERY_NOTE = "Delivery orders are orders under a master agreement. In this file they have no amount and no dates, only what was spent.";
+
+/** One contract's sub-vendor records, without what its own record already says. */
+function subVendors(rows: readonly LocalRow[]): Record<string, unknown> {
+  if (!rows.length) return {};
+  const own = ["of_contract", "of_total", "prime_contract_id", "prime_vendor", "prime_contracting_agency", "prime_contract_purpose"];
+  return { sub_vendor_records: Number(rows[0].of_total), sub_vendors: rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !own.includes(k)))) };
+}
+
+interface CityInput extends ContractsSearchInput {
+  vendor_match?: "contains" | "exact";
+  records?: CityRecords;
+  parent_contract_id?: string;
+  group_by?: string;
+  live?: boolean;
+  page: number;
+  page_size: number;
+}
+
+/** search_contracts from the copy. Undefined when a contract asked for by its number is not there. */
+async function cityFromCopy(store: LocalStore, input: CityInput, signal: AbortSignal): Promise<CallToolResult | undefined> {
+  const pending = input.status === "pending";
+  const def = pending ? CITY_PENDING : CITY_CONTRACTS;
+  if (pending && input.records && input.records !== "contracts") throw new GuidanceError(`Pending contracts have no ${input.records.replace("_", " ")}. Leave out records.`);
+  // A contract number says what kind it is, so it is found whatever `records` and `category` are.
+  const byId = input.contract_id !== undefined && input.contract_id !== "" && !input.records;
+  const records: CityRecords = byId && input.contract_id!.startsWith("DO") ? "delivery_orders" : input.records ?? "contracts";
+  const category = byId && input.contract_id!.startsWith("RCT") ? "revenue" : input.category;
+  const only = cityOnly(records, category);
+  const criteria = [
+    ...contractsCriteria(input).filter((c) => c.name !== "status" && c.name !== "category"),
+    ...vendorCriteria(input),
+    ...valueCriteria({ parent_contract_id: input.parent_contract_id }, { parent_contract_id: "parent_contract_id" }),
+  ];
+  const { page, page_size: pageSize } = input;
+  const base = { criteria, only, page, pageSize, measures: cityMeasures(pending), kind: "kind" };
+  const by = input.group_by;
+  if (by && !Object.hasOwn(def.groups, by)) throw new GuidanceError(`Pending contracts can be grouped by ${Object.keys(def.groups).join(", ")}.`);
+  const listing = cityListing(records, category, pending);
+  const withSubs = !by && !pending && input.include_sub_vendors === true && records === "contracts" && category !== "revenue";
+  const found = by
+    ? { ...(await copyGroups(store, def, { ...base, by, ...cityGroupMeasures(records, pending) }, signal)), records: [] as LocalRow[], more: [] as LocalRow[][] }
+    : { ...(await copyPage(store, def, { ...base, columns: listing.columns, order: listing.order, ...(withSubs ? { more: (ids) => [subsOf(ids, SUBS_PER_CONTRACT)] } : {}) }, signal)), groups: [], total: 0 };
+  const { total, matching, others } = countsOf(found.counts, kindsIn(only));
+  if (byId && total === 0) return undefined;
+  const kinds = new Set(found.counts.map((r) => r.kind));
+  const subsFor = (id: unknown) => found.more[0].filter((r) => r.of_contract === id);
+  return textResult(
+    "search_contracts",
+    {
+      answered_by: aboutTable(def, found.table, ASK_LIVE),
+      counts: matching,
+      ...(others.length ? { also_match_but_not_counted: others } : {}),
+      notes: [
+        ...(input.fiscal_year || by === "fiscal_year" ? [CITY_YEAR_NOTE] : []),
+        ...(records === "contracts" && kinds.has("master") ? [MASTER_NOTE] : []),
+        ...(records === "sub_vendors" || withSubs ? [SUB_NOTE] : []),
+        ...(records === "delivery_orders" ? [DELIVERY_NOTE] : []),
+        ...(others.length ? [`To see the others, call again with records="delivery_orders" or "sub_vendors", or another category.`] : []),
+        ...(input.vendor_name || by === "vendor" || by === "prime_vendor" ? [NAME_NOTE] : []),
+      ],
+      ...(by
+        ? groupFields(by, found.total, page, pageSize, found.groups)
+        : {
+            ...pageFields(total, page, pageSize, found.records.length),
+            order: listing.says,
+            records: withSubs ? found.records.map((r) => ({ ...r, ...subVendors(subsFor(r.prime_contract_id)) })) : found.records,
+          }),
+    },
+    { ...found.table, def }
+  );
+}
+
+/** Most sub-vendor records get_contract lists. */
+const SUBS_IN_ONE_CONTRACT = 50;
+
+/** get_contract from the copy. Undefined when it is not there. */
+async function oneFromCopy(store: LocalStore, contract_id: string, pending: boolean, signal: AbortSignal): Promise<CallToolResult | undefined> {
+  const def = pending ? CITY_PENDING : CITY_CONTRACTS;
+  const kind: CityRecords = contract_id.startsWith("DO") ? "delivery_orders" : "contracts";
+  const category = contract_id.startsWith("RCT") ? "revenue" : "expense";
+  const only = pending ? cityOnly("contracts", "all") : cityOnly(kind, category);
+  const listing = cityListing(kind, category, pending);
+  const { table, counts, records, more } = await copyPage(
+    store,
+    def,
+    {
+      criteria: [{ name: "contract_id", type: "value", value: contract_id }],
+      only, page: 1, pageSize: GET_CONTRACT_MAX, measures: cityMeasures(pending), kind: "kind", columns: listing.columns, order: listing.order,
+      ...(pending ? {} : { more: (ids) => [subsOf(ids, SUBS_IN_ONE_CONTRACT), ordersUnder(ids)] }),
+    },
+    signal
+  );
+  if (records.length === 0) return undefined;
+  const [subs = [], orders = []] = more;
+  return textResult(
+    "get_contract",
+    {
+      contract_id,
+      answered_by: aboutTable(def, table, "For newer versions, call search_contracts with this contract_id and live=true."),
+      total_records: countsOf(counts, kindsIn(only)).total,
+      showing: showing(records.length, 1, GET_CONTRACT_MAX, records.length),
+      records,
+      ...(subs.length
+        ? {
+            ...subVendors(subs),
+            sub_vendors_note: `${SUB_NOTE}${Number(subs[0].of_total) > subs.length ? ` The ${subs.length} largest are listed; for all, use search_contracts with this contract_id and records="sub_vendors".` : ""}`,
+          }
+        : {}),
+      ...(orders.length
+        ? {
+            orders_under_it: countsOf(orders, ["order", "delivery_order"]).matching,
+            orders_note: `This is a master agreement. To list the orders under it: search_contracts with parent_contract_id="${contract_id}", and records="delivery_orders" for delivery orders.`,
+          }
+        : {}),
+    },
+    { ...table, def }
+  );
+}
+
+const NYCHA_YEAR_NOTE =
+  "Checkbook NYC's all-years file has no year column. Here fiscal_year is BetaNYC's own reading: the calendar year (NYCHA's fiscal year) in which the record was approved or, with no approval date, started. Send live=true for Checkbook NYC's own list, which can differ.";
+const NYCEDC_YEAR_NOTE =
+  "Checkbook NYC's all-years file has no year column. Here fiscal_year is BetaNYC's own reading: contracts that start between July 1 and June 30 of that year. Send live=true for Checkbook NYC's own list, which can differ.";
+
+type EntityInput = { vendor_name?: string; vendor_match?: "contains" | "exact"; fiscal_year?: string; group_by?: string; page: number; page_size: number };
+
+async function nychaFromCopy(store: LocalStore, input: EntityInput & { records?: NychaRecords }, criteria: Criteria[], signal: AbortSignal): Promise<CallToolResult> {
+  const def = NYCHA_CONTRACTS;
+  const records = input.records ?? "contracts";
+  const { page, page_size: pageSize, group_by: by } = input;
+  const base = { criteria: [...criteria.filter((c) => c.name !== "vendor_name"), ...vendorCriteria(input)], only: NYCHA_RECORDS[records], page, pageSize, measures: NYCHA_MEASURES, kind: "kind" };
+  const found = by
+    ? await copyGroups(store, def, { ...base, by, groupMeasures: `count(*) as ${records}, ${NYCHA_MEASURES}`, largest: "current_amount::decimal(38,2) desc" }, signal)
+    : await copyPage(store, def, { ...base, columns: NYCHA_COLUMNS[records], order: "coalesce(t.approved_date, t.start_date) desc nulls last, t.current_amount desc" }, signal);
+  const { total, matching, others } = countsOf(found.counts, kindsIn(base.only));
+  return textResult(
+    "search_nycha_contracts",
+    {
+      answered_by: aboutTable(def, found.table, ASK_LIVE),
+      counts: matching,
+      ...(others.length ? { also_match_but_not_counted: others } : {}),
+      notes: [
+        ...(input.fiscal_year || by === "fiscal_year" ? [NYCHA_YEAR_NOTE] : []),
+        ...(others.length ? [`Each kind repeats the same money. To see another, call again with records="contracts", "releases" or "lines".`] : []),
+        ...(input.vendor_name || by === "vendor" ? [NAME_NOTE] : []),
+      ],
+      ...("groups" in found && by
+        ? groupFields(by, found.total, page, pageSize, found.groups)
+        : "records" in found
+          ? { ...pageFields(total, page, pageSize, found.records.length), order: "newest first", records: found.records }
+          : {}),
+    },
+    { ...found.table, def }
+  );
+}
+
+async function nycedcFromCopy(store: LocalStore, input: EntityInput, criteria: Criteria[], signal: AbortSignal): Promise<CallToolResult> {
+  const def = NYCEDC_CONTRACTS;
+  const { page, page_size: pageSize, group_by: by } = input;
+  const count = "count(distinct contract_id) as contracts";
+  const base = {
+    criteria: [...criteria.filter((c) => !["status", "category", "prime_vendor"].includes(c.name)), ...vendorCriteria(input, "prime_vendor")],
+    only: "true", page, pageSize, measures: count, kind: "'line'",
+  };
+  const found = by
+    ? await copyGroups(store, def, { ...base, by, groupMeasures: `${count}, count(*) as lines`, largest: "contracts desc, lines desc" }, signal)
+    : await copyPage(store, def, { ...base, columns: NYCEDC_COLUMNS, order: "t.start_date desc, t.contract_id" }, signal);
+  const [all] = found.counts;
+  return textResult(
+    "search_nycedc_contracts",
+    {
+      answered_by: aboutTable(def, found.table, ASK_LIVE),
+      counts: { contracts: Number(all?.contracts ?? 0), commodity_lines: Number(all?.n ?? 0) },
+      notes: [...(input.fiscal_year || by === "fiscal_year" ? [NYCEDC_YEAR_NOTE] : []), ...(input.vendor_name || by === "vendor" ? [NAME_NOTE] : [])],
+      ...("groups" in found && by
+        ? groupFields(by, found.total, page, pageSize, found.groups)
+        : "records" in found
+          ? { ...pageFields(Number(all?.n ?? 0), page, pageSize, found.records.length), order: "newest start date first", records: found.records }
+          : {}),
+    },
+    { ...found.table, def }
+  );
+}
+
+/** The inputs a caller used that only a copy can answer. */
+const usedCopyOnly = (input: Record<string, unknown>, names: string[]) => names.filter((n) => input[n] !== undefined && input[n] !== "");
+
 // ─── Shared schema fragments ─────────────────────────────────────────────────
 
 // Bounded, not clamped. #19 established that this server rejects bad input rather
@@ -471,8 +750,35 @@ const agencyCodeSchema = z.string().optional().describe(AGENCY_CODE);
 export const SPENDING_CATEGORY_CODES = ["cc", "c", "p", "o", "ta"] as const;
 
 const liveSchema = z.boolean().optional().describe("true: ask Checkbook NYC's live API, not BetaNYC's copy");
+/** Said on the contracts tools when the server has a copy of them. */
+const CONTRACTS_COPY_TIP =
+  "Answers come from BetaNYC's copy, one record per contract, with counts and totals; group_by gives the largest vendors, agencies and so on. " +
+  "vendor_code, or live=true, asks Checkbook NYC's live API. With the live API: ";
+const ENTITY_COPY_TIP = "Answers come from BetaNYC's copy, with counts; group_by gives the largest vendors and so on. Codes the copy lacks, or live=true, ask Checkbook NYC's live API. ";
 /** Said on search_spending when the server has a local copy. */
 const COPY_TIP = `Answers come from BetaNYC's copy (page_size up to ${LOCAL_PAGE_MAX}) unless live=true.`;
+
+// Inputs a contracts tool has only where there is a copy.
+const vendorMatchSchema = z.enum(["contains", "exact"]).optional().describe("How vendor_name matches, in any case: part of the name (default) or the whole name");
+const groupBySchema = <K extends string>(names: readonly K[]) =>
+  z.enum(names as unknown as [K, ...K[]]).optional().describe("Count and add up by this instead of listing records; page_size is then how many groups");
+const cityCopyShape = {
+  vendor_match: vendorMatchSchema,
+  records: z.enum(Object.keys(CITY_RECORDS) as [CityRecords, ...CityRecords[]]).optional()
+    .describe("What to list and count: contracts (default), delivery_orders (small orders under master agreements, 5.6 million), or sub_vendors (one per subcontract; vendor, M/WBE, amount and date filters are then the sub-vendor's)"),
+  parent_contract_id: z.string().optional().describe("Master agreement ID: the orders under it"),
+  group_by: groupBySchema(Object.keys(CITY_CONTRACTS.groups)),
+  live: liveSchema,
+};
+const nychaCopyShape = {
+  vendor_match: vendorMatchSchema,
+  records: z.enum(Object.keys(NYCHA_RECORDS) as [NychaRecords, ...NychaRecords[]]).optional().describe("What to list and count: contracts (default), releases (orders under a contract) or lines (items)"),
+  group_by: groupBySchema(Object.keys(NYCHA_CONTRACTS.groups)),
+  live: liveSchema,
+};
+const nycedcCopyShape = { vendor_match: vendorMatchSchema, group_by: groupBySchema(Object.keys(NYCEDC_CONTRACTS.groups)), live: liveSchema };
+/** For a tool that takes `shape` only where there is a copy: typed as always there, and optional. */
+const ifCopy = <S extends z.ZodRawShape>(local: unknown, shape: S): S => (local ? shape : {}) as S;
 
 /** The filters search_spending and sum_spending share. */
 const spendingFilters = {
@@ -1021,10 +1327,12 @@ async function parseArgs(tool: Tool, args: unknown): Promise<unknown> {
  * BetaNYC's other servers, so a change for all tools has one place to go. The words of its errors
  * are the ones the SDK's McpServer used before (test/wire.test.mjs compares them byte for byte).
  */
-export function registerTools(server: Server, local: LocalSpending | undefined = localSpendingFromEnv()): void {
+export function registerTools(server: Server, local: LocalSpending | undefined = localCopiesFromEnv()): void {
+  const names = new Set(local?.store.names);
+  const copies = [[SPENDING_COPY_SOURCE, "spending"], ...CONTRACT_TABLES.map((t) => [t.source, t.spec.name])].filter(([, name]) => names.has(name));
   const shared = betanycTools({
     smartSearch: smartSearchEnabled(),
-    ...(local ? { spendingCopyDate: () => local.store.peek("spending")?.dataDate ?? null } : {}),
+    ...(local ? { copyDates: Object.fromEntries(copies.map(([id, name]) => [id, () => local.store.peek(name)?.dataDate ?? null])) } : {}),
   });
   const tools: Tool[] = [
     ...checkbookTools(local),
@@ -1067,17 +1375,22 @@ export function registerTools(server: Server, local: LocalSpending | undefined =
     }
   });
 
-  // Check the file now, so the first question does not wait for it. Problems go to stderr, and
+  // Check the files now, so the first question does not wait for it. Problems go to stderr, and
   // the questions then go to the live API.
-  local?.store.table("spending").catch(() => undefined);
+  for (const name of names) local?.store.table(name).catch(() => undefined);
 }
+
+/** Every local copy this server knows, from the folder CHECKBOOK_LOCAL_DATA_DIR names. */
+export const localCopiesFromEnv = (env: NodeJS.ProcessEnv = process.env) => localSpendingFromEnv(env, CONTRACT_TABLES.map((t) => t.spec));
 
 // Every Checkbook tool only reads, and calls the live Checkbook NYC API, so each one is
 // readOnlyHint: true, openWorldHint: true (#50). smart_search too: when it is turned on, it
 // calls the checkbooknyc.com website. test/annotations.test.mjs fails on a tool without them.
 function checkbookTools(local: LocalSpending | undefined): Tool[] {
   // `live` is a parameter only where there is a copy to choose against; elsewhere every answer is live.
-  const liveShape = (local ? { live: liveSchema } : {}) as { live: typeof liveSchema };
+  const liveShape = ifCopy(local, { live: liveSchema });
+  // A store made for spending alone has no contracts copy.
+  const contracts = local?.store.names.includes(CITY_CONTRACTS.spec.name) ? local : undefined;
   return [
     defineTool(
       "smart_search",
@@ -1132,7 +1445,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
         description:
           "Search NYC registered and pending contracts with structured filters. " +
           "Filter by agency, vendor_code, contract ID, date range, amount range, industry, MWBE category, and more. " +
-          "No vendor-name filter (vendor_code only). " + VENDOR_NAME_TIP + " " +
+          (contracts ? CONTRACTS_COPY_TIP : "No vendor-name filter (vendor_code only). " + VENDOR_NAME_TIP + " ") +
           "KNOWN API LIMITATION: registered revenue contracts (category 'revenue') with fiscal_year return no rows " +
           "from Checkbook NYC (a match count, no records), so the tool refuses that combination without sending a request; omit fiscal_year and filter by dates instead.",
         inputSchema: strictSchema({
@@ -1157,7 +1470,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             .string()
             .optional()
             .describe(
-              "NOT SUPPORTED: no vendor-name filter. Use vendor_code. " + VENDOR_NAME_TIP
+              contracts ? `Vendor name, or part of it. ${RESELLER_TIP}` : "NOT SUPPORTED: no vendor-name filter. Use vendor_code. " + VENDOR_NAME_TIP
             ),
           vendor_code: z.string().optional().describe("Vendor identification code (the only vendor filter for contracts)"),
           contract_id: z
@@ -1253,10 +1566,18 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             ),
           page: pageSchema,
           page_size: pageSizeSchema,
-        }, { vendor: VENDOR_ALIAS_HINT }),
+          ...ifCopy(contracts, cityCopyShape),
+        }, { vendor: contracts ? "'vendor' is not a parameter of search_contracts: use 'vendor_name'." : VENDOR_ALIAS_HINT }),
       },
-      async (input) =>
-        guard(() => {
+      async (input, { signal }) =>
+        guard(() => copyOrLive(
+          contracts,
+          input.status === "pending" ? CITY_PENDING : CITY_CONTRACTS,
+          input,
+          usedCopyOnly(input, ["vendor_name", "records", "parent_contract_id", "group_by"]),
+          signal,
+          (store) => cityFromCopy(store, input, signal),
+          async (note) => {
           if (input.vendor_name) {
             throw new GuidanceError(VENDOR_NAME_UNSUPPORTED_MESSAGE);
           }
@@ -1272,9 +1593,11 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             criteria,
             input.page,
             input.page_size,
-            input.status === "registered" && sendsFiscalYear(criteria) ? { note: FISCAL_YEAR_AMOUNTS_NOTE } : undefined
+            { ...note, ...(input.status === "registered" && sendsFiscalYear(criteria) ? { note: FISCAL_YEAR_AMOUNTS_NOTE } : {}) },
+            contracts && signal
           );
-        })
+          }
+        ))
     ),
 
     defineTool(
@@ -1299,10 +1622,18 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             .optional()
             .default("expense")
             .describe("Contract category (default: expense)"),
+          ...ifCopy(contracts, { live: liveSchema }),
         }),
       },
-      async ({ contract_id, status, category }) =>
-        guard(async () => {
+      async ({ contract_id, status, category, live }, { signal }) =>
+        guard(() => copyOrLive(
+          contracts,
+          status === "pending" ? CITY_PENDING : CITY_CONTRACTS,
+          { live },
+          [],
+          signal,
+          (store) => oneFromCopy(store, contract_id, status === "pending", signal),
+          async (note) => {
           const criteria: Criteria[] = [
             { name: "status", type: "value", value: status },
             { name: "category", type: "value", value: category },
@@ -1316,13 +1647,14 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             // Per (status, category), as search_contracts does (#42). Sending the
             // expense list for category=revenue failed every revenue lookup.
             response_columns: contractsColumns(criteria),
-          });
+          }, contracts && signal);
           // No `error` field: an upstream failure throws (issue #21) and is
           // surfaced by guard(), so `records` is only ever a genuine result set.
           // Up to GET_CONTRACT_MAX rows (one per version or line), with the count, so a
           // contract with more is never cut off silently (#54).
           return textResult("get_contract", {
             contract_id,
+            ...note,
             total_records: result.total_records,
             showing:
               result.total_records > result.records.length
@@ -1331,7 +1663,8 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
                 : showing(result.total_records, 1, GET_CONTRACT_MAX, result.records.length),
             records: result.records,
           });
-        })
+          }
+        ))
     ),
 
     defineTool(
@@ -1554,7 +1887,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           "These are separate from citywide contracts and cover economic-development-corporation and " +
           "other-government-entity agreements. Registered expense contracts only. Filter by fiscal year, " +
           "vendor, entity contract number, OGE agency code, award method, expense category, budget name, " +
-          "commodity line, amount, and date ranges.",
+          "commodity line, amount, and date ranges." + (contracts ? ` ${ENTITY_COPY_TIP.trim()}` : ""),
         inputSchema: strictSchema({
           fiscal_year: fiscalYearSchema,
           vendor_name: z
@@ -1586,18 +1919,14 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           end_date_to: z.string().optional().describe("End date range end (YYYY-MM-DD)"),
           page: pageSchema,
           page_size: pageSizeSchema,
+          ...ifCopy(contracts, nycedcCopyShape),
         }),
       },
-      async (input) =>
+      async (input, { signal }) =>
         guard(() => {
           const criteria = nycedcContractsCriteria(input);
-          return runSearch(
-            "search_nycedc_contracts",
-            "Contracts_OGE",
-            nycedcContractsColumns(criteria),
-            criteria,
-            input.page,
-            input.page_size
+          return copyOrLive(contracts, NYCEDC_CONTRACTS, input, usedCopyOnly(input, ["vendor_match", "group_by"]), signal, (store) => nycedcFromCopy(store, input, criteria, signal), (note) =>
+            runSearch("search_nycedc_contracts", "Contracts_OGE", nycedcContractsColumns(criteria), criteria, input.page, input.page_size, note, contracts && signal)
           );
         })
     ),
@@ -1611,8 +1940,11 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           "These are separate from citywide contracts and are reported at release / line-item granularity " +
           "(purchase-order releases, funding source, program/project). Filter by fiscal year, vendor, " +
           "purchase-order type, responsibility center, contract type, industry, amount, and date ranges " +
-          "(including approved date). Results carry a year field only when you filter by fiscal_year; " +
-          "without fiscal_year they carry no year or fiscal-year field. " + NYCHA_TOO_BROAD_RULE + " " +
+          "(including approved date). " +
+          (contracts
+            ? ENTITY_COPY_TIP
+            : "Results carry a year field only when you filter by fiscal_year; " +
+              "without fiscal_year they carry no year or fiscal-year field. " + NYCHA_TOO_BROAD_RULE + " ") +
           "start_date, end_date, and approved_date are per record.",
         inputSchema: strictSchema({
           fiscal_year: fiscalYearSchema,
@@ -1646,20 +1978,16 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             .describe("Release approved date range end (YYYY-MM-DD)"),
           page: pageSchema,
           page_size: pageSizeSchema,
+          ...ifCopy(contracts, nychaCopyShape),
         }),
       },
-      async (input) =>
+      async (input, { signal }) =>
         guard(() => {
           const criteria = nychaContractsCriteria(input);
-          if (nychaTooBroad(criteria)) throw new GuidanceError(NYCHA_TOO_BROAD_MESSAGE);
-          return runSearch(
-            "search_nycha_contracts",
-            "Contracts_NYCHA",
-            nychaContractsColumns(criteria),
-            criteria,
-            input.page,
-            input.page_size
-          );
+          return copyOrLive(contracts, NYCHA_CONTRACTS, input, usedCopyOnly(input, ["vendor_match", "records", "group_by"]), signal, (store) => nychaFromCopy(store, input, criteria, signal), async (note) => {
+            if (nychaTooBroad(criteria)) throw new GuidanceError(NYCHA_TOO_BROAD_MESSAGE);
+            return runSearch("search_nycha_contracts", "Contracts_NYCHA", nychaContractsColumns(criteria), criteria, input.page, input.page_size, note, contracts && signal);
+          });
         })
     ),
   ];

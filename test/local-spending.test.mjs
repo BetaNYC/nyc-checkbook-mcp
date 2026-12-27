@@ -80,7 +80,7 @@ test("search_spending answers from the copy, with its date, source and link, and
     assert.match(r.json.answered_by, /BetaNYC's copy of Checkbook NYC spending, downloaded 2026-12-20/);
     assert.match(r.json.answered_by, /live=true/);
     assert.deepEqual(r.json.source, {
-      source: "Checkbook NYC spending data feed", publisher: "Office of the New York City Comptroller", source_url: "https://www.checkbooknyc.com/data-feeds",
+      source: "Checkbook NYC data feeds", publisher: "Office of the New York City Comptroller", source_url: "https://www.checkbooknyc.com/data-feeds",
       as_of: "2026-12-20", as_of_kind: "snapshot", retrieved_at: null, changed_by_betanyc: r.json.source.changed_by_betanyc,
     });
     assert.match(r.text, /BetaNYC modified this data: joined two Checkbook NYC downloads/);

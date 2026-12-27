@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { registerTools } from "./tools.js";
-import { REPO_URL, SERVER_INSTRUCTIONS, SERVER_NAME } from "./betanyc.js";
+import { localCopiesFromEnv, registerTools } from "./tools.js";
+import { REPO_URL, SERVER_NAME, serverInstructions } from "./betanyc.js";
 import { connectNotices } from "./betanyc-tools.js";
 import { VERSION } from "./version.js";
 
@@ -10,9 +10,10 @@ import { VERSION } from "./version.js";
 // server version, the User-Agent, and package.json can never drift (issue #22).
 // The instructions tell the AI app to call about_data for questions about where the data
 // comes from (betanyc-ai-workspace platform/system/about-data-standard.md § 3).
-const server = new Server({ name: SERVER_NAME, version: VERSION }, { instructions: SERVER_INSTRUCTIONS });
+const local = localCopiesFromEnv();
+const server = new Server({ name: SERVER_NAME, version: VERSION }, { instructions: serverInstructions(local !== undefined) });
 
-registerTools(server);
+registerTools(server, local);
 
 // Short notes from BetaNYC (#73): read in the background, never part of the data. BETANYC_NOTICES
 // turns them down or off; off makes no request. stdout is the protocol's, so this goes to stderr.

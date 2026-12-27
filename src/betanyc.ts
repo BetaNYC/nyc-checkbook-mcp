@@ -17,7 +17,7 @@
  *
  * WHATS-CHANGED.md, DATA-SOURCES.json and data.json ship in the npm package (package.json
  * `files`), one level above dist/. The tools read them locally; only the notes (#73) touch the network, in the background.
- * Every Checkbook API source is fetched live. The local spending copy (#32) gives its date by a hook. smart_search is off
+ * Every Checkbook API source is fetched live. The local copies (#32, #77) give their dates by hooks. smart_search is off
  * unless CHECKBOOK_ENABLE_SMART_SEARCH is set (#25); when it is off, about_data says its
  * source is not available on this server instead of "fetched when you ask" (added in module 1.3.6,
  * unavailableSources).
@@ -45,13 +45,28 @@ export const SMART_SEARCH_OFF_REASON = "smart search is off (CHECKBOOK_ENABLE_SM
 export const SPENDING_COPY_SOURCE = "spending-copy";
 export const SPENDING_COPY_OFF_REASON = "this server asks the live API for spending (CHECKBOOK_LOCAL_DATA_DIR is not set)";
 
+/** Why a copy other than spending is unavailable when no folder is set up. */
+export const COPIES_OFF_REASON = "this server asks the live API for this (CHECKBOOK_LOCAL_DATA_DIR is not set)";
+/** The DATA-SOURCES.json ids of every local copy: an answer from one gives the copy's date, not "live". */
+export const COPY_SOURCES = [SPENDING_COPY_SOURCE, "contracts-copy", "contracts-pending-copy", "nycedc-contracts-copy", "nycha-contracts-copy"] as const;
+
 /** Settings the shared tools depend on. */
 export interface BetanycToolsOptions {
   /** Whether smart_search is turned on (smartSearchEnabled()). */
   smartSearch: boolean;
-  /** Set when this server has a local spending copy: its date, or null while none is usable. */
-  spendingCopyDate?: () => string | null;
+  /** The local copies this server has, by their DATA-SOURCES.json id: each one's date, or null while
+   * none is usable. A copy not named here is off. */
+  copyDates?: Readonly<Record<string, () => string | null>>;
 }
+
+const VENDOR_GUIDE =
+  "Vendor names: the contracts API has no vendor-name filter, only vendor_code, and no name-to-code " +
+  "lookup. To find a vendor's contracts by name, call search_spending with payee_name, read the " +
+  "contract_id from those checks, then call get_contract or search_contracts with it. ";
+/** The same on a server with a copy of the contracts, which can be searched by name. */
+const VENDOR_GUIDE_COPY =
+  "Vendor names: search_contracts takes vendor_name when it answers from BetaNYC's copy. The same name on two " +
+  "records does not prove they are the same group. ";
 
 /** Text several tools share, said once here instead of in each description (#59). Each agency
  * code is one Checkbook NYC itself returned for it (#37; test/agency-codes.test.mjs). */
@@ -61,9 +76,8 @@ export const CHECKBOOK_GUIDE =
   "Agency codes are 3 digits, for example '858' for OTI/DoITT, '056' for NYPD, '040' for Education, " +
   "'841' for DOT, '846' for Parks, '057' for FDNY. To check a code, call search_budget with that " +
   "agency_code and page_size 1 and read the agency field. " +
-  "Vendor names: the contracts API has no vendor-name filter, only vendor_code, and no name-to-code " +
-  "lookup. To find a vendor's contracts by name, call search_spending with payee_name, read the " +
-  "contract_id from those checks, then call get_contract or search_contracts with it. Many contracts " +
+  VENDOR_GUIDE +
+  "Many contracts " +
   "are held by resellers, so a product or software name may not match the contract's own vendor. " +
   "Contract field names follow the API's own domain and are not normalized: registered expense and " +
   "all use prime_contract_* names (prime_contract_id, prime_contract_purpose, ...); registered " +
@@ -78,6 +92,10 @@ export const SERVER_INSTRUCTIONS =
   " " +
   BETANYC_INSTRUCTIONS;
 
+/** The instructions for a server, with or without a contracts copy. */
+export const serverInstructions = (contractsCopy: boolean): string =>
+  contractsCopy ? SERVER_INSTRUCTIONS.replace(VENDOR_GUIDE, VENDOR_GUIDE_COPY) : SERVER_INSTRUCTIONS;
+
 /** The shared tools for one server. Throws at startup if DATA-SOURCES.json does not describe
  * this server. */
 export function betanycTools(opts: BetanycToolsOptions) {
@@ -89,9 +107,11 @@ export function betanycTools(opts: BetanycToolsOptions) {
     dataSourcesPath: new URL("../DATA-SOURCES.json", import.meta.url),
     unavailableSources: {
       ...(opts.smartSearch ? {} : { [SMART_SEARCH_SOURCE]: SMART_SEARCH_OFF_REASON }),
-      ...(opts.spendingCopyDate ? {} : { [SPENDING_COPY_SOURCE]: SPENDING_COPY_OFF_REASON }),
+      ...Object.fromEntries(
+        COPY_SOURCES.filter((id) => !opts.copyDates?.[id]).map((id) => [id, id === SPENDING_COPY_SOURCE ? SPENDING_COPY_OFF_REASON : COPIES_OFF_REASON])
+      ),
     },
-    ...(opts.spendingCopyDate ? { freshness: { [SPENDING_COPY_SOURCE]: opts.spendingCopyDate } } : {}),
+    ...(opts.copyDates ? { freshness: { ...opts.copyDates } } : {}),
   });
 }
 

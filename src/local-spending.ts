@@ -8,6 +8,7 @@
  */
 import type { Criteria } from "./checkbook.js";
 import { LocalStore, LocalStoreError, type LocalQuery, type LocalRow, type LocalTable, type LocalTableSpec } from "./local-store.js";
+import { amount, BadFilterError, copyAgeDays, fiscalYearOf, LOCAL_OLD_AFTER_DAYS, NotInCopyError, realDate } from "./local-tables.js";
 
 export const SPENDING_TABLE: LocalTableSpec = {
   name: "spending",
@@ -42,8 +43,6 @@ export const SPENDING_TABLE: LocalTableSpec = {
 
 /** Most rows on one page from the local copy (the API's own limit is 20,000). */
 export const LOCAL_PAGE_MAX = 1_000;
-/** Days after which an answer says the copy is old. */
-export const LOCAL_OLD_AFTER_DAYS = 14;
 
 /** Checkbook NYC's spending category codes as the names in the file. */
 const SPENDING_CATEGORY_NAMES: Readonly<Record<string, string>> = {
@@ -67,30 +66,6 @@ export const SUM_GROUPS = {
   industry: { sql: "industry", byTime: false },
 } as const;
 export type SumGroup = keyof typeof SUM_GROUPS;
-
-/** A filter value that cannot be right on either side. The message says what to send. */
-export class BadFilterError extends Error {}
-/** A filter this copy has no answer for, though the live API may. */
-export class NotInCopyError extends Error {
-  /** `advice` is what to do instead when only the copy can answer. */
-  constructor(message: string, readonly advice = "Leave that filter out, or use search_spending to list the checks.") {
-    super(message);
-  }
-}
-
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-function realDate(s: string): string {
-  if (!DATE.test(s) || new Date(`${s}T00:00:00Z`).toJSON()?.slice(0, 10) !== s) {
-    throw new BadFilterError(`"${s.slice(0, 40)}" is not a real date. Write dates as YYYY-MM-DD, for example 2025-07-01.`);
-  }
-  return s;
-}
-function amount(s: string): string {
-  if (Math.abs(Number(s)) >= 1e13) throw new BadFilterError("amount_min and amount_max must be ordinary dollar amounts.");
-  // Not rounded: a rounded limit would let in checks outside the one asked for.
-  if (!/^-?\d+(\.\d{1,2})?$/.test(s)) throw new BadFilterError("amount_min and amount_max must be in whole cents, for example 100 or 99.95.");
-  return s;
-}
 
 /** What the copy has. A code or time it lacks goes to the live API, never to "no records". */
 export interface Known {
@@ -132,8 +107,6 @@ export function knownIn(table: LocalTable): Known {
   };
 }
 
-/** The City's fiscal year of a day or month: July 2024 is in fiscal year 2025. */
-const fiscalYearOf = (day: string) => Number(day.slice(0, 4)) + (Number(day.slice(5, 7)) >= 7 ? 1 : 0);
 const monthName = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 const OTHER_TIME = "Ask about a time the copy covers, or use search_spending to list the checks.";
 
@@ -338,11 +311,6 @@ export class LocalSpending {
   }
 }
 
-/** Whole days from the copy's date to now. */
-export function copyAgeDays(table: LocalTable, now: Date = new Date()): number {
-  return Math.floor((now.getTime() - Date.parse(`${table.dataDate}T00:00:00Z`)) / 86_400_000);
-}
-
 /** One or two plain sentences on what the copy is, how old, and how to ask the live API. */
 export function aboutCopy(table: LocalTable, live: string, now: Date = new Date()): string {
   const days = copyAgeDays(table, now);
@@ -351,14 +319,15 @@ export function aboutCopy(table: LocalTable, live: string, now: Date = new Date(
     : `From BetaNYC's copy of Checkbook NYC spending, downloaded ${table.dataDate}. It has ${covers(knownIn(table))}. Checks added since then are not in it. ${live}`;
 }
 
-/** The local spending copy named by CHECKBOOK_LOCAL_DATA_DIR, or undefined when that is not set. */
-export function localSpendingFromEnv(env: NodeJS.ProcessEnv = process.env): LocalSpending | undefined {
+/** The local copies in the folder CHECKBOOK_LOCAL_DATA_DIR names, or undefined when that is not set:
+ * spending, and in the same store, with the same engine and limits, the tables in `others`. */
+export function localSpendingFromEnv(env: NodeJS.ProcessEnv = process.env, others: readonly LocalTableSpec[] = []): LocalSpending | undefined {
   const dir = env.CHECKBOOK_LOCAL_DATA_DIR?.trim();
   if (!dir) return undefined;
   const threads = Number(env.CHECKBOOK_LOCAL_THREADS);
   const memory = env.CHECKBOOK_LOCAL_MEMORY?.trim();
   return new LocalSpending(
-    new LocalStore(dir, [SPENDING_TABLE], {
+    new LocalStore(dir, [SPENDING_TABLE, ...others], {
       limits: {
         ...(memory && /^\d+(MB|GB|MiB|GiB)$/i.test(memory) ? { memory } : {}),
         ...(Number.isInteger(threads) && threads >= 1 && threads <= 64 ? { threads } : {}),
@@ -367,4 +336,4 @@ export function localSpendingFromEnv(env: NodeJS.ProcessEnv = process.env): Loca
   );
 }
 
-export { LocalStoreError };
+export { BadFilterError, copyAgeDays, LOCAL_OLD_AFTER_DAYS, LocalStoreError, NotInCopyError };

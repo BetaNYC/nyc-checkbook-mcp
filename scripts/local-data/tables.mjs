@@ -1,0 +1,241 @@
+// What build-table.mjs knows about each Checkbook NYC download: its columns, how each value must be
+// written, and the columns of the file made from it. Names on the left of `select` are the
+// file's own; the SQL reads the download's text. The server's side is src/local-contracts.ts.
+import { readFileSync } from "node:fs";
+
+export const q = (s) => `'${s.replaceAll("'", "''")}'`;
+const CODES = JSON.parse(readFileSync(new URL("./contract-codes.json", import.meta.url), "utf8"));
+
+/** How a value must be written, blanks included where the download has them. */
+export const PATTERNS = {
+  money: "-?[0-9]+([.][0-9]{1,2})?",
+  "money or none": "-?|-?[0-9]+([.][0-9]{1,2})?",
+  day: "[0-9]{4}-[0-9]{2}-[0-9]{2}",
+  "day or none": "-?|[0-9]{4}-[0-9]{2}-[0-9]{2}",
+  "US day or none": "-?|[0-9]{2}/[0-9]{2}/[0-9]{4}",
+  whole: "[0-9]+",
+  "yes or no": "((Yes|No) ?)?",
+  "contract id": "(CTR|MAR|[A-Z]+1)[0-9]{3}[0-9A-Z*]*",
+  "any id": ".+",
+};
+
+/** Blank and "-" both mean the download has no value. */
+const text = (c) => `nullif(nullif("${c}", ''), '-')`;
+const day = (c) => `${text(c)}::date`;
+const usDay = (c) => `strptime(${text(c)}, '%m/%d/%Y')::date`;
+const money = (c) => `${text(c)}::decimal(18,2)`;
+const yes = (c) => `trim("${c}") = 'Yes'`;
+const names = (list) => ["", ...Object.values(CODES[list])];
+const code = (sql, list) => `case ${sql} ${Object.entries(CODES[list]).map(([k, name]) => `when ${q(name)} then ${q(k)}`).join(" ")} end`;
+/** The three digits of the agency are part of every citywide contract number. */
+const agencyCode = (c) => `regexp_extract("${c}", '^(CTR|MAR|[A-Z]+1)([0-9]{3})', 2)`;
+
+/** Kinds of citywide contract, from the document code. */
+const KINDS = { CT1: "contract", CTR: "contract", CTA1: "order", MA1: "master", MMA1: "master", MAR: "master", DO1: "delivery_order", RCT1: "revenue" };
+const kindOf = (c) => `case "${c}" ${Object.entries(KINDS).map(([k, v]) => `when ${q(k)} then ${q(v)}`).join(" ")} end`;
+/** One value for the prime contract's rows, another for the sub-vendor rows. */
+const bySub = (sub, prime) => `case when "Vendor Record Type" = 'Sub Vendor' then ${sub} else ${prime} end`;
+
+export const TABLES = {
+  contracts: {
+    columns: [
+      "Document Code", "Prime Contract ID", "Contract Class", "Contract Includes Sub Vendors", "Vendor Record Type", "Prime Vendor", "Prime Vendor M/WBE Category",
+      "Prime Contract Purpose", "Prime Contract Current Amount", "Prime Contract Original Amount", "Prime Vendor Spend to Date", "Prime Contract Start Date",
+      "Prime Contract End Date", "Prime Contract Registration Date", "Prime Contracting Agency", "Prime OCA Number", "Prime Contract Version", "Parent Contract ID",
+      "Prime Contract Type", "Prime Contract Award Method", "Prime Contract Expense Category", "Prime Contract Industry", "Prime Contract PIN", "Prime Contract APT PIN",
+      "% Covid Spending", "% Other Spending", "Prime Woman Owned Business", "Prime Emerging Business", "Sub Vendor", "Sub Vendor M/WBE Category", "Sub Contract Purpose",
+      "Subcontract Status", "Sub Contract Industry", "Sub Contract Current Amount", "Sub Contract Original Amount", "Sub Vendor Paid To Date", "Sub Contract Start Date",
+      "Sub Contract End Date", "Sub Contract Reference ID", "Sub Woman Owned Business", "Sub Emerging Business",
+    ],
+    checks: {
+      "Document Code": Object.keys(KINDS), "Prime Contract ID": "contract id", "Vendor Record Type": ["Prime Vendor", "Sub Vendor"], "Prime Contract Version": "whole",
+      "Prime Contract Current Amount": "money", "Prime Contract Original Amount": "money", "Prime Vendor Spend to Date": "money",
+      "Sub Contract Current Amount": "money", "Sub Contract Original Amount": "money", "Sub Vendor Paid To Date": "money",
+      "Prime Contract Start Date": "day or none", "Prime Contract End Date": "day or none", "Prime Contract Registration Date": "day or none",
+      "Sub Contract Start Date": "day or none", "Sub Contract End Date": "day or none",
+      "Prime Contract Type": names("contract_type"), "Prime Contract Award Method": names("award_method"), "Prime Contract Industry": names("industry"),
+      "Prime Vendor M/WBE Category": names("mwbe_category"), "Sub Vendor M/WBE Category": ["-", ...names("mwbe_category")], "Sub Contract Industry": ["-", ...names("industry")],
+      "Contract Includes Sub Vendors": ["", "-", "N/A", "Yes", "No", "Not Required", "Prior Year Exclusions", "No Data Entered"],
+      "Prime Woman Owned Business": "yes or no", "Prime Emerging Business": "yes or no", "Sub Woman Owned Business": "yes or no", "Sub Emerging Business": "yes or no",
+    },
+    select: {
+      kind: bySub("'sub_vendor'", kindOf("Document Code")),
+      contract_id: '"Prime Contract ID"',
+      agency: text("Prime Contracting Agency"),
+      agency_code: agencyCode("Prime Contract ID"),
+      vendor: bySub(text("Sub Vendor"), text("Prime Vendor")),
+      mwbe_category: bySub(text("Sub Vendor M/WBE Category"), text("Prime Vendor M/WBE Category")),
+      mwbe_category_code: code(bySub('"Sub Vendor M/WBE Category"', '"Prime Vendor M/WBE Category"'), "mwbe_category"),
+      purpose: bySub(text("Sub Contract Purpose"), text("Prime Contract Purpose")),
+      current_amount: bySub(money("Sub Contract Current Amount"), money("Prime Contract Current Amount")),
+      original_amount: bySub(money("Sub Contract Original Amount"), money("Prime Contract Original Amount")),
+      spent_to_date: bySub(money("Sub Vendor Paid To Date"), money("Prime Vendor Spend to Date")),
+      start_date: bySub(day("Sub Contract Start Date"), day("Prime Contract Start Date")),
+      end_date: bySub(day("Sub Contract End Date"), day("Prime Contract End Date")),
+      registration_date: day("Prime Contract Registration Date"),
+      version: '"Prime Contract Version"::integer',
+      parent_contract_id: text("Parent Contract ID"),
+      contract_type: text("Prime Contract Type"),
+      contract_type_code: code('"Prime Contract Type"', "contract_type"),
+      award_method: text("Prime Contract Award Method"),
+      award_method_code: code('"Prime Contract Award Method"', "award_method"),
+      expense_category: text("Prime Contract Expense Category"),
+      industry: bySub(text("Sub Contract Industry"), text("Prime Contract Industry")),
+      industry_code: code(bySub('"Sub Contract Industry"', '"Prime Contract Industry"'), "industry"),
+      contract_class: text("Contract Class"),
+      pin: text("Prime Contract PIN"),
+      apt_pin: text("Prime Contract APT PIN"),
+      oca_number: text("Prime OCA Number"),
+      percent_covid_spending: text("% Covid Spending"),
+      percent_other_spending: text("% Other Spending"),
+      includes_sub_vendors: text("Contract Includes Sub Vendors"),
+      woman_owned: bySub(yes("Sub Woman Owned Business"), yes("Prime Woman Owned Business")),
+      emerging: bySub(yes("Sub Emerging Business"), yes("Prime Emerging Business")),
+      prime_vendor: bySub(text("Prime Vendor"), "null"),
+      prime_purpose: bySub(text("Prime Contract Purpose"), "null"),
+      sub_contract_status: text("Subcontract Status"),
+      sub_contract_reference_id: text("Sub Contract Reference ID"),
+      // Two contracts are in the download four times each. The latest version with the most spent is the
+      // contract; the others stay in the file, marked, and are left out of every answer.
+      is_repeat: `"Vendor Record Type" = 'Prime Vendor' and row_number() over (partition by "Prime Contract ID", "Vendor Record Type" order by "Prime Contract Version"::integer desc, "Prime Vendor Spend to Date"::decimal(18,2) desc) > 1`,
+    },
+    money: ["current_amount", "original_amount", "spent_to_date"],
+    // Delivery orders last, by the agreement they are under: most questions never read them.
+    order: "kind = 'delivery_order', kind, case when kind = 'delivery_order' then parent_contract_id end, agency_code, registration_date, contract_id",
+    rules: { "every row has a kind and an agency code": "kind is null or not regexp_full_match(coalesce(agency_code, ''), '[0-9]{3}')" },
+  },
+
+  "contracts-pending": {
+    columns: [
+      "Agency", "APT PIN", "Award Method", "Contract ID", "Contract Type", "Current Amount", "Document Code", "End Date", "Industry", "Original Amount", "Original Modified",
+      "Parent Contract ID", "PIN", "Prime Vendor", "Prime M/WBE Category", "Purpose", "Received Date", "Start Date", "OCA Number", "Version", "Woman Owned Business", "Emerging Business",
+    ],
+    checks: {
+      "Document Code": Object.keys(KINDS), "Contract ID": "contract id", "Current Amount": "money", "Original Amount": "money", "Start Date": "day or none", "End Date": "day or none",
+      "Received Date": "day", Industry: names("industry"), "Prime M/WBE Category": names("mwbe_category"), Version: "whole",
+      "Original Modified": ["Original", "Modified"], "Woman Owned Business": "yes or no", "Emerging Business": "yes or no",
+    },
+    select: {
+      kind: kindOf("Document Code"),
+      contract_id: '"Contract ID"',
+      agency: text("Agency"),
+      agency_code: agencyCode("Contract ID"),
+      vendor: text("Prime Vendor"),
+      mwbe_category: text("Prime M/WBE Category"),
+      mwbe_category_code: code('"Prime M/WBE Category"', "mwbe_category"),
+      purpose: text("Purpose"),
+      current_amount: money("Current Amount"),
+      original_amount: money("Original Amount"),
+      start_date: day("Start Date"),
+      end_date: day("End Date"),
+      received_date: day("Received Date"),
+      original_or_modified: '"Original Modified"',
+      version: '"Version"::integer',
+      parent_contract_id: text("Parent Contract ID"),
+      contract_type: text("Contract Type"),
+      // Pending contracts spell types and award methods another way than the form does, so they get no codes.
+      award_method: text("Award Method"),
+      industry: text("Industry"),
+      industry_code: code('"Industry"', "industry"),
+      pin: text("PIN"),
+      apt_pin: text("APT PIN"),
+      oca_number: text("OCA Number"),
+      woman_owned: yes("Woman Owned Business"),
+      emerging: yes("Emerging Business"),
+    },
+    money: ["current_amount", "original_amount"],
+    order: "agency_code, received_date, contract_id, version",
+    rules: { "every row has a kind and an agency code": "kind is null or not regexp_full_match(coalesce(agency_code, ''), '[0-9]{3}')" },
+  },
+
+  "contracts-nycedc": {
+    columns: [
+      "APT PIN", "Award Method", "Budget Name", "Commodity Line", "Contract ID", "Contract Industry", "Contract Type", "Current Amount", "Document Code", "End Date",
+      "Entity Contract #", "Expense Category", "Original Amount", "Other Government Entities", "Parent Contract ID", "PIN", "Prime Vendor", "Purpose", "Spent to date", "Start Date", "Version",
+    ],
+    checks: {
+      "Contract ID": "contract id", "Current Amount": "money", "Original Amount": "money", "Spent to date": "money", "Start Date": "day", "End Date": "day", Version: "whole",
+      "Contract Type": names("contract_type"), "Award Method": names("award_method"), "Contract Industry": names("industry"), "Document Code": ["CTA1", "MMA1"],
+      "Other Government Entities": ["NEW YORK CITY ECONOMIC DEVELOPMENT CORPORATION"],
+    },
+    select: {
+      contract_id: '"Contract ID"',
+      entity_contract_number: text("Entity Contract #"),
+      commodity_line: text("Commodity Line"),
+      other_government_entities: '"Other Government Entities"',
+      vendor: text("Prime Vendor"),
+      purpose: text("Purpose"),
+      budget_name: text("Budget Name"),
+      current_amount: money("Current Amount"),
+      original_amount: money("Original Amount"),
+      spent_to_date: money("Spent to date"),
+      start_date: day("Start Date"),
+      end_date: day("End Date"),
+      version: '"Version"::integer',
+      parent_contract_id: text("Parent Contract ID"),
+      document_code: '"Document Code"',
+      contract_type: text("Contract Type"),
+      contract_type_code: code('"Contract Type"', "contract_type"),
+      award_method: text("Award Method"),
+      award_method_code: code('"Award Method"', "award_method"),
+      industry: text("Contract Industry"),
+      industry_code: code('"Contract Industry"', "industry"),
+      expense_category: text("Expense Category"),
+      pin: text("PIN"),
+      apt_pin: text("APT PIN"),
+    },
+    money: ["current_amount", "original_amount", "spent_to_date"],
+    order: "start_date, contract_id, commodity_line",
+  },
+
+  "contracts-nycha": {
+    columns: [
+      "Contract ID", "Purchase Order Type", "Record Type", "Number of Releases", "Release Number", "Line Number", "Item Category", "Item Description", "Quantity Ordered", "Shipment Number",
+      "Responsibility Center", "Start Date", "End Date", "Approved Date", "Line Current Amount", "Line Original amount", "Line Invoiced Amount", "Release Current Amount",
+      "Release Original Amount", "Release Invoiced Amount", "Contract Current Amount", "Contract Original Amount", "Contract Invoiced Amount", "Purpose", "Vendor", "Contract Type",
+      "Award Method", "Industry", "PIN", "Location", "Grant Name", "Expenditure Type", "Funding Source", "Program", "Project",
+    ],
+    checks: {
+      "Contract ID": "any id", "Record Type": ["Agreement", "Release", "Line"], "Purchase Order Type": ["BLANKET AGREEMENT", "PLANNED AGREEMENT", "PURCHASE ORDER"],
+      ...Object.fromEntries(["Line", "Release", "Contract"].flatMap((k) => ["Current Amount", k === "Line" ? "Original amount" : "Original Amount", "Invoiced Amount"].map((m) => [`${k} ${m}`, "money or none"]))),
+      "Start Date": "US day or none", "End Date": "US day or none", "Approved Date": "US day or none",
+    },
+    select: {
+      kind: `case "Record Type" when 'Agreement' then 'contract' when 'Release' then 'release' else 'line' end`,
+      contract_id: '"Contract ID"',
+      purchase_order_type: '"Purchase Order Type"',
+      number_of_releases: `try_cast(${text("Number of Releases")} as integer)`,
+      release_number: text("Release Number"),
+      line_number: text("Line Number"),
+      shipment_number: text("Shipment Number"),
+      vendor: text("Vendor"),
+      purpose: text("Purpose"),
+      item_category: text("Item Category"),
+      item_description: text("Item Description"),
+      quantity_ordered: text("Quantity Ordered"),
+      ...Object.fromEntries([["current_amount", "Current Amount"], ["original_amount", "Original Amount"], ["invoiced_amount", "Invoiced Amount"]].map(([name, m]) => [
+        name,
+        `case "Record Type" when 'Agreement' then ${money(`Contract ${m}`)} when 'Release' then ${money(`Release ${m}`)} else ${money(`Line ${m === "Original Amount" ? "Original amount" : m}`)} end`,
+      ])),
+      start_date: usDay("Start Date"),
+      end_date: usDay("End Date"),
+      approved_date: usDay("Approved Date"),
+      responsibility_center: text("Responsibility Center"),
+      location: text("Location"),
+      contract_type: text("Contract Type"),
+      award_method: text("Award Method"),
+      industry: `trim(${text("Industry")})`,
+      pin: text("PIN"),
+      grant_name: text("Grant Name"),
+      expenditure_type: text("Expenditure Type"),
+      funding_source: text("Funding Source"),
+      program: text("Program"),
+      project: text("Project"),
+    },
+    money: ["current_amount", "original_amount", "invoiced_amount"],
+    order: "kind, contract_id, try_cast(release_number as integer), try_cast(line_number as integer), try_cast(shipment_number as integer)",
+    rules: {
+      "every contract has its amount": "kind = 'contract' and current_amount is null",
+    },
+  },
+};

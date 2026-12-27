@@ -24,6 +24,16 @@ Moves to BetaNYC's shared module 1.6.0.
   answer says so. A new file is checked and taken without a restart. Without the setting, the
   Checkbook tools, their parameters and the requests are as before; `about_data` lists the copy as
   not available on this server.
+- Contracts answers from local copies too (#77): registered and pending City contracts, NYCEDC and
+  NYCHA contracts, each its own file. With them, `search_contracts`, `search_nycha_contracts` and
+  `search_nycedc_contracts` search by vendor name (part of it or exact) and take `group_by` for counts
+  and totals; each contract is counted once (#38); sub-vendors can be searched, grouped by M/WBE
+  category and listed beside their contract (#8); City contracts show the days from start to
+  registration. Contracts, master agreements, delivery orders, revenue contracts and sub-vendor
+  records are never added together. The files have no year, so `fiscal_year` is worked out from the
+  dates, and the answer says so. A filter the copy lacks, a contract it does not have, or a missing
+  file goes to the live API, and the answer says so. All tables share one engine and one memory limit.
+- `scripts/local-data/build-table.mjs` builds and checks those files. `about_data` lists each copy.
 - `src/local-store.ts`, which opens a table by name and knows nothing about spending, so other
   tables can follow. DuckDB (`@duckdb/node-api`) is an optional peer dependency, not installed
   by default.
