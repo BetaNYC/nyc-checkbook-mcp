@@ -476,10 +476,11 @@ With the files, `search_contracts`, `get_contract`, `search_nycha_contracts` and
 What to know about the answers:
 
 * **Each contract is counted once.** The live API counts versions of a contract, so its totals are higher.
+* **Repeats are left out.** The download has about 1,900 subcontracts more than once, the same but for the M/WBE category. Each is counted once, with all its categories, and a search for one category finds it. A pending contract can have several versions: it is counted once, and its latest version that matches is added up.
 * **Kinds of record are never added together.** `counts` lists contracts, master agreements and the orders under them apart. A master agreement's amount is a ceiling, and what was spent on it is what was spent on the orders under it. Other kinds that match are named in `also_match_but_not_counted`: 5.6 million delivery orders, sub-vendor records, revenue contracts.
 * **The file has no year.** `fiscal_year` is BetaNYC's own reading, and each answer says so: for the City, contracts registered from July 1 to June 30; for NYCHA, the calendar year of the approval (or of the start, where there is no approval date); for NYCEDC, contracts that start in the City's fiscal year. `live=true` gives Checkbook NYC's own list.
 * **Days from start to registration** are given for each City contract that has both dates, with the middle value (the median) for the ones that match.
-* **NYCEDC amounts are not added up**, because each line of a contract repeats about the whole contract's amount.
+* **NYCEDC amounts are not added up**, because each line of a contract carries amounts for about the whole contract.
 * **Codes or names.** Award methods, contract types, industries, agencies and M/WBE categories can be a code or the name the records show. NYCHA's can only be names. Vendor codes are not in the files, so a search with one goes to the live API.
 * **A contract the copy does not have** is looked up in the live API.
 * **A name match is not proof** that two records are the same company or group.
@@ -498,10 +499,10 @@ With the files, `search_budget` and `search_revenue` answer from them, with tota
 What to know about the answers:
 
 * **City revenue: only `recognized` is added up.** Each record is one amount and repeats the adopted and modified budget of its whole revenue line. Adding those up would count the same budget thousands of times.
-* **Two years for revenue.** `budget_fiscal_year` is the year the money was budgeted for, `fiscal_year` the year it was recorded. They give different totals.
+* **Two years for revenue.** `budget_fiscal_year` is the year the money was budgeted for, `fiscal_year` the year it was recorded. They give different totals. The files start with budget year 2011, so a total by the year recorded leaves out amounts for older budget years, which changes 2011 by billions. Use `budget_fiscal_year` for whole years.
 * **City budget totals include money that moves between agencies**, so they are higher than the City's own budget total.
-* **NYCHA's budgeted amounts are all 0 from 2024 on** in Checkbook NYC's own file. What NYCHA spent is there. NYCHA's fiscal year is the calendar year.
-* **Names, not codes.** Agencies can be a code or a name. Departments and revenue categories, classes and sources are names in the files; a search with a code goes to the live API.
+* **NYCHA's expense budget amounts, adopted and modified, are all 0 from 2024 on** in Checkbook NYC's own file. What NYCHA spent is there. Its revenue has only the budget year. NYCHA's fiscal year is the calendar year.
+* **Names, not codes.** Agencies can be a code or a name. Departments and revenue categories, classes and sources are names in the files; a search with a code goes to the live API. A name is never sent there as a code.
 
 ### Settings
 
@@ -526,7 +527,7 @@ npm install @duckdb/node-api@2.0.1-r.2
 
 Do not install the engine inside the package's own folder with `--omit=dev`: npm leaves it out and does not say so.
 
-If the server cannot use the copy, it says why in its log (stderr): the engine is missing, there is no file, or the file does not match its checksum. It checks when it starts, and again when spending questions come in, and writes each reason once. People who ask see only that the copy is not available.
+If the server cannot use the copy, it says why in its log (stderr): the engine is missing, there is no file, or the file does not match its checksum. It checks when it starts, and again when questions come in, and writes each reason once. People who ask see only that the copy is not available.
 
 Two questions run at a time; up to 40 wait, at most 20 seconds each. A big question can use up to 256 MB in the system's temporary folder while it runs.
 

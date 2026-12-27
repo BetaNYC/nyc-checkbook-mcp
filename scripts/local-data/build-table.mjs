@@ -45,10 +45,18 @@ try {
   const all = async (sql) => (await c.runAndReadAll(sql)).getRowObjectsJson();
   const from = `read_csv([${o.input.map(q).join(", ")}], header=true, all_varchar=true)`;
 
-  const have = new Set((await all(`select column_name from (describe select * from ${from})`)).map((r) => r.column_name));
-  const missing = def.columns.filter((k) => !have.has(k));
-  const extra = [...have].filter((k) => !def.columns.includes(k));
-  if (missing.length || extra.length) fail(`the download's columns are not the ones this script knows. Missing: ${missing.join(", ") || "none"}. New: ${extra.join(", ") || "none"}`);
+  // Every file: DuckDB reads the first one's header and then goes by position.
+  const files = (await all(o.input.map((g) => `select file from glob(${q(g)})`).join(" union ") + " order by 1")).map((r) => r.file);
+  if (!files.length) fail("no input files");
+  let header;
+  for (const file of files) {
+    const have = (await all(`select column_name from (describe select * from read_csv(${q(file)}, header=true, all_varchar=true))`)).map((r) => r.column_name);
+    const missing = def.columns.filter((k) => !have.includes(k));
+    const extra = have.filter((k) => !def.columns.includes(k));
+    if (missing.length || extra.length) fail(`the columns of ${file} are not the ones this script knows. Missing: ${missing.join(", ") || "none"}. New: ${extra.join(", ") || "none"}`);
+    header ??= have.join("\n");
+    if (have.join("\n") !== header) fail(`the columns of ${file} are in another order than the first file's`);
+  }
 
   // The values as text, before any cast: a cast rounds 10.005 and turns 2024.9 into 2025.
   const rules = Object.entries(def.checks).map(([column, rule]) => {
@@ -76,7 +84,7 @@ try {
   const rows = b.reduce((n, r) => n + Number(r.n), 0);
   if (rows !== Number(o["expect-rows"])) fail(`${rows} rows; expected ${o["expect-rows"]}`);
   for (const [what, sql] of Object.entries(def.rules ?? {})) {
-    const [{ n }] = await all(`select count(*) n from read_parquet(${q(tmp)}) where ${sql}`);
+    const [{ n }] = await all(`select count(*) n from read_parquet(${q(tmp)}) where ${sql.replaceAll("FILE", q(tmp))}`);
     if (n !== "0") fail(`${n} records break this rule: ${what}`);
   }
   c.closeSync();

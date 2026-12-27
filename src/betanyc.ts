@@ -47,6 +47,9 @@ export const SPENDING_COPY_OFF_REASON = "this server asks the live API for spend
 
 /** Why a copy other than spending is unavailable when no folder is set up. */
 export const COPIES_OFF_REASON = "this server asks the live API for this (CHECKBOOK_LOCAL_DATA_DIR is not set)";
+/** The same for the ones this server has no live version of. */
+const ONLY_COPIES: readonly string[] = ["nycha-budget-copy", "nycha-revenue-copy"];
+export const ONLY_COPY_OFF_REASON = "this server cannot answer this (CHECKBOOK_LOCAL_DATA_DIR is not set)";
 /** The DATA-SOURCES.json ids of every local copy: an answer from one gives the copy's date, not "live". */
 export const COPY_SOURCES = [
   SPENDING_COPY_SOURCE, "contracts-copy", "contracts-pending-copy", "nycedc-contracts-copy", "nycha-contracts-copy", "budget-copy", "nycha-budget-copy", "revenue-copy", "nycha-revenue-copy",
@@ -110,7 +113,7 @@ export function betanycTools(opts: BetanycToolsOptions) {
     unavailableSources: {
       ...(opts.smartSearch ? {} : { [SMART_SEARCH_SOURCE]: SMART_SEARCH_OFF_REASON }),
       ...Object.fromEntries(
-        COPY_SOURCES.filter((id) => !opts.copyDates?.[id]).map((id) => [id, id === SPENDING_COPY_SOURCE ? SPENDING_COPY_OFF_REASON : COPIES_OFF_REASON])
+        COPY_SOURCES.filter((id) => !opts.copyDates?.[id]).map((id) => [id, id === SPENDING_COPY_SOURCE ? SPENDING_COPY_OFF_REASON : ONLY_COPIES.includes(id) ? ONLY_COPY_OFF_REASON : COPIES_OFF_REASON])
       ),
     },
     ...(opts.copyDates ? { freshness: { ...opts.copyDates } } : {}),

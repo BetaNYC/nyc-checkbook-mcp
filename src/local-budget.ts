@@ -6,7 +6,8 @@
  * revenue line, so `recognized` is the only column that is added up there. The budgets are clean: one record per
  * budget line, so every column adds up.
  */
-import { codeOrName, containsAny, lookupFacts, TEXT, yearIn, exact, type CopyTable } from "./local-tables.js";
+import type { LocalTable } from "./local-store.js";
+import { codeOrName, containsAny, lookupFacts, NotInCopyError, TEXT, yearIn, type CopyTable, type Filter } from "./local-tables.js";
 
 const DEC = "DECIMAL(18,2)";
 const each = (type: string, ...columns: string[]) => Object.fromEntries(columns.map((c) => [c, type]));
@@ -20,8 +21,8 @@ export interface SimpleTable extends CopyTable {
   says: string;
   /** The columns that may be added up. */
   sums: readonly string[];
-  /** Said on every answer that adds up. */
-  adding: string;
+  /** Said beside the totals. */
+  adding: (table: LocalTable) => string;
 }
 
 export const CITY_BUDGET: SimpleTable = {
@@ -29,25 +30,26 @@ export const CITY_BUDGET: SimpleTable = {
     name: "budget",
     columns: {
       ...each("SMALLINT", "fiscal_year"),
-      ...each("VARCHAR", "agency", "agency_code", "department", "expense_category", "expense_category_code", "budget_code", "budget_name"),
+      ...each("VARCHAR", "agency", "agency_code", "agency_name", "department", "expense_category", "expense_category_code", "budget_code", "budget_name"),
       ...each(DEC, "adopted", "modified", "committed", "pre_encumbered", "encumbered", "accrued_expense", "cash_expense", "post_adjustment"),
     },
-    facts: lookupFacts({ fiscal_year: null, agency: "agency_code", department: null }),
+    facts: lookupFacts({ fiscal_year: null, agency: "agency_code", department: null, budget_code: null }),
   },
   source: "budget-copy",
   years: "fiscal_year",
   title: "Checkbook NYC's City budget",
   note: "It has fiscal years {years}, one record per budget line.",
   changes: "joined one Checkbook NYC download per year into one file; added agency codes; no amounts changed",
+  codes: { agency_code: /^\d{3}$/, department_code: /^\w{1,4}$/ },
   filters: {
     year: yearIn("fiscal_year"),
     agency_code: codeOrName("agency", "agency_code", "agency"),
     department_code: names("department", "department"),
-    budget_code: exact("budget_code"),
+    budget_code: names("budget_code", "budget code"),
     keyword: containsAny("department", "budget_name", "expense_category"),
   },
   groups: {
-    fiscal_year: { sql: "fiscal_year", byTime: true }, agency: { sql: "agency" }, department: { sql: "department" }, expense_category: { sql: "expense_category" }, budget_name: { sql: "budget_name" },
+    fiscal_year: { sql: "fiscal_year", byTime: true }, agency: { sql: "agency_name" }, department: { sql: "department" }, expense_category: { sql: "expense_category" }, budget_name: { sql: "budget_name" },
   },
   columns: [
     ...["agency", "department", "expense_category", "budget_code", "budget_name", "adopted", "modified", "committed", "pre_encumbered", "encumbered", "accrued_expense", "cash_expense", "post_adjustment"].map((c) => TEXT(c)),
@@ -56,7 +58,7 @@ export const CITY_BUDGET: SimpleTable = {
   order: "t.fiscal_year desc, t.modified desc",
   says: "newest year first, then largest modified budget first",
   sums: ["adopted", "modified", "committed", "encumbered", "cash_expense"],
-  adding: "Totals include money that moves between City agencies, so they are higher than the City's own budget total. For the City's published budget books, see BetaNYC's NYC Budget server.",
+  adding: () => "Totals include money that moves between City agencies, so they are higher than the City's own budget total. For the City's published budget books, see BetaNYC's NYC Budget server.",
 };
 
 export const NYCHA_BUDGET: SimpleTable = {
@@ -67,7 +69,8 @@ export const NYCHA_BUDGET: SimpleTable = {
       ...each("VARCHAR", "budget_type", "budget_name", "expense_category", "expense_category_code", "funding_source", "responsibility_center", "program", "project"),
       ...each(DEC, "adopted", "modified", "encumbered", "actual_amount", "committed", "remaining"),
     },
-    facts: lookupFacts({ fiscal_year: null }),
+    // Then the years whose budget the file gives as 0, for `adding`.
+    facts: [...lookupFacts({ fiscal_year: null }), { sql: "select fiscal_year y from t group by 1 having sum(abs(adopted)) = 0 and sum(abs(modified)) = 0 order by 1" }],
   },
   source: "nycha-budget-copy",
   years: "fiscal_year",
@@ -86,7 +89,10 @@ export const NYCHA_BUDGET: SimpleTable = {
   order: "t.fiscal_year desc, t.actual_amount desc",
   says: "newest year first, then largest actual amount first",
   sums: ["adopted", "modified", "actual_amount", "encumbered", "committed"],
-  adding: "Checkbook NYC's file gives 0 for every adopted and modified amount from 2024 on, so those years show what was spent, not what was budgeted.",
+  adding: (table) => {
+    const none = (table.facts[1] ?? []).map((r) => String(r.y));
+    return none.length ? `Checkbook NYC's file gives 0 for every adopted and modified amount of ${none.join(", ")}: for those years it shows what was spent, not what was budgeted.` : "";
+  },
 };
 
 export const CITY_REVENUE: SimpleTable = {
@@ -94,7 +100,7 @@ export const CITY_REVENUE: SimpleTable = {
     name: "revenue",
     columns: {
       ...each("SMALLINT", "budget_fiscal_year", "fiscal_year"),
-      ...each("VARCHAR", "agency", "agency_code", "revenue_category", "revenue_class", "revenue_source", "fund_class", "funding_class", "closing_classification"),
+      ...each("VARCHAR", "agency", "agency_code", "agency_name", "revenue_category", "revenue_class", "revenue_source", "fund_class", "funding_class", "closing_classification"),
       ...each(DEC, "adopted", "modified", "recognized"),
     },
     facts: lookupFacts({ budget_fiscal_year: null, fiscal_year: null, agency: "agency_code", revenue_category: null, revenue_class: null, revenue_source: null, fund_class: null, funding_class: null }),
@@ -104,8 +110,9 @@ export const CITY_REVENUE: SimpleTable = {
   title: "Checkbook NYC's City revenue",
   note: "It has budget fiscal years {years}, one record per amount recognized. Each record repeats the adopted and modified budget of its whole revenue line, so only recognized can be added up.",
   changes: "joined one Checkbook NYC download per year into one file; added agency codes; no amounts changed",
+  codes: { agency_code: /^\d{3}$/, revenue_category: /^.{2}$/, revenue_class: /^\w{1,4}$/, revenue_source: /^\w{1,5}$/, fund_class: /^\w{1,4}$/, funding_class: /^\w{1,4}$/ },
   filters: {
-    fiscal_year: yearIn("fiscal_year"),
+    fiscal_year: yearIn("fiscal_year", "fiscal_year", "budget_fiscal_year"),
     budget_fiscal_year: yearIn("budget_fiscal_year", "budget_fiscal_year"),
     agency_code: codeOrName("agency", "agency_code", "agency"),
     revenue_category: names("revenue_category", "revenue category"),
@@ -116,16 +123,25 @@ export const CITY_REVENUE: SimpleTable = {
     keyword: containsAny("revenue_category", "revenue_class", "revenue_source"),
   },
   groups: {
-    budget_fiscal_year: { sql: "budget_fiscal_year", byTime: true }, fiscal_year: { sql: "fiscal_year", byTime: true }, agency: { sql: "agency" }, revenue_category: { sql: "revenue_category" },
-    revenue_class: { sql: "revenue_class" }, revenue_source: { sql: "revenue_source" }, funding_class: { sql: "funding_class" },
+    budget_fiscal_year: { sql: "budget_fiscal_year", byTime: true }, fiscal_year: { sql: "fiscal_year", byTime: true }, agency: { sql: "agency_name" }, revenue_category: { sql: "revenue_category" },
+    revenue_class: { sql: "revenue_class" }, revenue_source: { sql: "revenue_source" }, funding_class: { sql: "funding_class" }, fund_class: { sql: "fund_class" },
   },
   columns: ["agency", "revenue_category", "revenue_source", "revenue_class", "fund_class", "funding_class", "budget_fiscal_year", "fiscal_year", "closing_classification", "adopted", "modified", "recognized"].map((c) => TEXT(c)).join(", "),
   order: "t.budget_fiscal_year desc, t.recognized desc",
   says: "newest budget year first, then largest recognized amount first",
   sums: ["recognized"],
-  adding: "budget_fiscal_year is the year the money was budgeted for; fiscal_year is the year it was recorded. The two give different totals.",
+  adding: (table) => {
+    const first = (table.facts[0] ?? []).filter((r) => r.k === "budget_fiscal_year").map((r) => String(r.n)).sort()[0];
+    return (
+      "budget_fiscal_year is the year the money was budgeted for; fiscal_year is the year it was recorded. The two give different totals. " +
+      `The copy starts with budget year ${first}, so totals by fiscal_year leave out amounts recorded for older budget years. That changes ${first} the most, by billions, and years before ${first} are not usable. Use budget_fiscal_year for whole years.`
+    );
+  },
 };
 
+const budgetYearOnly: Filter = () => {
+  throw new NotInCopyError("Checkbook NYC's NYCHA revenue has only the year the money was budgeted for, not the year it was recorded", "Use budget_fiscal_year.");
+};
 export const NYCHA_REVENUE: SimpleTable = {
   spec: {
     name: "revenue-nycha",
@@ -142,21 +158,21 @@ export const NYCHA_REVENUE: SimpleTable = {
   note: "It has budget fiscal years {years}; NYCHA's fiscal year is the calendar year.",
   changes: "joined one Checkbook NYC download per year into one file; no amounts changed",
   filters: {
-    fiscal_year: yearIn("budget_fiscal_year"),
+    fiscal_year: budgetYearOnly,
     budget_fiscal_year: yearIn("budget_fiscal_year", "budget_fiscal_year"),
     revenue_category: names("revenue_category", "revenue category"),
     revenue_class: names("revenue_class", "revenue class"),
     keyword: containsAny("revenue_category", "revenue_class", "revenue_expense_category", "budget_name", "funding_source", "responsibility_center"),
   },
   groups: {
-    budget_fiscal_year: { sql: "budget_fiscal_year", byTime: true }, fiscal_year: { sql: "budget_fiscal_year", byTime: true }, revenue_category: { sql: "revenue_category" }, revenue_class: { sql: "revenue_class" },
+    budget_fiscal_year: { sql: "budget_fiscal_year", byTime: true }, revenue_category: { sql: "revenue_category" }, revenue_class: { sql: "revenue_class" },
     funding_source: { sql: "funding_source" }, responsibility_center: { sql: "responsibility_center" }, budget_name: { sql: "budget_name" },
   },
   columns: ["budget_fiscal_year", "revenue_category", "revenue_class", "revenue_expense_category", "budget_type", "budget_name", "funding_source", "responsibility_center", "program", "project", "closing_classification", "adopted", "modified", "recognized", "remaining"].map((c) => TEXT(c)).join(", "),
   order: "t.budget_fiscal_year desc, t.recognized desc",
   says: "newest budget year first, then largest recognized amount first",
   sums: ["adopted", "modified", "recognized"],
-  adding: "",
+  adding: () => "",
 };
 
 export const BUDGET_TABLES: readonly SimpleTable[] = [CITY_BUDGET, NYCHA_BUDGET, CITY_REVENUE, NYCHA_REVENUE];

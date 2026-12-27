@@ -19,12 +19,14 @@ export const toCsv = (table, rows, columns = TABLES[table].columns) =>
   [columns, ...rows.map((r) => columns.map((h) => r[h] ?? ""))].map((l) => l.map((v) => `"${v.replaceAll('"', '""')}"`).join(",")).join("\n") + "\n";
 
 /** Builds one table into `dir`. */
-export function buildTable(dir, table, rows, { date = "2026-12-20", expect = rows.length, columns } = {}) {
+export function buildTable(dir, table, rows, { date = "2026-12-20", expect = rows.length, columns, second } = {}) {
   const work = newDir();
   try {
     const input = join(work, "in.csv");
     writeFileSync(input, toCsv(table, rows, columns));
-    execFileSync(process.execPath, [BUILD, "--table", table, "--input", input, "--out", dir, "--data-date", date, "--expect-rows", String(expect), "--memory", "500MB", "--threads", "1"], { stdio: ["ignore", "ignore", "pipe"] });
+    const input2 = join(work, "in2.csv");
+    if (second) writeFileSync(input2, toCsv(table, second, [...TABLES[table].columns, "Surprise"]));
+    execFileSync(process.execPath, [BUILD, "--table", table, "--input", input, ...(second ? ["--input", input2] : []), "--out", dir, "--data-date", date, "--expect-rows", String(expect), "--memory", "500MB", "--threads", "1"], { stdio: ["ignore", "ignore", "pipe"] });
   } finally {
     removeDir(work);
   }
@@ -40,10 +42,11 @@ export const city = (o = {}) => ({
   "Sub Contract Original Amount": "0.00", "Sub Vendor Paid To Date": "0.00", "Sub Contract Start Date": "-", "Sub Contract End Date": "-", "Sub Contract Reference ID": "-",
   "Sub Woman Owned Business": "No ", "Sub Emerging Business": "No ", ...o,
 });
-const sub = (o = {}) =>
+export const sub = (o = {}) =>
   city({
     "Vendor Record Type": "Sub Vendor", "Prime Contract Current Amount": "0.00", "Prime Contract Original Amount": "0.00", "Prime Vendor Spend to Date": "0.00", "Contract Includes Sub Vendors": "Yes",
     "Prime Contract ID": "CT185020250000002", "Prime Contracting Agency": "Department of Design and Construction", "Prime Vendor": "Acme Builders", "Sub Vendor": "SMALL SUB LLC",
+    "Prime Contract Registration Date": "2025-07-01",
     "Sub Vendor M/WBE Category": "Black American", "Sub Contract Purpose": "PAINT", "Subcontract Status": "ACCO Approved Subcontract", "Sub Contract Industry": "Construction Services",
     "Sub Contract Current Amount": "40.00", "Sub Vendor Paid To Date": "4.00", "Sub Contract Start Date": "2025-01-02", "Sub Contract Reference ID": "001", ...o,
   });
@@ -59,14 +62,18 @@ export const CITY = [
   sub(),
   sub({ "Sub Vendor": "ACME PAINT", "Sub Vendor M/WBE Category": "Women (Non-Minority)", "Subcontract Status": "ACCO Rejected Subcontract", "Sub Contract Current Amount": "60.00", "Sub Contract Reference ID": "002" }),
   city({ "Document Code": "MA1", "Prime Contract ID": "MA104020200000003", "Prime Contracting Agency": "Department of Education", "Prime Contract Current Amount": "5000.00", "Prime Vendor Spend to Date": "3.00", "Prime Contract Registration Date": "2020-06-30", "Prime Contract Start Date": "2020-07-01" }),
-  city({ "Document Code": "CTA1", "Prime Contract ID": "CTA105620250000004", "Parent Contract ID": "MMA185720200000009", "Prime Contract Current Amount": "70.00" }),
+  city({ "Document Code": "CTA1", "Prime Contract ID": "CTA105620250000004", "Parent Contract ID": "MMA185720200000009", "Prime Contract Current Amount": "70.00", "Prime Contract Purpose": "BRIDGE WORK", "Prime Contract PIN": "PIN2", "Prime Contract End Date": "2119-12-31" }),
+  // The same subcontract again, word for word, and once more under a second M/WBE category.
+  sub(), sub({ "Sub Vendor M/WBE Category": "Women (Non-Minority)" }),
+  // A sub-vendor row without the registration date its contract has.
+  sub({ "Sub Vendor": "NO DATE LLC", "Sub Contract Reference ID": "003", "Prime Contract Registration Date": "", "Sub Vendor M/WBE Category": "Non-M/WBE", "Sub Contract Current Amount": "1.00", "Sub Vendor Paid To Date": "0.00" }),
   delivery(1),
   delivery(2, { "Prime Vendor": "OTHER CO" }),
   city({ "Document Code": "RCT1", "Prime Contract ID": "RCT184620250000005", "Prime Contracting Agency": "Department of Parks and Recreation", "Prime Vendor": "HOT DOG STAND", "Prime Contract Current Amount": "11.00", "Prime Vendor Spend to Date": "0.00" }),
   // One contract four times, as in the real download: the latest version with the most spent is the contract.
   ...[["2", "1.00"], ["21", "7.00"], ["21", "1.00"], ["2", "7.00"]].map(([v, s]) => city({ "Prime Contract ID": "CT182620210000006", "Prime Contracting Agency": "Department of Environmental Protection", "Prime Vendor": "O'BRIEN & 100% SONS", "Prime Contract Version": v, "Prime Vendor Spend to Date": s, "Prime Contract Registration Date": "2020-12-15" })),
 ];
-const pending = (o = {}) => ({
+export const pending = (o = {}) => ({
   Agency: "City Council", "Award Method": "COMPETITIVE BID", "Contract ID": "CTR10220270000001", "Contract Type": "PROGRAM", "Current Amount": "12.00", "Document Code": "CTR", "End Date": "2027-06-30", Industry: "Goods",
   "Original Amount": "10.00", "Original Modified": "Modified", "Prime Vendor": "ACME INC", "Prime M/WBE Category": "Non-M/WBE", Purpose: "TEA", "Received Date": "2026-12-01", "Start Date": "2026-07-01", Version: "2",
   "Woman Owned Business": "No ", "Emerging Business": "No ", ...o,
@@ -76,7 +83,7 @@ export const edc = (o = {}) => ({
   "End Date": "2026-01-01", "Entity Contract #": "E1", "Original Amount": "400.00", "Other Government Entities": "NEW YORK CITY ECONOMIC DEVELOPMENT CORPORATION", "Prime Vendor": "Skanska USA", Purpose: "BOATS",
   "Spent to date": "0", "Start Date": "2024-07-01", Version: "3", ...o,
 });
-const nycha = (kind, o = {}) => {
+export const nycha = (kind, o = {}) => {
   const level = { Agreement: "Contract", Release: "Release", Line: "Line" }[kind];
   const amounts = Object.fromEntries(["Contract", "Release", "Line"].flatMap((k) => ["Current Amount", k === "Line" ? "Original amount" : "Original Amount", "Invoiced Amount"].map((m) => [`${k} ${m}`, k === level ? "20.00" : "-"])));
   return {
@@ -90,11 +97,13 @@ const nycha = (kind, o = {}) => {
 /** Every contracts table, with the rows the tests know. */
 export function buildContracts(dir) {
   buildTable(dir, "contracts", CITY);
-  buildTable(dir, "contracts-pending", [pending(), pending({ "Contract ID": "CTR10220270000001", Version: "3", "Received Date": "2026-12-10" }), pending({ "Contract ID": "RCT184620270000002", "Document Code": "RCT1", Agency: "Department of Parks and Recreation" })]);
+  buildTable(dir, "contracts-pending", [pending(), pending({ "Contract ID": "CTR10220270000001", Version: "3", "Received Date": "2026-12-10" }), pending({ "Contract ID": "CT110220270000003", "Document Code": "CT1", "Current Amount": "5.00", Purpose: "COFFEE", "Parent Contract ID": "MA1X" }), pending({ "Contract ID": "RCT184620270000002", "Document Code": "RCT1", Agency: "Department of Parks and Recreation" })]);
   buildTable(dir, "contracts-nycedc", [edc(), edc({ "Commodity Line": "2" }), edc({ "Contract ID": "CTA180120230000002", "Start Date": "2022-01-01", "Prime Vendor": "To Be Announced" })]);
   buildTable(dir, "contracts-nycha", [
     nycha("Agreement"), nycha("Release"), nycha("Line"), nycha("Line", { "Line Number": "2", "Line Invoiced Amount": "" }),
     nycha("Agreement", { "Contract ID": "PO1000002", "Purchase Order Type": "PURCHASE ORDER", "Start Date": "-", "End Date": "-", "Approved Date": "03/01/2025", "Contract Current Amount": "5.00", Vendor: "ACME INC" }),
+    nycha("Agreement", { "Contract ID": "PO1000002", "Purchase Order Type": "PURCHASE ORDER", "Start Date": "-", "End Date": "-", "Approved Date": "03/01/2025", "Contract Current Amount": "5.00", Vendor: "ACME INC" }), // twice in the download
+    nycha("Agreement", { "Contract ID": "BA2000003", "Start Date": "01/01/2027", "Contract Current Amount": "1.00", Vendor: "FUTURE CO" }), // starts after the download
   ]);
 }
 
@@ -145,12 +154,13 @@ const nychaRevenue = (o = {}) => ({
 export function buildBudgets(dir) {
   buildTable(dir, "budget", [
     budget(), budget({ Year: "2024", Adopted: "7.00", Modified: "7.00" }), budget({ Agency: "Department of Education", "Budget Name": "LIBRARY BOOKS", "Expense Category": "BOOKS", Modified: "500.00" }), budget({ Agency: "GENERAL RESERVE", Department: "RESERVE", "Cash Expense": "-0.10" }),
-    budget({ Agency: "OFFICE OF CRIMINAL JUSTICE" }),
+    budget({ Agency: "OFFICE OF CRIMINAL JUSTICE", "Budget Code": "M511" }), budget({ Agency: "Bronx Community Board #1", "Budget Code": "0100", Modified: "3.00" }), budget({ Agency: "Bronx Community Board # 1", "Budget Code": "0100", Modified: "4.00" }),
   ]);
   buildTable(dir, "budget-nycha", [nychaBudget(), nychaBudget({ Year: "2024", Adopted: "0.00", Modified: "0.00", Remaining: "" })]);
   buildTable(dir, "revenue", [
     revenue(), revenue({ Recognized: "20.50", "Fiscal Year": "2025" }), revenue({ Recognized: "-0.50", Adopted: "", Modified: "", "Revenue Category": "MISCELLANEOUS", "Revenue Source": "PARKING METERS", "Revenue Class": "FEES" }),
-    revenue({ "Budget Fiscal Year": "2025", "Fiscal Year": "2025", Agency: "Dept of Consumer & Worker Protection" }),
+    revenue({ "Budget Fiscal Year": "2025", "Fiscal Year": "2025", Agency: "Dept of Consumer & Worker Protection", "Funding Class": "STATE" }),
+    revenue({ "Fiscal Year": "2023", Recognized: "0.00", "Fund Class": "Capital Fund" }),
   ]);
   buildTable(dir, "revenue-nycha", [nychaRevenue(), nychaRevenue({ "Budget Fiscal Year": "2024", Recognized: "1.00" })]);
 }
