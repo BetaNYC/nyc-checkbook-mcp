@@ -130,7 +130,7 @@ test("NYCHA: on a contract, organizations are named, a child, a guardian or a jo
   const never = [
     "GUARDIAN AD LITEM GAL PAT ROE", "Pat Roe, Guardian ad Litem", "PAT ROE GUARDIAN-AD-LITEM INC", "PAT T ROE OR KIM DOE", "Pat Roe or Kim Doe", "PAT OR KIM ROE", "PAT ROE AND/OR KIM ROE",
     "PAT ROE M/N/G OF KIM ROE J/W /O ACME BANK", "PAT ROE F/N/G KIM ROE", "KIM ROE, INFANT", "PAT ROE J.W.O. ACME BANK CORP", "PAT ROE AS GUARDIAN OF KIM ROE", "ESTATE OF PAT ROE", "PAT ROE C/O KIM ROE", "PAT ROE EXECUTOR", "KIM ROE A MINOR",
-    "KIM ROE, MINOR", "KIM ROE (MINOR)", "PAT ROE, GUARDIAN", "PAT ROE AS GUARDIAN", "PAT TOWERS OR KIM DOE", "PAT ROE OR KIM HOUSE", "JOS\u00c9 ROE OR KIM DOE", "PAT ROE/OR KIM DOE", "(PAT ROE OR KIM DOE)", "PAT ROE EST. OF KIM ROE", "PAT ROE C.O. KIM ROE", "PAT ROE F/B/O KIM ROE", "PAT ROE, ADMINISTRATOR", "PAT ROE, INF.", "PAT ROE DEC'D", "THIS OR THAT", "PAINT OR PAPER SERVICES",
+    "KIM ROE, MINOR", "KIM ROE (MINOR)", "PAT ROE, GUARDIAN", "PAT ROE AS GUARDIAN", "PAT TOWERS OR KIM DOE", "PAT ROE OR KIM HOUSE", "JOS\u00c9 ROE OR KIM DOE", "PAT ROE/OR KIM DOE", "(PAT ROE OR KIM DOE)", "PAT ROE/OR/KIM DOE", "PAT ROE AS NATURAL GUARDIAN KIM ROE", "PAT ROE NATURAL GUARDIAN KIM ROE", "PAT ROE EST. OF KIM ROE", "PAT ROE C.O. KIM ROE", "PAT ROE F/B/O KIM ROE", "PAT ROE, ADMINISTRATOR", "PAT ROE, INF.", "PAT ROE DEC'D", "THIS OR THAT", "PAINT OR PAPER SERVICES",
   ];
   const people = ["PAT ROE", "ROE, PAT", "PAT ROE AND KIM ROE", "PAT ROE DBA ACME WORKS INC", "ACME INC D/B/A PAT ROE", "PAT ROE/ACME INC", "PAT ROE, COURT REPORTER", "DR. PAT ROE", "MARSHAL PAT ROE", "PAT ROE CATERING", "PAT ROE TRUSTEE CORP"];
   const unread = ["GUARDIAN ALARM", "DOOR WORKS", "24 OR MORE LOCKS"]; // Maybe companies: nobody read them yet.
@@ -192,7 +192,8 @@ test("the build stops at a check status or category it does not know", () => {
     const refuses = (rows, re) => assert.throws(() => buildTable(d, "spending-nycha", rows), (e) => re.test(String(e.stderr)));
     assert.throws(() => buildTable(d, "spending-nycedc", [], { downloads: 1 }), (e) => /--expect-rows must be a number, 1 or more/.test(String(e.stderr)));
     refuses([nychaCheck()], /a check is not the sum of its lines/); // $30 check, one line of $10
-    refuses([nychaCheck({ Year: "2013", "Issue Date": "2013-05-06", "Check Amount": "10.00", "Check Status": "RECONCILED UNACCOUNTED" })], /RECONCILED UNACCOUNTED is after 2012/);
+    refuses([nychaCheck({ Year: "2013", "Issue Date": "2013-05-06", "Check Amount": "10.00", "Check Status": "RECONCILED UNACCOUNTED" })], /RECONCILED UNACCOUNTED is not in 2010 to 2012/);
+    refuses([nychaCheck({ Year: "2009", "Issue Date": "2009-05-06", "Check Amount": "10.00", "Check Status": "RECONCILED UNACCOUNTED" })], /RECONCILED UNACCOUNTED is not in 2010 to 2012/);
     for (const none of ["N/A", "-", ""]) refuses([nychaCheck({ "Document ID": none })], /every line but payroll's has its check's number/);
     refuses([nychaCheck({ "Amount Spent": "30.00" }), nychaCheck({ "Document ID": "D9", "Amount Spent": "30.00", Year: "2023", "Issue Date": "2023-01-02" })], /a year is missing in "Year"/);
     refuses([nychaCheck({ "Spending Category": "Payroll", "Document ID": "N/A", "Check Amount": "100.00", "Amount Spent": "60.00" })], /a payroll line has only its check's amount/);

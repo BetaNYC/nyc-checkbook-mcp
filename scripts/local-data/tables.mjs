@@ -173,8 +173,8 @@ const category = `trim(regexp_replace(upper(coalesce("Expense Category", '')), '
 /** Never named on a contract, whatever the choice above: somebody a court named to act for another person, a child, a guardian, an estate, a joint
  * payee, and names joined by OR, with no number and no ending of an organization. It hides some companies too, but for those on the lists. */
 const LEGAL_PERSON =
-  "\\bAD[ .-]+LITEM\\b|\\b[A-Z] ?/ ?N ?/ ?G\\b|\\bN ?/ ?G\\b|\\b[A-Z][.]N[.]G\\b|J ?/ ?W ?/ ?O|\\bJ[.]W[.]O|\\bINFANTS?\\b|\\bA MINOR\\b|, ?MINORS?\\b|\\bMINORS?[. ]*$|[(]MINOR|\\bMINOR CHILD|\\bGUARDIANS? (OF|FOR)\\b|\\b(LEGAL|AS) GUARDIAN|[,(] ?GUARDIAN|\\bGUARDIANS?[. ]*$|\\bC ?/ ?O\\b|\\bESTATE OF\\b|\\bDECEASED\\b|\\bEXECUT(OR|RIX)\\b|\\bADMINISTRAT(OR|RIX) OF\\b|, ?ADMINISTRAT(OR|RIX)\\b|BENEFIT OF|\\bEST[.]? OF\\b|\\bC[.]O[.]|\\bF ?/ ?B ?/ ?O\\b|\\bF[.]B[.]O|\\bFBO\\b|\\bINF[.]|, ?INF\\b|\\bDEC'D";
-const TWO_BY_OR = "^[^0-9]*[^0-9 ] ?(AND ?/ ?|& ?/ ?|/ ?)?\\bOR [^0-9]*$";
+  "\\bAD[ .-]+LITEM\\b|\\b[A-Z] ?/ ?N ?/ ?G\\b|\\bN ?/ ?G\\b|\\b[A-Z][.]N[.]G\\b|J ?/ ?W ?/ ?O|\\bJ[.]W[.]O|\\bINFANTS?\\b|\\bA MINOR\\b|, ?MINORS?\\b|\\bMINORS?[. ]*$|[(]MINOR|\\bMINOR CHILD|\\bGUARDIANS? (OF|FOR)\\b|\\b(LEGAL|AS|NATURAL) GUARDIAN|[,(] ?GUARDIAN|\\bGUARDIANS?[. ]*$|\\bC ?/ ?O\\b|\\bESTATE OF\\b|\\bDECEASED\\b|\\bEXECUT(OR|RIX)\\b|\\bADMINISTRAT(OR|RIX) OF\\b|, ?ADMINISTRAT(OR|RIX)\\b|BENEFIT OF|\\bEST[.]? OF\\b|\\bC[.]O[.]|\\bF ?/ ?B ?/ ?O\\b|\\bF[.]B[.]O|\\bFBO\\b|\\bINF[.]|, ?INF\\b|\\bDEC'D";
+const TWO_BY_OR = "^[^0-9]*[^0-9 ].*\\bOR\\b[^0-9]*[^0-9 ][^0-9]*$";
 const listed = (names) => `trim(upper("Vendor")) in (${names.map(q).join(", ")})`;
 const listedOnContract = listed([...KNOWN_ORGANIZATIONS, ...CONTRACT_ORGANIZATIONS]);
 const personOnContract = `(not ${listedOnContract} and (regexp_matches(${vendor}, ${q(LEGAL_PERSON)}) or regexp_matches(${vendor}, ${q(TWO_BY_OR)}) and not regexp_matches(${vendor}, ${q(ORGANIZATION_ENDING)})))`;
@@ -601,7 +601,7 @@ export const TABLES = {
     input: {
       // A contract has its own rule for names, and Section 8 has another.
       "a line is both a contract's and Section 8's": `"Spending Category" = 'Contracts' and "Section 8" = 'Y'`,
-      "the status RECONCILED UNACCOUNTED is after 2012, and every answer says it is not": `"Check Status" = 'RECONCILED UNACCOUNTED' and "Year"::integer > 2012`,
+      "the status RECONCILED UNACCOUNTED is not in 2010 to 2012, and every answer says it is": `"Check Status" = 'RECONCILED UNACCOUNTED' and "Year"::integer not between 2010 and 2012`,
       "a check is dated in another year than its file's": `year("Issue Date"::date) <> "Year"::integer`,
       "another column repeats a name that is left out": `not coalesce(${nychaNamed}, false) and ${nameRepeated}`,
       // A number can be on two payments, of two amounts. With one amount too, nothing could tell their lines apart, and voiding one would take out
@@ -613,7 +613,7 @@ export const TABLES = {
     rules: {
       // Another way than the one that chose the names.
       "no name of a person got through":
-        "payee_name is not null and name_left_out or spending_category = 'Contracts' and regexp_matches(upper(payee_name), 'AD.LITEM|[A-Z] ?/ ?N ?/ ?G|J ?/ ?W ?/ ?O|INFANT|ESTATE OF|DECEASED|GUARDIAN (OF|FOR) |AND ?/ ?OR ') or " +
+        "payee_name is not null and name_left_out or spending_category = 'Contracts' and regexp_matches(upper(payee_name), 'AD.LITEM|[A-Z] ?/ ?N ?/ ?G|J ?/ ?W ?/ ?O|INFANT|ESTATE OF|DECEASED|GUARDIAN (OF|FOR) |(LEGAL|NATURAL) GUARDIAN|/ ?OR\\b') or " +
         "spending_category <> 'Contracts' and payee_name is not null and not starts_with(payee_name, 'N/A') and (regexp_matches(upper(payee_name), 'INFANT|GUARDIAN|ESTATE OF|ATTORNEY|/N/G|J/W/O|C/O') " +
         "or regexp_matches(upper(payee_name), '[^A-Z](PTR|MBR|ET AL|TRUST|MARSHAL)([^A-Z]|$)') and not regexp_matches(upper(payee_name), 'TRUST FUND|^NYC RETIREMENT SYSTEMS TRUST') or regexp_matches(upper(expense_category), 'STIPEND|SELF.?SUFF'))",
       // Each check is the sum of its lines, or a line's share is not what it says. Five numbers of 2018 and 2019 are on two payments each, of
