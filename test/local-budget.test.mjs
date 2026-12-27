@@ -8,6 +8,30 @@ let dir;
 before(() => buildBudgets((dir = newDir())));
 after(() => removeDir(dir));
 
+test("City budget: groups page by page are the whole list, ties by name, and a page past the end or no match has none", async () => {
+  await withCopies(dir, async ({ ask }) => {
+    for (const group_by of ["agency", "expense_category", "fiscal_year"]) {
+      const get = async (args) => (await ask("search_budget", { group_by, ...args })).json;
+      const all = await get({ page_size: 100 });
+      assert.equal(all.groups.length, all.total_groups, group_by);
+      const paged = [];
+      for (let page = 1; page <= all.total_groups; page++) {
+        const one = await get({ page, page_size: 1 });
+        assert.deepEqual([one.totals, one.total_groups], [all.totals, all.total_groups], "the totals are of every group, on any page");
+        paged.push(...one.groups);
+      }
+      assert.deepEqual(paged, all.groups, group_by);
+      if (group_by !== "fiscal_year") {
+        const cents = (g) => Number(g.modified.replace(".", ""));
+        assert.deepEqual(all.groups, [...all.groups].sort((a, b) => cents(b) - cents(a) || (a[group_by].toUpperCase() < b[group_by].toUpperCase() ? -1 : 1)), group_by);
+      }
+      assert.deepEqual((await get({ page: 50, page_size: 100 })).groups ?? [], []);
+      const none = await get({ keyword: "no such words" });
+      assert.deepEqual([none.groups ?? [], none.total_groups ?? 0], [[], 0]);
+    }
+  });
+});
+
 test("City budget: every filter, totals to the cent, and groups", async () => {
   await withCopies(dir, async ({ ask, calls }) => {
     const all = (await ask("search_budget", {})).json;

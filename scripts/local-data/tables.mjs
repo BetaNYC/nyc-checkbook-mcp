@@ -105,14 +105,15 @@ const bySub = (sub, prime) => `case when "Vendor Record Type" = 'Sub Vendor' the
  */
 const ORGANIZATION_ENDING =
   "\\b(INC|INCORPORATED|LLC|L[.]L[.]C|L L C|CORP|CORPORATION|LTD|LIMITED|LLP|L[.]?P|COMPANY|HDFC|ASSOCIATION|AUTHORITY|FOUNDATION)[., ]*$";
-/** Governments, unions and companies whose name has no such ending, or a word that would hide it: whole names, read one by one in the 2018 to 2026
- * files. Never how a name starts: a person's name could come after it. Add one only after reading it. */
+/** Governments, unions and companies whose name has no such ending, or a word that would hide it: whole names, read one by one in the
+ * files of 2010 to 2026. Never how a name starts: a person's name could come after it. Add one only after reading it. */
 const KNOWN_ORGANIZATIONS = JSON.parse(readFileSync(new URL("./nycha-organizations.json", import.meta.url), "utf8"));
 /** Payees on contracts, read the same way: organizations whose name the rule below would leave out. Only for contracts. */
 const CONTRACT_ORGANIZATIONS = JSON.parse(readFileSync(new URL("./nycha-contract-organizations.json", import.meta.url), "utf8"));
 /** THE CHOICE about people paid on a contract under their own name: arbitrators and artists, but most of them workers hired by the hour before 2016.
  * true: only organizations are named on a contract. false: everybody on a contract is, but for the shapes of `personOnContract`. After a change: build
- * the table again, and change what README.md, DATA-SOURCES.json (then data.json) and src/local-other-spending.ts say of people on contracts. */
+ * the table again, and change what README.md, DATA-SOURCES.json (then data.json) and src/local-other-spending.ts say of people on contracts; a test fails
+ * until the last one is done. */
 export const LEAVE_OUT_PEOPLE_ON_CONTRACTS = true;
 /** Signs of a person, or of a payment to more than one payee. The last two: somebody who works alone, such as an arbitrator, and a letter the rules below cannot read. */
 const PERSON =
@@ -163,15 +164,16 @@ const PLACE_SURNAME =
 const PLACE_PERSON = `^([0-9]+ )?([A-Z]+[AEIOUY]|[A-Z]*[AEIOUY][A-Z]+|[A-Z][.]?)( [A-Z][.]?)? ${PLACE_SURNAME}\\b|^${PLACE_SURNAME}, ?[A-Z]+`;
 const businessOnly =
   `(not regexp_matches(trim(regexp_replace(${unstuck}, '[ .]+', ' ', 'g')), ${q(PLACE_PERSON)}) and (not regexp_matches(${nameWords}, ${q(INITIALS)}) or regexp_matches(${vendor}, ${q(STREET_OR_PLACE)})) and regexp_matches(upper("Vendor"), ${q("[0-9]|" + BUSINESS_WORD)}) and not regexp_matches(case when regexp_matches("Vendor", '^ *[0-9]') then ${without(without(without(apart, PLACE), BUSINESS_WORD), NOT_A_NAME)} else ${nameWords} end, ${q(SOMEBODY)}))`;
-/** In a Section 8 name that does not start with a number, a mark that can join its owner to a company: "PAT TOWERS/NYC REALTY LLC" or
- * "PAT TOWERS/123 REALTY LLC", where the surname is one of the words taken out above. A number alone in brackets, "(87)", joins nothing. */
-const OWNER_AND_COMPANY = "^[^0-9]*([/+;:(] *[A-Z]|[/+;:] *[0-9]|[(] *[0-9]+[^0-9)])";
+/** In a Section 8 name, a mark that can join its owner to a company: "PAT TOWERS/NYC REALTY LLC", "PAT TOWERS/123 REALTY LLC", "PAT TOWERS, NYC
+ * REALTY LLC" or "123 REALTY/PAT TOWERS LLC", where the surname is one of the words taken out above. A number alone in brackets, "(87)", joins
+ * nothing, and neither does a hyphen in or after the first word: "MID-BRONX HDFC". */
+const OWNER_AND_COMPANY = "^[^0-9]*([/+;:(] *[A-Z]|[/+;:] *[0-9]|[(] *[0-9]+[^0-9)]|, *[A-Z0-9])|^[^0-9 ]+ [^0-9]*[^0-9 ] ?- ?[A-Z0-9]|^[0-9].*[/+;:] *[A-Z]+ [A-Z]";
 /** The category in capitals, with one space for whatever is between its words: "Self-Sufficiency" is SELF SUFFICIENCY. */
 const category = `trim(regexp_replace(upper(coalesce("Expense Category", '')), '[^A-Z0-9]+', ' ', 'g'))`;
 /** Never named on a contract, whatever the choice above: somebody a court named to act for another person, a child, a guardian, an estate, a joint
  * payee, and names joined by OR, with no number and no ending of an organization. It hides some companies too, but for those on the lists. */
 const LEGAL_PERSON =
-  "\\bAD[ .-]+LITEM\\b|\\b[A-Z] ?/ ?N ?/ ?G\\b|\\bN ?/ ?G\\b|\\b[A-Z][.]N[.]G\\b|J ?/ ?W ?/ ?O|\\bJ[.]W[.]O|\\bINFANTS?\\b|\\bA MINOR\\b|, ?MINORS?\\b|\\bMINORS?[. ]*$|[(]MINOR|\\bMINOR CHILD|\\bGUARDIANS? (OF|FOR)\\b|\\b(LEGAL|AS) GUARDIAN|[,(] ?GUARDIAN|\\bGUARDIANS?[. ]*$|\\bC ?/ ?O\\b|\\bESTATE OF\\b|\\bDECEASED\\b|\\bEXECUT(OR|RIX)\\b|\\bADMINISTRAT(OR|RIX) OF\\b|BENEFIT OF";
+  "\\bAD[ .-]+LITEM\\b|\\b[A-Z] ?/ ?N ?/ ?G\\b|\\bN ?/ ?G\\b|\\b[A-Z][.]N[.]G\\b|J ?/ ?W ?/ ?O|\\bJ[.]W[.]O|\\bINFANTS?\\b|\\bA MINOR\\b|, ?MINORS?\\b|\\bMINORS?[. ]*$|[(]MINOR|\\bMINOR CHILD|\\bGUARDIANS? (OF|FOR)\\b|\\b(LEGAL|AS) GUARDIAN|[,(] ?GUARDIAN|\\bGUARDIANS?[. ]*$|\\bC ?/ ?O\\b|\\bESTATE OF\\b|\\bDECEASED\\b|\\bEXECUT(OR|RIX)\\b|\\bADMINISTRAT(OR|RIX) OF\\b|, ?ADMINISTRAT(OR|RIX)\\b|BENEFIT OF|\\bEST[.]? OF\\b|\\bC[.]O[.]|\\bF ?/ ?B ?/ ?O\\b|\\bF[.]B[.]O|\\bFBO\\b|\\bINF[.]|, ?INF\\b|\\bDEC'D";
 const TWO_BY_OR = "^[^0-9]*[^0-9 ] ?(AND ?/ ?|& ?/ ?|/ ?)?\\bOR [^0-9]*$";
 const listed = (names) => `trim(upper("Vendor")) in (${names.map(q).join(", ")})`;
 const listedOnContract = listed([...KNOWN_ORGANIZATIONS, ...CONTRACT_ORGANIZATIONS]);
@@ -184,7 +186,7 @@ const namedElsewhere =
   // Of the payments that go to people, only a public body's own, and nobody paid from a tenant's savings or a stipend.
   `${listed(KNOWN_ORGANIZATIONS)} and (not regexp_matches(${category}, ${q(TO_PEOPLE)}) or not regexp_matches(${category}, 'SELF ?SUFF|STIPEND|\\b(FSS|F S S)\\b') and regexp_matches(${vendor}, '^(NEW YORK CITY|NYC|NEW YORK STATE|NYS|BRIDGES AND TUNNELS)( |$)')) ` +
   `or not regexp_matches(${category}, ${q(TO_PEOPLE)}) and ${ORGANIZATION} ` +
-  `and case when "Spending Category" = 'Section 8' or "Section 8" = 'Y' then not regexp_matches(${vendor}, ${q(OWNER_AND_COMPANY)}) and ${businessOnly} else ${NOT_JOINED} end`;
+  `and case when "Spending Category" = 'Section 8' or "Section 8" = 'Y' then not regexp_matches(regexp_replace(${vendor}, ${q(LEGAL_COMMA)}, ' \\1', 'g'), ${q(OWNER_AND_COMPANY)}) and ${businessOnly} else ${NOT_JOINED} end`;
 /** Whether the file names a line's payee, with either choice: the tests look at both. */
 export const nychaNamedWhen = (leaveOutPeople) => `("Vendor" in ('N/A', 'N/A(Privacy/Security)') or case when "Spending Category" = 'Contracts' then not ${personOnContract} and ${namedOnContract(leaveOutPeople)} else ${namedElsewhere} end)`;
 const nychaNamed = nychaNamedWhen(LEAVE_OUT_PEOPLE_ON_CONTRACTS);
@@ -611,8 +613,9 @@ export const TABLES = {
     rules: {
       // Another way than the one that chose the names.
       "no name of a person got through":
+        "payee_name is not null and name_left_out or spending_category = 'Contracts' and regexp_matches(upper(payee_name), 'AD.LITEM|[A-Z] ?/ ?N ?/ ?G|J ?/ ?W ?/ ?O|INFANT|ESTATE OF|DECEASED|GUARDIAN (OF|FOR) |AND ?/ ?OR ') or " +
         "spending_category <> 'Contracts' and payee_name is not null and not starts_with(payee_name, 'N/A') and (regexp_matches(upper(payee_name), 'INFANT|GUARDIAN|ESTATE OF|ATTORNEY|/N/G|J/W/O|C/O') " +
-        "or regexp_matches(upper(payee_name), '[^A-Z](PTR|MBR|ET AL|TRUST|MARSHAL)([^A-Z]|$)') and not regexp_matches(upper(payee_name), 'TRUST FUND|^NYC RETIREMENT SYSTEMS TRUST') or regexp_matches(upper(expense_category), 'STIPEND|SELF.?SUFF') or name_left_out)",
+        "or regexp_matches(upper(payee_name), '[^A-Z](PTR|MBR|ET AL|TRUST|MARSHAL)([^A-Z]|$)') and not regexp_matches(upper(payee_name), 'TRUST FUND|^NYC RETIREMENT SYSTEMS TRUST') or regexp_matches(upper(expense_category), 'STIPEND|SELF.?SUFF'))",
       // Each check is the sum of its lines, or a line's share is not what it says. Five numbers of 2018 and 2019 are on two payments each, of
       // two amounts, to one payee on one day: so by number and amount.
       "a check is not the sum of its lines":
