@@ -86,7 +86,7 @@ export const NYCHA_SPENDING: SimpleTable = {
     keyword: containsAny("expense_category", "funding_source", "responsibility_center", "program", "project"),
   },
   groups: {
-    fiscal_year: { sql: "fiscal_year", byTime: true }, issue_month: { sql: "strftime(issue_date, '%Y-%m')", byTime: true }, payee_name: { sql: `case when name_left_out then '${NAME_LEFT_OUT}' else payee_name end` }, contract_id: { sql: "contract_id" },
+    fiscal_year: { sql: "fiscal_year", byTime: true }, issue_month: { sql: "strftime(issue_date, '%Y-%m')", byTime: true, from: "issue_date" }, payee_name: { sql: `case when name_left_out then '${NAME_LEFT_OUT}' else payee_name end` }, contract_id: { sql: "contract_id" },
     spending_category: { sql: "spending_category" }, expense_category: { sql: "expense_category" }, industry: { sql: "industry" }, funding_source: { sql: "funding_source" }, responsibility_center: { sql: "responsibility_center" },
   },
   columns: `case when name_left_out then '${NAME_LEFT_OUT}' else coalesce(payee_name, '') end as payee_name, ` + ["contract_id", "amount_spent", "check_amount", "issue_date", "document_id", "check_status", "spending_category", "expense_category", "industry", "funding_source", "responsibility_center", "program", "project", "purchase_order_type", "release_number", "fiscal_year"].map((c) => TEXT(c)).join(", "),

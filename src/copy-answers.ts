@@ -6,7 +6,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { DEFAULT_COLUMNS, type Criteria } from "./checkbook.js";
 import { aboutCopy, LOCAL_PAGE_MAX, LocalStoreError, NotInCopyError, SUM_GROUPS, checkFilters, coverage, type LocalSpending, type SumGroup } from "./local-spending.js";
 import type { LocalRow, LocalStore } from "./local-store.js";
-import { aboutNames, aboutTable, copyGroups, copyPage, checkLiveRanges, checkValues, hasContract, isKnownName, liveLimits, openEnds, type CopyTable, type NamesMet } from "./local-tables.js";
+import { aboutNames, aboutTable, copyGroups, copyPage, copySums, checkLiveRanges, checkValues, hasContract, isKnownName, liveLimits, openEnds, type CopyTable, type NamesMet } from "./local-tables.js";
 import { BLANK, BUDGET_TABLES, largestOf, sumsOf, type SimpleTable } from "./local-budget.js";
 import { NYCEDC_SPENDING, NYCHA_SPENDING, OTHER_SPENDING_TABLES } from "./local-other-spending.js";
 import {
@@ -604,7 +604,7 @@ async function simpleFromCopy(store: LocalStore, def: SimpleTable, tool: string,
   if (by && !Object.hasOwn(def.groups, by)) throw new GuidanceError(`${def.title.replace("Checkbook NYC's ", "")} can be grouped by ${Object.keys(def.groups).join(", ")}.`);
   const base = { criteria: [...openEnds(criteria, { ...input }), ...valueCriteria({ keyword: input.keyword }, { keyword: "keyword" })], only: "true", page, pageSize, measures: sumsOf(def), kind: "'record'", ...payeeAsked(criteria) };
   const found = by
-    ? await copyGroups(store, def, { ...base, by, groupMeasures: `count(*) as records, ${sumsOf(def)}`, largest: largestOf(def) }, signal)
+    ? await copySums(store, def, { ...base, by, sums: def.sums, blank: def.blank, blankName: BLANK, largest: largestOf(def) }, signal)
     : await copyPage(store, def, { ...base, columns: def.columns, order: def.order, day: def.day, countsOnly: totalsOnly }, signal);
   const { kind: _kind, n, ...totals } = noBlanks(found.counts[0] ?? {});
   if ("groups" in found) found.groups = found.groups.map(noBlanks);

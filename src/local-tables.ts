@@ -75,8 +75,9 @@ export interface CopyTable {
   leaveOut?: string;
   /** A column worked out over the matching rows, as "SQL as name", for the counts and sums. */
   over?: string;
-  /** What group_by can name: the SQL, and whether groups go by time. */
-  groups: Readonly<Record<string, { sql: string; byTime?: boolean }>>;
+  /** What group_by can name: the SQL, and whether groups go by time. `from` is the column the SQL is worked out from, when it has far
+   * fewer values than the table has records: copySums then works it out once for each value. */
+  groups: Readonly<Record<string, { sql: string; byTime?: boolean; from?: string }>>;
 }
 
 /** The spec's facts for `lookups`: each column's names, with their codes where the file has them.
@@ -441,6 +442,47 @@ export async function copyGroups(
   }, signal);
   const [counts, [count], groups, names] = results;
   return { table, counts, groups, total: Number(count.k), ...(names ? { names: namesMet(names) } : {}) };
+}
+
+/** What copyGroups does, for a table whose every record is one kind and whose columns are only added up: it reads the records once,
+ * not three times. `blank` is as in SimpleTable, and `blankName` its name in the answer. */
+export async function copySums(
+  store: LocalStore,
+  def: CopyTable,
+  r: Pick<PageRequest, "criteria" | "page" | "pageSize" | "names"> & { by: string; sums: readonly string[]; blank?: string; blankName: string; largest: string },
+  signal?: AbortSignal
+): Promise<CopyGroups> {
+  const offset = offsetOf(r.page, r.pageSize);
+  const g = def.groups[r.by];
+  const added = [...r.sums, ...(r.blank ? [r.blankName] : [])];
+  // No amount at all in a group is 0.00, as in the other tables' groups.
+  const again = [...r.sums.map((c) => `coalesce(sum(${c}), 0)::decimal(38,2) as ${c}`), ...(r.blank ? [`sum(${r.blankName})::bigint as ${r.blankName}`] : [])].join(", ");
+  const value = g.from ? g.sql : "c";
+  const { table, results } = await store.ask(def.spec.name, (t) => {
+    const { where, values } = whereOf(def, t, r.criteria);
+    return [
+      {
+        // First by the value as it is in the file, then by what the group is called: names that differ only in case are one group.
+        sql:
+          `with few as (select ${g.from ?? `${g.sql} as c`}, count(*) as records, ${r.sums.map((c) => `sum(${c}) as ${c}`).join(", ")}${r.blank ? `, count(*) filter (where ${r.blank}) as ${r.blankName}` : ""} from t where ${where} group by 1), ` +
+          `g as materialized (select ${g.byTime ? value : `upper(${value})`} as g, max(${value}) as label, sum(records)::bigint as records, ${again} from few group by 1), ` +
+          `page as (select * from g order by ${g.byTime ? "g nulls last" : `${r.largest}, g nulls last`} limit ${r.pageSize} offset ${offset}) ` +
+          `select 0 as part, 0 as place, null as "group", count(*) as k, coalesce(sum(records), 0)::bigint as records, ${added.map((c) => `sum(${c})::varchar as ${c}`).join(", ")} from g ` +
+          `union all select 1, row_number() over (order by ${g.byTime ? "g nulls last" : `${r.largest}, g nulls last`}), coalesce(label::varchar, ''), 0, records, ${added.map((c) => `${c}::varchar`).join(", ")} from page order by 1, 2`,
+        values,
+      },
+      ...(r.names ? [namesQuery(def, t, r.criteria, "true", r.names)] : []),
+    ];
+  }, signal);
+  const [[all, ...rows], names] = results;
+  const { part: _part, place: _place, group: _group, k, records, ...totals } = all;
+  return {
+    table,
+    counts: Number(records) ? [{ kind: "record", n: records, ...totals }] : [],
+    groups: rows.map(({ part: _p, place: _q, k: _k, ...row }) => row),
+    total: Number(k),
+    ...(names ? { names: namesMet(names) } : {}),
+  };
 }
 
 /** Whether the copy has a contract with this number, whatever the other filters are. `rows` narrows what counts as having it. */
