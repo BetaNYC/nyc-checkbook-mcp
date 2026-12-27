@@ -471,7 +471,7 @@ npm install @betanyc/nyc-checkbook-mcp @duckdb/node-api@2.0.1-r.2
 
 With `npm install -g`, name both the same way. If the package is a folder you unpacked yourself, run `npm install @duckdb/node-api@2.0.1-r.2` in the folder **above** it. Inside the package's own folder, `npm install` with `--omit=dev` says "up to date" and installs nothing.
 
-If the server cannot use the copy, it says why in its log (stderr): the engine is missing, there is no file, or the file does not match its checksum. It looks at the first spending question, not at startup, and writes each reason once. People who ask see only that the copy is not available.
+If the server cannot use the copy, it says why in its log (stderr): the engine is missing, there is no file, or the file does not match its checksum. It checks when it starts, and again when spending questions come in, and writes each reason once. People who ask see only that the copy is not available.
 
 Two questions run at a time; up to 40 wait, at most 20 seconds each. A big question can use up to 256 MB in the system's temporary folder while it runs.
 
