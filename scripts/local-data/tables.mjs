@@ -13,7 +13,7 @@ export const PATTERNS = {
   day: "[0-9]{4}-[0-9]{2}-[0-9]{2}",
   "day or none": "-?|[0-9]{4}-[0-9]{2}-[0-9]{2}",
   "US day or none": "-?|[0-9]{2}/[0-9]{2}/[0-9]{4}",
-  whole: "[0-9]+",
+  whole: "0|[1-9][0-9]*", // "02" would be another version than "2" to a check, and the same one in the file
   year: "20[0-9]{2}",
   "whole or none": "-?|[0-9]+",
   "yes or no": "((Yes|No) ?)?",
@@ -53,10 +53,10 @@ const agencyName = (c) => `case ${agencyByName(c)} ${Object.entries(CODES.agency
 const agencyByName = (c) => `case "${c}" ${[...AGENCIES].map(([name, k]) => `when ${q(name)} then ${q(k)}`).join(" ")} end`;
 /** NYCHA's note on what a purchase is for. On an agreement it is a title. On a purchase order staff type
  * anything there, and some notes name a tenant, so BetaNYC's copy leaves those out, and the email addresses and phone
- * numbers from the rest. */
+ * numbers from the rest. Ten digits in a row stay: in the titles those are quote and contract numbers. */
 const nychaPurpose = (c, type) =>
   `case when "${type}" in ('BLANKET AGREEMENT', 'PLANNED AGREEMENT') and not regexp_matches(upper("${c}"), ${q("RELOCATION SERVICES DEP|\\bATTN\\b|\\bM(R|S|RS)[.] ")}) then ` +
-  `regexp_replace(regexp_replace(${text(c)}, ${q("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+")}, '[email left out]', 'g'), ${q("[(]?[0-9]{3}[)]?[-. ]+[0-9]{3}[-. ][0-9]{4}")}, '[phone left out]', 'g') end`;
+  `regexp_replace(regexp_replace(${text(c)}, ${q("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+[.][A-Za-z0-9.-]+")}, '[email left out]', 'g'), ${q("[(][0-9]{3}[)][-. ]*[0-9]{3}[-. ]?[0-9]{4}|\\b[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}\\b")}, '[phone left out]', 'g') end`;
 
 /** Kinds of citywide contract, from the document code. */
 const KINDS = { CT1: "contract", CTR: "contract", CTA1: "order", MA1: "master", MMA1: "master", MAR: "master", DO1: "delivery_order", RCT1: "revenue" };
@@ -318,7 +318,7 @@ export const TABLES = {
     repeats: [{ where: `"Record Type" = 'Agreement'`, by: ["Contract ID"], mayDiffer: [] }],
     unique: [{ where: `"Record Type" = 'Release'`, by: ["Contract ID", "Release Number"] }],
     rules: {
-      "no note of a purchase order, email address or phone number got through": "purpose is not null and (purchase_order_type = 'PURCHASE ORDER' or contains(purpose, '@') and regexp_matches(purpose, '@[A-Za-z]+[.]') or regexp_matches(purpose, '[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}'))",
+      "no note of a purchase order, email address or phone number got through": "purpose is not null and (purchase_order_type = 'PURCHASE ORDER' or contains(purpose, '@') and regexp_matches(purpose, '@[A-Za-z]+[.]') or regexp_matches(purpose, '(^|[^0-9])[0-9]{3}[^0-9A-Za-z]{1,3}[0-9]{3}[^0-9A-Za-z]?[0-9]{4}([^0-9]|$)'))",
       "every contract has its amount": "kind = 'contract' and current_amount is null",
     },
   },

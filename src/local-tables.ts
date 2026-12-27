@@ -258,8 +258,9 @@ export function namesSql({ where, values: others }: { where: string; values: str
 }
 export const namesMet = (rows: readonly LocalRow[]): NamesMet => ({ total: Number(rows[0]?.total ?? 0), whole: rows[0]?.whole === true, top: rows.map((x) => ({ name: String(x.name), count: Number(x.n) })) });
 /** What an answer says of the names it met. Undefined when there is only the one asked for. */
-export function aboutNames(met: NamesMet | undefined, asked: { value: string; exact: boolean; what: string }): Record<string, unknown> | undefined {
+export function aboutNames(met: NamesMet | undefined, asked: { value: string; exact: boolean; what: string; counted: string }): Record<string, unknown> | undefined {
   if (!met) return undefined;
+  const list = (names: NamesMet["top"]) => names.map((x) => ({ name: x.name, [asked.counted]: x.count }));
   const same = (name: string) => name.toUpperCase() === asked.value.toUpperCase();
   if (asked.exact) {
     const others = met.top.filter((x) => !same(x.name)).slice(0, NAMES_LISTED);
@@ -267,16 +268,16 @@ export function aboutNames(met: NamesMet | undefined, asked: { value: string; ex
     const n = met.total - (met.whole ? 1 : 0);
     return {
       [`other_${asked.what}_names_not_counted`]: {
-        note: `Only the exact name "${asked.value}" is counted. ${n.toLocaleString("en-US")} other ${asked.what} name${n === 1 ? " contains" : "s contain"} it and may be the same organization; ${n === 1 ? "it is" : "they are"} NOT in the counts and sums here. To include ${n === 1 ? "it" : "them"}, leave out ${asked.what}_match.`,
-        names: others,
+        note: `Only the exact name "${asked.value}" is counted. ${n.toLocaleString("en-US")} other ${asked.what} name${n === 1 ? " contains" : "s contain"} it and may be the same organization; ${n === 1 ? "it is" : "they are"} NOT in the counts and sums here. To include ${n === 1 ? "it" : "them"}, leave out ${asked.what}_match.${n > others.length ? ` The ${others.length} with the most ${asked.counted} are listed.` : ""}`,
+        names: list(others),
       },
     };
   }
   if (met.total < 2) return undefined;
   return {
     [`${asked.what}_names_counted`]: {
-      note: `The counts and sums join ${met.total.toLocaleString("en-US")} ${asked.what} names that contain "${asked.value}"${met.total > NAMES_LISTED ? `; the ${NAMES_LISTED} with the most records are listed` : ""}. They may not all be the same organization.`,
-      names: met.top.slice(0, NAMES_LISTED),
+      note: `The counts and sums join ${met.total.toLocaleString("en-US")} ${asked.what} names that contain "${asked.value}"${met.total > NAMES_LISTED ? `; the ${NAMES_LISTED} with the most ${asked.counted} are listed` : ""}. They may not all be the same organization.`,
+      names: list(met.top.slice(0, NAMES_LISTED)),
     },
   };
 }
