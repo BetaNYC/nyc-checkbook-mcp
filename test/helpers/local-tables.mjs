@@ -2,7 +2,7 @@
 // out like Checkbook NYC's downloads. No network.
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { TABLES } from "../../scripts/local-data/tables.mjs";
 import { newDir, removeDir } from "./local-data.mjs";
@@ -13,14 +13,14 @@ export const toCsv = (table, rows, columns = TABLES[table].columns) =>
   [columns, ...rows.map((r) => columns.map((h) => r[h] ?? ""))].map((l) => l.map((v) => `"${v.replaceAll('"', '""')}"`).join(",")).join("\n") + "\n";
 
 /** Builds one table into `dir`. */
-export function buildTable(dir, table, rows, { date = "2026-12-20", expect = rows.length, columns, second } = {}) {
+export function buildTable(dir, table, rows, { date = "2026-12-20", expect = rows.length, columns, second, again } = {}) {
   const work = newDir();
   try {
     const input = join(work, "in.csv");
     writeFileSync(input, toCsv(table, rows, columns));
     const input2 = join(work, "in2.csv");
     if (second) writeFileSync(input2, toCsv(table, second, [...TABLES[table].columns, "Surprise"]));
-    execFileSync(process.execPath, [BUILD, "--table", table, "--input", input, ...(second ? ["--input", input2] : []), "--out", dir, "--data-date", date, "--expect-rows", String(expect), "--memory", "500MB", "--threads", "1"], { stdio: ["ignore", "ignore", "pipe"] });
+    execFileSync(process.execPath, [BUILD, "--table", table, "--input", input, ...(second ? ["--input", input2] : []), ...(again ? ["--input", relative(process.cwd(), input)] : []), "--out", dir, "--data-date", date, "--expect-rows", String(expect), "--memory", "500MB", "--threads", "1"], { stdio: ["ignore", "ignore", "pipe"] });
   } finally {
     removeDir(work);
   }
@@ -96,9 +96,9 @@ export function buildContracts(dir) {
   buildTable(dir, "contracts-pending", [pending(), pending({ "Contract ID": "CTR10220270000001", Version: "3", "Received Date": "2026-12-10" }), pending({ "Contract ID": "CT110220270000003", "Document Code": "CT1", "Current Amount": "5.00", Purpose: "COFFEE", "Parent Contract ID": "MA1X" }), pending({ "Contract ID": "MAR06820238200436", "Document Code": "RCT1", Agency: "Administration for Children's Services" }), pending({ "Contract ID": "RCT184620270000002", "Document Code": "RCT1", Agency: "Department of Parks and Recreation" })]);
   buildTable(dir, "contracts-nycedc", [edc({ "Contract ID": "MMA180120200000009", "Document Code": "MMA1", "Commodity Line": "", "Entity Contract #": "E9", "Start Date": "2020-01-01", "Prime Vendor": "Master Co" }), edc(), edc({ "Commodity Line": "2" }), edc({ "Contract ID": "CTA180120230000002", "Start Date": "2022-01-01", "Prime Vendor": "To Be Announced" })]);
   buildTable(dir, "contracts-nycha", [
-    nycha("Agreement"), nycha("Release"), nycha("Line"), nycha("Line", { "Line Number": "2", "Line Invoiced Amount": "" }),
+    nycha("Agreement"), nycha("Release"), nycha("Line"), nycha("Line", { "Line Number": "2", "Line Invoiced Amount": "" }), nycha("Line", { "Contract ID": "BA3000004", Vendor: "NO INVOICE CO", "Responsibility Center": "BALANCE SHEET", "Line Invoiced Amount": "" }),
     nycha("Agreement", { "Contract ID": "PO1000002", "Purchase Order Type": "PURCHASE ORDER", "Start Date": "-", "End Date": "-", "Approved Date": "03/01/2025", "Contract Current Amount": "5.00", Vendor: "ACME INC", Purpose: "MOVING PAT TENANT" }),
     nycha("Agreement", { "Contract ID": "PO1000002", "Purchase Order Type": "PURCHASE ORDER", "Start Date": "-", "End Date": "-", "Approved Date": "03/01/2025", "Contract Current Amount": "5.00", Vendor: "ACME INC", Purpose: "MOVING PAT TENANT" }), // twice in the download
-    nycha("Agreement", { "Contract ID": "BA2000003", "Start Date": "01/01/2027", "Contract Current Amount": "1.00", Vendor: "FUTURE CO", Industry: "Repair", Purpose: "ROOF WORK - pat.worker@nycha.example.gov (212) 555-0100" }), // starts after the download
+    nycha("Agreement", { "Contract ID": "BA2000003", "Start Date": "01/01/2027", "Contract Current Amount": "1.00", Vendor: "FUTURE CO", Industry: "Repair", Purpose: "ROOF WORK@SITE - pat.worker@nycha.example.gov (212) 555-0100, (212)555-0101 or 212-555-0102, QUOTE 2030568027" }), // starts after the download
   ]);
 }

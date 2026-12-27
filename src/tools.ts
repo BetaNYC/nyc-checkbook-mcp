@@ -465,8 +465,10 @@ async function copyOrLive(
   // The copy takes names where the API takes codes only: a name is never sent there as a code. The
   // names come from the copy, so wait for its first check.
   if (Object.keys(def.codes ?? {}).some((k) => (input as Record<string, unknown>)[k])) {
-    await local.store.table(def.spec.name, signal).catch(() => undefined);
-    if (signal.aborted) throw new LocalStoreError("canceled", "the question was canceled");
+    await local.store.table(def.spec.name, signal).catch((err) => {
+      if (signal.aborted) throw new LocalStoreError("canceled", "the question was canceled");
+      if (err instanceof LocalStoreError && err.problem === "starting") throw new GuidanceError(COPY_PROBLEMS(def.title).starting ?? err.message);
+    });
   }
   const live = (note?: Record<string, unknown>) => {
     const named = Object.entries(def.codes ?? {}).filter(([k, code]) => {
@@ -566,7 +568,7 @@ const NOT_ON_DELIVERY_ORDERS = [
 function checkStatusFilters(input: ContractsSearchInput): void {
   const pending = input.status === "pending";
   const other = usedCopyOnly({ ...input }, pending ? ["registration_date_from", "registration_date_to", "contract_includes_sub_vendors"] : ["received_date_from", "received_date_to"]);
-  if (other.length) throw new GuidanceError(`${other.join(" and ")} ${other.length === 1 ? "is" : "are"} only for ${pending ? "registered" : "pending"} contracts. ${pending ? "Use received_date_from and received_date_to" : "Use registration_date_from and registration_date_to"}, or change status.`);
+  if (other.length) throw new GuidanceError(`${other.join(" and ")} ${other.length === 1 ? "is" : "are"} only for ${pending ? "registered" : "pending"} contracts. Leave ${other.length === 1 ? "it" : "them"} out, or change status.${pending ? " Pending contracts have received_date_from and received_date_to." : ""}`);
 }
 
 /** search_contracts from the copy. Undefined when a contract asked for by its number is not there. */
@@ -581,10 +583,10 @@ async function cityFromCopy(store: LocalStore, input: CityInput, signal: AbortSi
   if (id && !pending) checkCategory(id, input.category);
   const records: CityRecords = input.records ?? (id?.startsWith("DO") ? "delivery_orders" : "contracts");
   const { category } = input;
-  // A pending contract asked for by its number: a few revenue ones do not start with RCT.
-  const only = cityOnly(records, pending && id && category === "expense" ? "all" : category);
+  const only = cityOnly(records, category);
   const noUse: string[] = records === "delivery_orders" ? usedCopyOnly({ ...input }, NOT_ON_DELIVERY_ORDERS) : [];
   if (records === "delivery_orders" && input.group_by && NOT_ON_DELIVERY_ORDERS.includes(input.group_by)) noUse.push(`group_by="${input.group_by}"`);
+  if (input.group_by && !Object.hasOwn(def.groups, input.group_by)) throw new GuidanceError(`Pending contracts can be grouped by ${Object.keys(def.groups).join(", ")}.`);
   if (input.group_by === "sub_contract_status" && records !== "sub_vendors") throw new GuidanceError('Only sub-vendor records have a sub_contract_status. Call again with records="sub_vendors".');
   if (noUse.length) throw new GuidanceError(`Delivery orders have no dates, amounts, types or industries in this file, so ${noUse.join(" and ")} cannot be used with them. Use agency_code, vendor_name or parent_contract_id.`);
   const criteria = [
@@ -595,7 +597,6 @@ async function cityFromCopy(store: LocalStore, input: CityInput, signal: AbortSi
   const { page, page_size: pageSize } = input;
   const base = { criteria, only, page, pageSize, measures: cityMeasures(pending), kind: "kind", ...vendorAsked(input, pending ? "count(distinct contract_id)" : undefined) };
   const by = input.group_by;
-  if (by && !Object.hasOwn(def.groups, by)) throw new GuidanceError(`Pending contracts can be grouped by ${Object.keys(def.groups).join(", ")}.`);
   const listing = cityListing(records, category, pending);
   const withSubs = !by && !pending && input.include_sub_vendors === true && records === "contracts" && category !== "revenue";
   const found = by
@@ -611,7 +612,7 @@ async function cityFromCopy(store: LocalStore, input: CityInput, signal: AbortSi
     {
       answered_by: aboutTable(def, found.table, ASK_LIVE),
       counts: matching,
-      ...vendorNames(found, input),
+      ...vendorNames(found, input, pending ? "contracts" : "records"),
       ...(others.length ? { also_match_but_not_counted: others } : {}),
       notes: [
         ...(input.fiscal_year || by === "fiscal_year" ? [CITY_YEAR_NOTE] : []),
@@ -640,24 +641,28 @@ function checkCategory(contract_id: string, category: string): void {
   if (category === "revenue" && !contract_id.startsWith("RCT")) throw new GuidanceError(`${contract_id.slice(0, 40)} is not a revenue contract: their numbers start with RCT. Leave out category.`);
 }
 
-/** The category a contract number shows: a revenue contract's starts with RCT, in the copy and the API. */
-const categoryOf = <C extends string>(contract_id: string | undefined, category: C): C | "revenue" => (contract_id?.startsWith("RCT") ? "revenue" : category);
+/** The category when the caller gives none: expense, or what a contract number shows. A registered revenue
+ * contract's starts with RCT, in the copy and the API. A few pending ones do not, so a pending
+ * contract is looked for in all of them. */
+const categoryOf = (contract_id: string | undefined, pending: boolean): "expense" | "revenue" | "all" =>
+  contract_id?.startsWith("RCT") ? "revenue" : contract_id && pending ? "all" : "expense";
 
 /** For a filter by vendor name: the question which names it met, and what the answer says of them. */
-const vendorAsked = (input: { vendor_name?: string; vendor_match?: string }, count = "count(*)") => (input.vendor_name ? { names: { column: "vendor", value: input.vendor_name, count } } : {});
-const vendorNames = (found: { names?: NamesMet }, input: { vendor_name?: string; vendor_match?: string }) =>
-  aboutNames(found.names, { value: input.vendor_name ?? "", exact: input.vendor_match === "exact", what: "vendor" }) ?? {};
+const vendorAsked = (input: { vendor_name?: string; vendor_match?: string }, count?: string) =>
+  input.vendor_name ? { names: { column: "vendor", value: input.vendor_name, count: count ?? "count(*)" } } : {};
+/** `counted` names what the numbers beside the names are. */
+const vendorNames = (found: { names?: NamesMet }, input: { vendor_name?: string; vendor_match?: string }, counted: string) =>
+  aboutNames(found.names, { value: input.vendor_name ?? "", exact: input.vendor_match === "exact", what: "vendor", counted }) ?? {};
 
 /** Most sub-vendor records get_contract lists. */
 const SUBS_IN_ONE_CONTRACT = 50;
 
 /** get_contract from the copy. Undefined when it is not there. */
-async function oneFromCopy(store: LocalStore, contract_id: string, pending: boolean, asked: string, signal: AbortSignal): Promise<CallToolResult | undefined> {
-  if (!pending) checkCategory(contract_id, asked);
+async function oneFromCopy(store: LocalStore, contract_id: string, pending: boolean, asked: "expense" | "revenue" | undefined, signal: AbortSignal): Promise<CallToolResult | undefined> {
   const def = pending ? CITY_PENDING : CITY_CONTRACTS;
   const kind: CityRecords = contract_id.startsWith("DO") ? "delivery_orders" : "contracts";
-  const category = asked === "revenue" ? "revenue" : "expense";
-  const only = pending ? cityOnly("contracts", "all") : cityOnly(kind, category);
+  const category = asked ?? categoryOf(contract_id, pending);
+  const only = cityOnly(kind, category);
   const listing = cityListing(kind, category, pending);
   const { table, counts, records, more } = await copyPage(
     store,
@@ -669,7 +674,10 @@ async function oneFromCopy(store: LocalStore, contract_id: string, pending: bool
     },
     signal
   );
-  if (records.length === 0) return undefined;
+  if (records.length === 0) {
+    if (!(await hasContract(store, def, contract_id, signal, "contract_id", "kind <> 'sub_vendor'"))) return undefined;
+    throw new GuidanceError(`${contract_id.slice(0, 40)} is not ${asked === "expense" ? "an expense" : "a revenue"} contract. Leave out category.`);
+  }
   const [subs = [], orders = []] = more;
   const { total } = countsOf(counts, kindsIn(only));
   return textResult(
@@ -727,7 +735,7 @@ async function nychaFromCopy(store: LocalStore, input: EntityInput & { records?:
     {
       answered_by: aboutTable(def, found.table, ASK_LIVE),
       counts: matching,
-      ...vendorNames(found, input),
+      ...vendorNames(found, input, records),
       ...(others.length ? { also_match_but_not_counted: others } : {}),
       notes: [
         ...(input.fiscal_year || by === "fiscal_year" ? [NYCHA_YEAR_NOTE] : []),
@@ -764,7 +772,7 @@ async function nycedcFromCopy(store: LocalStore, input: EntityInput, criteria: C
     {
       answered_by: aboutTable(def, found.table, ASK_LIVE),
       counts: { contracts: Number(all?.contracts ?? 0), master_agreements: Number(all?.master_agreements ?? 0), commodity_lines: Number(all?.lines ?? 0) },
-      ...vendorNames(found, input),
+      ...vendorNames(found, input, "contracts"),
       notes: [
         "Nearly all of these are orders under a master agreement; the master agreements in the file are counted apart.",
         ...(input.fiscal_year || by === "fiscal_year" ? [NYCEDC_YEAR_NOTE] : []), ...(input.vendor_name || by === "vendor" ? [NAME_NOTE] : [])],
@@ -851,6 +859,9 @@ const nychaCopyShape = {
   live: liveSchema,
 };
 const nycedcCopyShape = { vendor_match: vendorMatchSchema, group_by: groupBySchema(Object.keys(NYCEDC_CONTRACTS.groups)), live: liveSchema };
+/** With a copy there is no default to fill in: an answer must know whether the caller asked for a category. */
+const categorySchema = <K extends string>(names: readonly [K, ...K[]], text: string, copy: unknown) =>
+  (copy ? z.enum(names).optional().describe(`${text}. A contract asked for by its number is found without it`) : z.enum(names).optional().default("expense" as never).describe(text)) as z.ZodOptional<z.ZodEnum<[K, ...K[]]>>;
 /** For a tool that takes `shape` only where there is a copy: typed as always there, and optional. */
 const ifCopy = <S extends z.ZodRawShape>(local: unknown, shape: S): S => (local ? shape : {}) as S;
 
@@ -1528,13 +1539,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             .optional()
             .default("registered")
             .describe("Contract status (default: registered)"),
-          category: z
-            .enum(["expense", "revenue", "all"])
-            .optional()
-            .default("expense")
-            .describe(
-              "Contract category (default: expense). " + CONTRACT_FIELDS
-            ),
+          category: categorySchema(["expense", "revenue", "all"], "Contract category (default: expense). " + CONTRACT_FIELDS, contracts),
           fiscal_year: fiscalYearSchema,
           agency_code: z
             .string()
@@ -1645,7 +1650,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
       },
       async (args, { signal }) =>
         guard(() => {
-          const input = contracts ? { ...args, category: args.records && args.records !== "contracts" ? args.category : categoryOf(args.contract_id, args.category) } : args;
+          const input = contracts ? { ...args, category: args.category ?? (args.records && args.records !== "contracts" ? "expense" : categoryOf(args.contract_id, args.status === "pending")) } : { ...args, category: args.category ?? "expense" };
           if (contracts) checkStatusFilters(input);
           return copyOrLive(
           contracts,
@@ -1695,24 +1700,21 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             .optional()
             .default("registered")
             .describe("Contract status (default: registered)"),
-          category: z
-            .enum(["expense", "revenue"])
-            .optional()
-            .default("expense")
-            .describe("Contract category (default: expense)"),
+          category: categorySchema(["expense", "revenue"], "Contract category (default: expense)", contracts),
           ...ifCopy(contracts, { live: liveSchema }),
         }),
       },
       async ({ contract_id, status, category: asked, live }, { signal }) =>
         guard(() => {
-          const category = contracts ? categoryOf(contract_id, asked) : asked;
+          const inferred = categoryOf(contract_id, false);
+          const category = asked ?? inferred;
           return copyOrLive(
           contracts,
           status === "pending" ? CITY_PENDING : CITY_CONTRACTS,
           { live },
           [],
           signal,
-          (store) => oneFromCopy(store, contract_id, status === "pending", category, signal),
+          (store) => oneFromCopy(store, contract_id, status === "pending", asked, signal),
           async (note) => {
           const criteria: Criteria[] = [
             { name: "status", type: "value", value: status },

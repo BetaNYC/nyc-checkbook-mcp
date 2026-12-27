@@ -22,12 +22,12 @@ before(() => {
 after(() => removeDir(dir));
 
 const REPLY = `<response><status><result>success</result></status><result_records><record_count>1</record_count><t><transaction><agency>LIVE</agency></transaction></t></result_records></response>`;
-const copies = (d = dir) => new LocalSpending(new LocalStore(d, [SPENDING_TABLE, ...CONTRACT_TABLES.map((t) => t.spec)], { log: () => {} }));
-async function withTools(fn, d = dir) {
+const copies = (d = dir, limits) => new LocalSpending(new LocalStore(d, [SPENDING_TABLE, ...CONTRACT_TABLES.map((t) => t.spec)], { log: () => {}, limits }));
+async function withTools(fn, d = dir, limits) {
   const calls = [];
   const original = globalThis.fetch;
   globalThis.fetch = async (_url, init) => (calls.push(String(init?.body)), new Response(REPLY, { status: 200 }));
-  const local = copies(d);
+  const local = copies(d, limits);
   const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
   registerTools(server, local);
   const client = new Client({ name: "local-contracts-test", version: "0" });
@@ -235,7 +235,7 @@ test("what only the live API can answer goes there and says so; what only the co
       [{ vendor_name: "acme", live: true }, /vendor_name works only with BetaNYC's copy/],
       [{ vendor_name: "acme", group_by: "agency", live: true }, /vendor_name and group_by work only/],
       [{ status: "pending", records: "sub_vendors" }, /Pending contracts have no sub-vendor records here/],
-      [{ status: "pending", group_by: "fiscal_year" }, /Pending contracts can be grouped by vendor/],
+      [{ status: "pending", group_by: "fiscal_year" }, /Pending contracts can be grouped by vendor/], [{ status: "pending", group_by: "sub_contract_status" }, /Pending contracts can be grouped by vendor/],
       [{ registration_date_from: "2025-02-30" }, /not a real date/],
       [{ amount_min: 5, amount_max: 1 }, /more than amount_max/],
       [{ page_size: 5000 }, /at most 1,000 from BetaNYC's copy/],
@@ -265,7 +265,14 @@ test("pending contracts", async () => {
     assert.equal((await ask("search_contracts", { status: "pending", parent_contract_id: "MA1X" })).json.total_records, 1);
     assert.equal((await ask("search_contracts", { status: "pending", agency_code: "102", award_method: "competitive bid", received_date_from: "2026-12-05" })).json.total_records, 1);
     for (const args of [{}, { category: "revenue" }]) assert.equal((await ask("search_contracts", { status: "pending", contract_id: "MAR06820238200436", ...args })).json.total_records, 1, "a revenue contract whose number does not say so");
-    assert.equal((await ask("get_contract", { status: "pending", contract_id: "MAR06820238200436", category: "revenue" })).json.total_records, 1);
+    for (const args of [{}, { category: "revenue" }]) assert.equal((await ask("get_contract", { status: "pending", contract_id: "MAR06820238200436", ...args })).json.total_records, 1);
+    // Its group has its money, and a category the caller gives is a filter.
+    const g = (await ask("search_contracts", { status: "pending", contract_id: "MAR06820238200436", group_by: "vendor" })).json;
+    assert.deepEqual([g.groups[0].revenue_contracts, g.groups[0].revenue_amount], [1, "12.00"]);
+    const not = (await ask("search_contracts", { status: "pending", contract_id: "MAR06820238200436", category: "expense" })).json;
+    assert.deepEqual([not.total_records, not.also_match_but_not_counted], [0, [{ kind: "revenue contracts", count: 1 }]]);
+    assert.match((await ask("get_contract", { status: "pending", contract_id: "CT110220270000003", category: "revenue" })).text, /CT110220270000003 is not a revenue contract\. Leave out category/);
+    assert.match((await ask("get_contract", { contract_id: "RCT184620250000005", category: "expense" })).text, /is not an expense contract/);
     assert.equal((await ask("get_contract", { status: "pending", contract_id: "RCT184620270000002" })).json.total_records, 1);
     assert.equal(calls.length, 0);
   });
@@ -275,18 +282,20 @@ test("NYCHA: contracts, releases and lines are never added together", async () =
   await withTools(async ({ ask, calls }) => {
     const r = (await ask("search_nycha_contracts", {})).json; // refused with the live API alone
     assert.deepEqual([r.total_records, r.counts[0].current_amount], [3, "26.00"]);
-    assert.deepEqual(r.also_match_but_not_counted, [{ kind: "lines", count: 2 }, { kind: "releases", count: 1 }]);
+    assert.deepEqual(r.also_match_but_not_counted, [{ kind: "lines", count: 3 }, { kind: "releases", count: 1 }]);
     assert.equal(r.records[1].contract_id, "PO1000002");
     assert.equal((await ask("search_nycha_contracts", { contract_id: "PO1000002" })).json.counts[0].current_amount, "5.00", "a purchase order the download repeats is counted once");
     assert.equal((await ask("search_nycha_contracts", { fiscal_year: "2027" })).json.total_records, 1, "a start after the download");
     // Notes that can name people are not in the copy.
-    assert.deepEqual(r.records.map((x) => x.purpose), ["ROOF WORK - [email left out] [phone left out]", "", "SUPPLIES"]);
+    assert.deepEqual(r.records.map((x) => x.purpose), ["ROOF WORK@SITE - [email left out] [phone left out], [phone left out] or [phone left out], QUOTE 2030568027", "", "SUPPLIES"]);
     assert.equal((await ask("search_nycha_contracts", { purpose: "tenant" })).json.total_records, 0);
     for (const args of [{ responsibility_center: "RED HOOK EAST" }, { group_by: "funding_source" }]) assert.match((await ask("search_nycha_contracts", args)).text, /Only lines have a/);
     assert.equal((await ask("search_nycha_contracts", { records: "lines", responsibility_center: "red hook east" })).json.total_records, 2);
     const lines = (await ask("search_nycha_contracts", { records: "lines", vendor_name: "fastenal" })).json;
     assert.deepEqual(lines.records.map((x) => [x.line_number, x.item_description, x.line_invoiced_amount]), [["1", "SOAP", "20.00"], ["2", "SOAP", ""]]);
     assert.deepEqual([lines.counts[0].invoiced_amount, lines.counts[0].without_invoiced_amount], ["20.00", 1], "a missing amount is not $0, and the sum says so");
+    const alone = (await ask("search_nycha_contracts", { records: "lines", contract_id: "BA3000004" })).json;
+    assert.deepEqual([alone.counts[0].invoiced_amount, alone.counts[0].without_invoiced_amount], ["", 1]);
     // The year is the calendar year of approval, or of the start.
     assert.deepEqual(ids({ json: (await ask("search_nycha_contracts", { fiscal_year: "2025" })).json }), ["PO1000002"]);
     assert.deepEqual(ids({ json: (await ask("search_nycha_contracts", { fiscal_year: "2024" })).json }), ["BA1000001"]);
@@ -363,6 +372,8 @@ test("the build script stops at a value it cannot read exactly, a new column, or
     for (const other of [{ "Sub Contract Current Amount": "41.00" }, { "Sub Contract Original Amount": "150.00" }]) refuses([city(), sub(), sub(other)], /1 repeated records do not say the same, for example CT185020250000002 001/);
     assert.throws(() => buildTable(d, "contracts-nycha", [nycha("Release"), nycha("Release")]), (e) => /more than once, for example BA1000001 1/.test(String(e.stderr)));
     assert.throws(() => buildTable(d, "contracts-pending", [pending(), pending({ "Current Amount": "9.00" })]), (e) => /more than once/.test(String(e.stderr)));
+    assert.throws(() => buildTable(d, "contracts-pending", [pending(), pending({ Version: "02" })]), (e) => /Version: 1 records, for example "02"/.test(String(e.stderr)));
+    assert.throws(() => buildTable(d, "contracts-nycedc", [edc()], { again: true }), (e) => /named by more than one --input/.test(String(e.stderr)));
     assert.throws(() => buildTable(d, "contracts-nycha", [nycha("Agreement"), nycha("Agreement", { "Contract Current Amount": "99999.99" })]), (e) => /do not say the same/.test(String(e.stderr)));
     assert.throws(() => buildTable(d, "contracts-nycha", [nycha("Agreement", { "Number of Releases": "2.6" })]), (e) => /Number of Releases: 1 records, for example "2\.6"/.test(String(e.stderr)));
     assert.throws(() => buildTable(d, "contracts-nycedc", [edc({ "Spent to date": "" })]), (e) => /Spent to date/.test(String(e.stderr)));
@@ -392,6 +403,14 @@ test("a question canceled while it waits for its turn at the live API sends noth
   });
 });
 
+test("a copy that is still being checked: ask again, and send nothing", async () => {
+  await withTools(async ({ ask, calls }) => {
+    const r = await ask("search_nycha_contracts", { industry: "Repair", live: true });
+    assert.match(r.text, /still checking its copy of .*NYCHA contracts.* Try again in a minute/);
+    assert.equal(calls.length, 0);
+  }, dir, { waitMs: 0 });
+});
+
 test("a short name is not sent as a code while the copy is still being checked", async () => {
   await withTools(async ({ ask, calls }) => {
     assert.match((await ask("search_nycha_contracts", { industry: "Repair", live: true })).text, /only as a code/); // the first question, right after connecting
@@ -410,13 +429,14 @@ test("a filter by vendor name says which names it met, and an exact one which it
     buildTable(d, "contracts-nycha", names.map((n, i) => nycha("Agreement", { "Contract ID": `BA${i}`, Vendor: n })));
     await withTools(async ({ client, ask, calls }) => {
       for (const [tool, args] of [["search_contracts", {}], ["search_contracts", { status: "pending" }], ["search_nycedc_contracts", {}], ["search_nycha_contracts", {}], ["search_contracts", { group_by: "agency" }], ["search_nycha_contracts", { group_by: "vendor" }]]) {
+        const counted = tool === "search_contracts" && !args.status ? "records" : "contracts"; // City records can be orders and master agreements
         const exact = (await ask(tool, { ...args, vendor_name: "Fund for X", vendor_match: "exact" })).json;
         const left = exact.other_vendor_names_not_counted;
-        assert.deepEqual(left.names, [{ name: "Fund For X, Inc.", count: 2 }, { name: "FRIENDS OF THE FUND FOR X", count: 1 }], `${tool} ${JSON.stringify(args)}`);
+        assert.deepEqual(left.names, [{ name: "Fund For X, Inc.", [counted]: 2 }, { name: "FRIENDS OF THE FUND FOR X", [counted]: 1 }], `${tool} ${JSON.stringify(args)}`);
         assert.match(left.note, /^Only the exact name "Fund for X" is counted\. 2 other vendor names contain it and may be the same organization; they are NOT in the counts/);
         const all = (await ask(tool, { ...args, vendor_name: "Fund for X" })).json;
         assert.match(all.vendor_names_counted.note, /join 3 vendor names that contain "Fund for X"/);
-        assert.deepEqual(all.vendor_names_counted.names.map((x) => x.count), [2, 1, 1]);
+        assert.deepEqual(all.vendor_names_counted.names.map((x) => x[counted]), [2, 1, 1]);
         // One name only, and a name nobody has: nothing to say.
         const one = (await ask(tool, { ...args, vendor_name: "OTHER", vendor_match: "exact" })).json;
         assert.ok(!("other_vendor_names_not_counted" in one) && !("vendor_names_counted" in one));

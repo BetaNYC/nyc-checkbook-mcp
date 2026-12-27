@@ -15,7 +15,7 @@
 // step fails, the file in use stays in use. Older files are kept: delete them by hand.
 import { DuckDBInstance } from "@duckdb/node-api";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { PATTERNS, q, TABLES } from "./tables.mjs";
@@ -48,7 +48,9 @@ try {
   // Every file: DuckDB reads the first one's header and then goes by position.
   const files = (await all(o.input.map((g) => `select file from glob(${q(g)})`).join(" union ") + " order by 1")).map((r) => r.file);
   if (!files.length) fail("no input files");
-  if ((await all(o.input.map((g) => `select file from glob(${q(g)})`).join(" union all "))).length !== files.length) fail("a file is named by more than one --input");
+  // By the file itself, not by how its path is written.
+  const named = (await all(o.input.map((g) => `select file from glob(${q(g)})`).join(" union all "))).map((r) => { const s = statSync(realpathSync(r.file)); return `${s.dev}:${s.ino}`; });
+  if (new Set(named).size !== named.length) fail("a file is named by more than one --input");
   let header;
   for (const file of files) {
     const have = (await all(`select column_name from (describe select * from read_csv(${q(file)}, header=true, all_varchar=true))`)).map((r) => r.column_name);
