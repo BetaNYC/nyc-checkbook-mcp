@@ -47,6 +47,9 @@ export const GET_CONTRACT_MAX = 10;
 
 /** Records a search by a NYCHA name reads at once. The most any name that is left out had in 2026 is 66. */
 const FIRST_RECORDS = 1000;
+/** Records a search by title reads at most to know if one of them may be listed. An agreement's title is on each of its lines: the most any
+ * title with something left out had in 2026 is 27,447. */
+const TITLE_RECORDS = 3 * MAX_RECORDS_PER_CALL;
 const incomplete = () =>
   new GuidanceError("Checkbook NYC did not send all the records it matched, so this search has no answer. Do not conclude that there are none, or that there are some. Try again in a few minutes, or search by contract_id.");
 
@@ -61,7 +64,7 @@ export async function runSearch(
   extra?: Record<string, unknown>,
   canceled?: AbortSignal,
   /** A change to each record, and what the answer says of it. `unfindable`: records a search by a name or a title must not find or count. */
-  edit?: { row: (record: Record<string, unknown>) => Record<string, unknown>; says: string; unfindable?: (record: Record<string, unknown>) => boolean }
+  edit?: { row: (record: Record<string, unknown>) => Record<string, unknown>; says: string; unfindable?: (record: Record<string, unknown>) => boolean; byTitle?: boolean }
 ): Promise<CallToolResult> {
   // The API accepts up to 20,000 records per call (confirmed by the
   // Comptroller's office, 2026-07-28). We previously clamped to 1,000, which
@@ -74,7 +77,8 @@ export async function runSearch(
   let shown: string | undefined;
   if (edit?.unfindable) {
     // The count of the matches would say that a name left out is there. So the first records are read at once, whatever the page, and those
-    // are taken out before anything is counted. Only words that match more than a thousand records keep Checkbook NYC's own count and pages.
+    // are taken out before anything is counted. Only words that match more than that keep Checkbook NYC's own count and pages: a search by title
+    // reads up to 20,000 records for its count, and goes on for as long as it has met none that it may list.
     // A reply without all its records is an error that says no number: it could be the number of those left out.
     const whole = async (start: number, max: number) => {
       const r = await get(start, max).catch((e: unknown) => { throw e instanceof CheckbookApiError && e.kind === "silent-empty" ? incomplete() : e; });
@@ -84,8 +88,16 @@ export async function runSearch(
     const most = page === 1 ? Math.max(FIRST_RECORDS, pageSize) : FIRST_RECORDS;
     const first = await whole(0, most);
     const findable = (records: Record<string, unknown>[]) => records.filter((r) => !edit.unfindable!(r));
-    if (first.total_records <= most) {
-      const kept = findable(first.records);
+    let kept = findable(first.records);
+    let read = first.records.length;
+    while (edit.byTitle && read < first.total_records && (first.total_records <= MAX_RECORDS_PER_CALL || !kept.length)) {
+      if (read >= TITLE_RECORDS) throw new GuidanceError("These words match too many records of Checkbook NYC to look through. Add other words of the title, a vendor_name or a contract_id.");
+      const next = await whole(read, MAX_RECORDS_PER_CALL - (read % MAX_RECORDS_PER_CALL));
+      if (!next.records.length) throw incomplete();
+      kept = kept.concat(findable(next.records));
+      read += next.records.length;
+    }
+    if (read >= first.total_records) {
       result = { total_records: kept.length, records: kept.slice(from, from + pageSize) };
     } else {
       const total = first.total_records;
@@ -436,10 +448,10 @@ export function withoutPrivateNotes(record: Record<string, unknown>): Record<str
 }
 /** Whether a search for `words` in titles met them only in what is left out of this record: to list it would say that they are there. */
 export function onlyInWhatIsLeftOut(record: Record<string, unknown>, words: string): boolean {
-  const plain = (text: unknown) => String(text ?? "").toLowerCase().replace(/\s+/g, " ");
+  const plain = (text: unknown) => String(text ?? "").toLowerCase();
   // The words as one piece, as Checkbook NYC looks for them: apart, the pieces of a name can be in the rest of the title. Nothing is met across a mark, or in it.
   const shown = plain(withoutPrivateNotes(record).purpose);
-  return shown !== plain(record.purpose) && !shown.split(/\[(?:name|email|phone) left out\]/).some((part) => part.includes(plain(words)));
+  return (!shown || shown !== plain(record.purpose)) && !shown.split(/\[(?:name|email|phone) left out\]/).some((part) => part.includes(plain(words)));
 }
 export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too, and the names of borough managers in responsibility centers. A vendor that is a child, a guardian, an estate or a joint payee is left out, and no search by name or title finds one, so no match does not mean that there is none; a search by title does not find purchase orders, or words that were left out; every other vendor is named here as Checkbook NYC publishes it, also people whose name BetaNYC's own copy leaves out.";
 

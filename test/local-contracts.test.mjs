@@ -730,7 +730,7 @@ test("a NYCHA vendor's name that is left out of its spending is not in its contr
       assert.deepEqual(await counted({ page_size: 2000 }), [1, 1500, 1500, false]);
       assert.deepEqual(await counted({ page: 9, page_size: 1000 }), [1, 1500 + never.length, 0, false]);
       // A search by title does not say that its words are in a note or a name that was left out, of any vendor.
-      const titled = [["PURCHASE ORDER", "MOVE PAT ROE"], ["BLANKET AGREEMENT", "Boiler work (ABCDEF012345 - P. Roe)"], ["BLANKET AGREEMENT", "Court Reporting (Pat Roe)"], ["BLANKET AGREEMENT", "Boiler parts for Roe Houses"], ["BLANKET AGREEMENT", "Spray equipment (ABCDEF012345 - P. Ray)"], ["PURCHASE ORDER", "MOVE #7"], ["BLANKET AGREEMENT", "Heroes Program (ABCDEF012345 - A. Roe)"], ["BLANKET AGREEMENT", "Fence contact pat.left@example.com, 212-555-0100"]];
+      const titled = [["PURCHASE ORDER", "MOVE PAT ROE"], ["BLANKET AGREEMENT", "Boiler work (ABCDEF012345 - P. Roe)"], ["BLANKET AGREEMENT", "Court Reporting (Pat Roe)"], ["BLANKET AGREEMENT", "Boiler parts for Roe Houses"], ["BLANKET AGREEMENT", "Spray equipment (ABCDEF012345 - P. Ray)"], ["PURCHASE ORDER", "MOVE #7"], ["BLANKET AGREEMENT", "Heroes Program (ABCDEF012345 - A. Roe)"], ["BLANKET AGREEMENT", "Fence contact pat.left.email-phone@example.com, 212-555-0100"]];
       globalThis.fetch = async (_url, init) => {
         const word = String(init.body).match(/<name>purpose<\/name>\s*<type>value<\/type>\s*<value>([^<]*)</)[1].toLowerCase();
         const found = titled.filter(([, p]) => p.toLowerCase().includes(word));
@@ -749,6 +749,33 @@ test("a NYCHA vendor's name that is left out of its spending is not in its contr
       assert.deepEqual([await byTitle("A. Roe"), await byTitle("@"), await byTitle("left"), await byTitle("212"), await byTitle("contact")], [[], [], [], [], ["Fence contact [email left out], [phone left out]"]]);
       assert.deepEqual(await byTitle("spray equipment (abc"), ["Spray equipment (ABCDEF012345 - [name left out])"]);
       assert.deepEqual(await byTitle("BOILER"), ["Boiler work (ABCDEF012345 - [name left out])", titled[3][1]]);
+      // However many lines have the left out words: an agreement's title is on each of them. The stub cuts pages as the API does.
+      const lines = async (hidden, shownToo, purpose, args = {}) => {
+        const all = [...Array(hidden).fill("Boiler work (ABCDEF012345 - P. Roe)"), ...Array(shownToo).fill("Fences at Roe Houses")];
+        let calls = 0;
+        globalThis.fetch = async (_url, init) => {
+          calls++;
+          const at = (t) => Number(String(init.body).match(new RegExp(`<${t}>([0-9]+)</${t}>`))[1]);
+          const found = purpose === "nothing" ? [] : all;
+          const page = found.slice(at("records_from") - 1, at("records_from") - 1 + at("max_records"));
+          return new Response(`<response><status><result>success</result></status><result_records><record_count>${found.length}</record_count>${page.length ? `<t>${page.map((p) => `<transaction><purchase_order_type>BLANKET AGREEMENT</purchase_order_type><vendor>ACME INC</vendor><purpose>${p}</purpose></transaction>`).join("")}</t>` : ""}</result_records></response>`, { status: 200 });
+        };
+        const r = await ask("search_nycha_contracts", { purpose, live: true, page_size: 1, ...args });
+        return { ...r, calls };
+      };
+      const none = same(await lines(0, 0, "nothing"));
+      for (const n of [1, 1001, 20000, 27447]) assert.deepEqual(same(await lines(n, 0, "p. roe")), none, `${n} lines`);
+      const some = await lines(1500, 3, "roe", { page: 2 });
+      assert.deepEqual([some.calls, some.json.total_records, some.json.records.length, some.json.has_more], [2, 3, 1, true]);
+      const broad = await lines(20500, 3, "roe");
+      assert.deepEqual([broad.json.total_records, broad.calls], [3, 3]);
+      const over = await lines(60001, 0, "p. roe");
+      assert.deepEqual([over.error, over.calls], [true, 4]);
+      assert.match(over.text, /match too many records/);
+      assert.doesNotMatch(over.text, /60,?00[01]|ROE/i);
+      // A record that came without its title, in a search by title.
+      globalThis.fetch = async () => new Response(`<response><status><result>success</result></status><result_records><record_count>1</record_count><t><transaction><purchase_order_type>PURCHASE ORDER</purchase_order_type><vendor>ACME INC</vendor></transaction></t></result_records></response>`, { status: 200 });
+      assert.deepEqual(same(await ask("search_nycha_contracts", { purpose: "move", live: true, page_size: 1 })), none);
       // A reply without all its records says no number, which could be the number of those left out.
       for (const [count, sent] of [[1, 0], [2, 1], [1203, 0], [1203, 7]]) {
         globalThis.fetch = async () => new Response(`<response><status><result>success</result></status><result_records><record_count>${count}</record_count>${sent ? `<t>${row(never[0]).repeat(sent)}</t>` : ""}</result_records></response>`, { status: 200 });
