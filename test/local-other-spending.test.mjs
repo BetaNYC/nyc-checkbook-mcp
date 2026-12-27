@@ -105,7 +105,7 @@ test("NYCHA: no person's name is in the file or an answer", async () => {
     assert.equal(r.json.records.filter((x) => x.payee_name === "Name left out by BetaNYC: may be a person").length, PEOPLE.length + (LEAVE_OUT_PEOPLE_ON_CONTRACTS ? 3 : 0));
     assert.doesNotMatch(r.text, words);
     assert.match(r.json.answered_by, /left out payee names that may be a person's/);
-    assert.match(r.json.note, /many different payees, not one; BetaNYC left those names out\. "N\/A" and "N\/A\(Privacy\/Security\)" are different: Checkbook NYC itself does not give those names/);
+    assert.match(r.json.note, /many different payees, not one; BetaNYC left those names out\. No search finds .* "N\/A" and "N\/A\(Privacy\/Security\)" are different: Checkbook NYC itself does not give those names/);
     const g = (await ask("sum_spending", { entity: "nycha", group_by: "payee_name", spending_category: "s8" })).json.groups;
     assert.deepEqual(g.map((x) => [x.payee_name, x.records]), [["Name left out by BetaNYC: may be a person", landlords], ["TWSP HOUSING AUTHORITY", 1], ["N/A(Privacy/Security)", 1]]);
     // Two lines of a person on a contract, and one of a company whose name has no ending and is not on the list.

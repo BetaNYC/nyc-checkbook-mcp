@@ -6,7 +6,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { DEFAULT_COLUMNS, type Criteria } from "./checkbook.js";
 import { aboutCopy, LOCAL_PAGE_MAX, LocalStoreError, NotInCopyError, SUM_GROUPS, checkFilters, coverage, type LocalSpending, type SumGroup } from "./local-spending.js";
 import type { LocalRow, LocalStore } from "./local-store.js";
-import { aboutNames, aboutTable, copyGroups, copyPage, copySums, checkLiveRanges, checkValues, hasContract, isKnownName, liveLimits, openEnds, type CopyTable, type NamesMet } from "./local-tables.js";
+import { aboutNames, aboutTable, copyGroups, copyPage, copySums, checkLiveRanges, checkValues, hasContract, isKnownName, LEFT_OUT_SEARCH, liveLimits, NAME_LEFT_OUT, openEnds, type CopyTable, type NamesMet } from "./local-tables.js";
 import { BLANK, BUDGET_TABLES, largestOf, sumsOf, type SimpleTable } from "./local-budget.js";
 import { NYCEDC_SPENDING, NYCHA_SPENDING, OTHER_SPENDING_TABLES } from "./local-other-spending.js";
 import {
@@ -281,6 +281,8 @@ const CITY_YEAR_NOTE =
   "Checkbook NYC's all-years file has no year column. Here fiscal_year is BetaNYC's own reading: contracts registered between July 1 and June 30 of that year. Checkbook NYC's own list for a year also has other versions of contracts, so its count differs.";
 const MASTER_NOTE =
   "Never add master agreements to the rest: a master agreement's amount is a ceiling, and what was spent on it is mostly the same money as on the orders under it. For money paid, use sum_spending.";
+const NYCHA_NAMES_NOTE =
+  `The vendor "${NAME_LEFT_OUT}" is many different vendors, not one: BetaNYC left out names that may be a person's, also of people paid on a contract under their own name, by one rule for NYCHA's contracts and spending. ${LEFT_OUT_SEARCH}`;
 const NAME_NOTE = "A name match does not prove that two records are the same company or group.";
 const SUB_NOTE =
   "Sub-vendor amounts are part of the prime contract, so never add them to it. Sub-vendor records include ones the agency rejected or canceled: see sub_contract_status, or group_by it.";
@@ -528,6 +530,7 @@ export async function nychaFromCopy(store: LocalStore, input: EntityInput & { re
         ...missing,
         ...(some ? [LINES_NOTE] : []),
         ...(others.length ? [`Each kind repeats the same money. To see another, call again with records="contracts", "releases" or "lines".`] : []),
+        NYCHA_NAMES_NOTE,
         ...(input.vendor_name || by === "vendor" ? [NAME_NOTE] : []),
       ],
       ...("groups" in found && by

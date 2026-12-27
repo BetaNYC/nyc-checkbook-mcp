@@ -1,11 +1,11 @@
 // #77, #38, #8: contracts from BetaNYC's local copies, through the real tools. No network: fetch is stubbed.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { serverInstructions, SERVER_INSTRUCTIONS } from "../dist/betanyc.js";
 import { newDir, removeDir } from "./helpers/local-data.mjs";
-import { buildContracts, buildTable, CITY, city, edc, nycha, pending, sub, withCopies } from "./helpers/local-tables.mjs";
+import { buildContracts, buildTable, CITY, city, edc, nycha, nychaCheck, pending, sub, withCopies } from "./helpers/local-tables.mjs";
 
 let dir;
 before(() => {
@@ -268,7 +268,7 @@ test("NYCHA: contracts, releases and lines are never added together", async () =
     assert.deepEqual(ids({ json: (await ask("search_nycha_contracts", { fiscal_year: "2025" })).json }), ["PO1000002"]);
     assert.deepEqual(ids({ json: (await ask("search_nycha_contracts", { fiscal_year: "2024" })).json }), ["BA1000001"]);
     const g = (await ask("search_nycha_contracts", { group_by: "vendor" })).json;
-    assert.deepEqual(g.groups, [{ vendor: "FASTENAL COMPANY", contracts: 1, current_amount: "20.00", invoiced_amount: "20.00", without_invoiced_amount: 0 }, { vendor: "ACME INC", contracts: 1, current_amount: "5.00", invoiced_amount: "20.00", without_invoiced_amount: 0 }, { vendor: "FUTURE CO", contracts: 1, current_amount: "1.00", invoiced_amount: "20.00", without_invoiced_amount: 0 }]);
+    assert.deepEqual(g.groups, [{ vendor: "FASTENAL COMPANY", contracts: 1, current_amount: "20.00", invoiced_amount: "20.00", without_invoiced_amount: 0 }, { vendor: "ACME INC", contracts: 1, current_amount: "5.00", invoiced_amount: "20.00", without_invoiced_amount: 0 }, { vendor: "FUTURE CO INC", contracts: 1, current_amount: "1.00", invoiced_amount: "20.00", without_invoiced_amount: 0 }]);
     assert.equal(calls.length, 0);
   });
 });
@@ -388,7 +388,7 @@ test("a short name is not sent as a code while the copy is still being checked",
 
 test("a filter by vendor name says which names it met, and an exact one which it left out", async () => {
   const d = newDir();
-  const names = ["FUND FOR X", "FUND FOR X, INC.", "Fund For X, Inc.", "FRIENDS OF THE FUND FOR X", "OTHER"];
+  const names = ["X FUND LLC", "X FUND LLC, INC.", "X Fund LLC, Inc.", "FRIENDS OF THE X FUND LLC", "OTHER INC"];
   const id = (i) => `CT10562025000010${i}`;
   try {
     buildTable(d, "contracts", names.map((n, i) => city({ "Prime Contract ID": id(i), "Prime Vendor": n })));
@@ -399,22 +399,22 @@ test("a filter by vendor name says which names it met, and an exact one which it
       for (const [tool, args] of [["search_contracts", {}], ["search_contracts", { status: "pending" }], ["search_nycedc_contracts", {}], ["search_nycha_contracts", {}], ["search_contracts", { group_by: "agency" }], ["search_nycha_contracts", { group_by: "vendor" }]]) {
         const counted = "contracts";
         const apart = tool === "search_nycedc_contracts" ? { master_agreements: 0 } : tool === "search_contracts" ? { orders: 0, master_agreements: 0 } : {};
-        const exact = (await ask(tool, { ...args, vendor_name: "Fund for X", vendor_match: "exact" })).json;
+        const exact = (await ask(tool, { ...args, vendor_name: "X Fund LLC", vendor_match: "exact" })).json;
         const left = exact.other_vendor_names_not_counted;
-        assert.deepEqual(left.names, [{ name: "Fund For X, Inc.", [counted]: 2, ...apart }, { name: "FRIENDS OF THE FUND FOR X", [counted]: 1, ...apart }], `${tool} ${JSON.stringify(args)}`);
-        assert.match(left.note, /^Only the exact name "Fund for X" is counted\. 2 other vendor names contain it and may be the same organization; they are NOT in the counts/);
-        const all = (await ask(tool, { ...args, vendor_name: "Fund for X" })).json;
-        assert.match(all.vendor_names_counted.note, /join 3 vendor names that contain "Fund for X"/);
+        assert.deepEqual(left.names, [{ name: "X Fund LLC, Inc.", [counted]: 2, ...apart }, { name: "FRIENDS OF THE X FUND LLC", [counted]: 1, ...apart }], `${tool} ${JSON.stringify(args)}`);
+        assert.match(left.note, /^Only the exact name "X Fund LLC" is counted\. 2 other vendor names contain it and may be the same organization; they are NOT in the counts/);
+        const all = (await ask(tool, { ...args, vendor_name: "X Fund LLC" })).json;
+        assert.match(all.vendor_names_counted.note, /join 3 vendor names that contain "X Fund LLC"/);
         assert.deepEqual(all.vendor_names_counted.names.map((x) => x[counted]), [2, 1, 1]);
         // One name only, and a name nobody has: nothing to say.
-        const one = (await ask(tool, { ...args, vendor_name: "OTHER", vendor_match: "exact" })).json;
+        const one = (await ask(tool, { ...args, vendor_name: "OTHER INC", vendor_match: "exact" })).json;
         assert.ok(!("other_vendor_names_not_counted" in one) && !("vendor_names_counted" in one));
       }
       const none = (await ask("search_contracts", { vendor_name: "FUND", vendor_match: "exact" })).json;
       assert.equal(none.total_records, 0);
       assert.match(none.other_vendor_names_not_counted.note, /3 other vendor names contain it/);
       // Only names that meet the other filters.
-      assert.ok(!("other_vendor_names_not_counted" in (await ask("search_contracts", { vendor_name: "FUND FOR X", vendor_match: "exact", agency_code: "056", purpose: "NOTHING LIKE IT" })).json));
+      assert.ok(!("other_vendor_names_not_counted" in (await ask("search_contracts", { vendor_name: "X FUND LLC", vendor_match: "exact", agency_code: "056", purpose: "NOTHING LIKE IT" })).json));
       const { tools } = await client.listTools();
       for (const t of ["search_contracts", "search_nycedc_contracts", "search_nycha_contracts"]) assert.match(tools.find((x) => x.name === t).inputSchema.properties.vendor_match.description, /contains \(default, and the safer choice/);
       assert.equal(calls.length, 0);
@@ -448,7 +448,7 @@ test("NYCHA lines: an order with one line listed two times is left out of the su
   const d = newDir();
   try {
     const line = (o) => nycha("Line", { "Contract ID": "BA7", "Release Number": "756", ...o });
-    const po = { "Contract ID": "PO7", "Purchase Order Type": "PURCHASE ORDER", "Release Number": "-", "Start Date": "-", "End Date": "-", Vendor: "PO CO" };
+    const po = { "Contract ID": "PO7", "Purchase Order Type": "PURCHASE ORDER", "Release Number": "-", "Start Date": "-", "End Date": "-", Vendor: "PO CO INC" };
     buildTable(d, "contracts-nycha", [
       nycha("Agreement", { "Contract ID": "BA7" }), nycha("Release", { "Contract ID": "BA7", "Release Number": "756" }), line(), line(), // the release is $20, and so is each line
       nycha("Release", { "Contract ID": "BA7", "Release Number": "757", "Release Current Amount": "40.90" }), line({ "Release Number": "757" }), line({ "Release Number": "757", "Line Number": "2", "Line Invoiced Amount": "" }), // rounding, and a blank
@@ -461,7 +461,7 @@ test("NYCHA lines: an order with one line listed two times is left out of the su
       assert.ok(all.notes.some((n) => /do not add up to the order/.test(n)));
       assert.deepEqual(all.records.map((r) => `${r.current_amount_adds_up} ${r.invoiced_amount_adds_up}`).sort(), ["No No", "No No", "Yes Yes", "Yes Yes", "Yes Yes"]);
       const g = (await q({ group_by: "vendor" })).groups;
-      assert.deepEqual(g.map((x) => [x.vendor, x.lines, x.current_amount, x.lines_left_out_of_current_amount]), [["FASTENAL COMPANY", 4, "40.00", 2], ["PO CO", 1, "20.00", undefined]]);
+      assert.deepEqual(g.map((x) => [x.vendor, x.lines, x.current_amount, x.lines_left_out_of_current_amount]), [["FASTENAL COMPANY", 4, "40.00", 2], ["PO CO INC", 1, "20.00", undefined]]);
       const po7 = await q({ contract_id: "PO7" });
       assert.deepEqual([po7.counts[0].current_amount, "lines_left_out_of_current_amount" in po7.counts[0]], ["20.00", false]);
       assert.ok(!po7.notes.some((n) => /do not add up/.test(n)));
@@ -561,6 +561,7 @@ test("NYCHA lines: an order can add up to one amount and not the other, and each
 });
 
 const TITLES = [
+  ["Modeling - A&CM Architecture & Engineering Services: Pat Roe - ACMAR062372", "Modeling - A&CM Architecture & Engineering Services: [name left out] - ACMAR062372"],
   ["BOILER REPAIR - (ABCDEF012345 - J. Doe)", "BOILER REPAIR - (ABCDEF012345 - [name left out])"],
   ["Boilers_(ABCDEF012345 - J. Doe-Roe / GHIJKL067890 - Jane Doe)", "Boilers_(ABCDEF012345 - [name left out]/ GHIJKL067890 - [name left out])"],
   ["Painting (S.Doe-PAINTA060390)", "Painting ([name left out]-PAINTA060390)"],
@@ -589,6 +590,62 @@ test("names of NYCHA's staff are left out of titles and contract types, the same
       const r = (await ask("search_nycha_contracts", { pin: "1", live: true })).json;
       assert.deepEqual(r.records.map((x) => x.purpose).sort(), want);
       assert.deepEqual([...new Set(r.records.map((x) => x.contract_type))], ["Roofing"]);
+    }, d);
+  } finally {
+    removeDir(d);
+  }
+});
+
+test("a NYCHA vendor's name that is left out of its spending is not in its contracts either, by any way of asking, and a child, a guardian or a joint payee not from the API", async () => {
+  const [file, live] = [await import("../scripts/local-data/tables.mjs"), await import("../dist/requests.js")];
+  for (const k of ["LEGAL_PERSON", "TWO_BY_OR", "ORGANIZATION_ENDING"]) assert.equal(live[k], file[k], k);
+  // Every organization on the lists stays named in a live answer.
+  for (const f of ["nycha-organizations", "nycha-contract-organizations"]) assert.deepEqual(JSON.parse(readFileSync(new URL(`../scripts/local-data/${f}.json`, import.meta.url), "utf8")).filter(live.privateNychaVendor), []);
+  const never = ["GUARDIAN AD LITEM GAL PAT ROE", "PAT ROE OR KIM ROE", "PAT ROE M/N/G OF KIM ROE", "ESTATE OF PAT ROE"];
+  const people = ["PAT ROE", "PAT ROE DBA ACME WORKS INC"];
+  const named = ["ACME WORKS LLC", "CON EDISON"];
+  const vendors = [...never, ...people, ...named];
+  const hidden = file.LEAVE_OUT_PEOPLE_ON_CONTRACTS ? [...never, ...people] : never;
+  const LABEL = "Name left out by BetaNYC: may be a person";
+  const d = newDir();
+  try {
+    const rows = vendors.flatMap((Vendor, i) => {
+      const o = { "Contract ID": `BA${i}`, Vendor, Purpose: `Hearing Officer Services - ${Vendor.replace(/^GUARDIAN AD LITEM GAL /, "")}` };
+      return [nycha("Agreement", o), nycha("Release", o), nycha("Line", { ...o, "Item Description": `SERVICES BY ${Vendor}` })];
+    });
+    buildTable(d, "contracts-nycha", rows);
+    buildTable(d, "spending-nycha", vendors.map((Vendor, i) => nychaCheck({ "Document ID": `C${i}`, "Contract ID": `BA${i}`, Vendor, "Check Amount": "10.00" })));
+    await withTools(async ({ ask, calls }) => {
+      for (const [i, name] of vendors.entries()) {
+        const paid = (await ask("search_spending", { entity: "nycha", contract_id: `BA${i}` })).json.records[0].payee_name;
+        assert.equal(paid, hidden.includes(name) ? LABEL : name);
+        for (const records of ["contracts", "releases", "lines"]) {
+          const r = await ask("search_nycha_contracts", { contract_id: `BA${i}`, records });
+          assert.equal(r.json.records[0].vendor, paid, "both files say the same of one contract");
+          if (hidden.includes(name)) assert.doesNotMatch(r.text, /\bROE\b/, "nor its title or description");
+          else assert.match(r.json.records[0].purpose, /Hearing Officer Services/);
+        }
+      }
+      for (const records of ["contracts", "releases", "lines"]) {
+        const g = await ask("search_nycha_contracts", { group_by: "vendor", records });
+        assert.equal(g.json.groups.find((x) => x.vendor === LABEL)[records], hidden.length);
+        for (const n of hidden) assert.ok(!g.text.includes(n), n);
+        for (const args of [{ vendor_name: "roe" }, { vendor_name: "PAT ROE OR KIM ROE", vendor_match: "exact" }, { vendor_name: "litem" }, { purpose: "kim roe" }, { vendor_name: "may be a person" }]) {
+          const r = await ask("search_nycha_contracts", { ...args, records });
+          assert.equal(r.json.total_records, args.vendor_name === "roe" ? vendors.length - hidden.length - named.length : 0, JSON.stringify(args));
+          assert.match(r.text, /No search finds a name that was left out, so no match does not mean that nobody by that name is there/);
+        }
+      }
+      const note = (await ask("search_nycha_contracts", { vendor_name: "roe" })).text;
+      assert.equal(/also of people paid on a contract under their own name/.test(note), file.LEAVE_OUT_PEOPLE_ON_CONTRACTS, "what is said must be what the build does");
+      assert.match((await ask("sum_spending", { entity: "nycha", payee_name: "roe" })).text, /No search finds a name that was left out/);
+      assert.equal(calls.length, 0);
+      const row = (v) => `<transaction><purchase_order_type>BLANKET AGREEMENT</purchase_order_type><vendor>${v}</vendor><purpose>Services by ${v}</purpose></transaction>`;
+      globalThis.fetch = async () => new Response(`<response><status><result>success</result></status><result_records><record_count>${vendors.length}</record_count><t>${vendors.map(row).join("")}</t></result_records></response>`, { status: 200 });
+      const r = await ask("search_nycha_contracts", { pin: "1", live: true });
+      assert.deepEqual(r.json.records.map((x) => x.vendor), vendors.map((v) => (never.includes(v) ? LABEL : v)));
+      assert.doesNotMatch(r.text, /KIM ROE|LITEM/);
+      assert.match(r.text, /every other vendor is named here as Checkbook NYC publishes it/);
     }, d);
   } finally {
     removeDir(d);

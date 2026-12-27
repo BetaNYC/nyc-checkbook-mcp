@@ -44,6 +44,11 @@ export function copyAgeDays(table: LocalTable, now: Date = new Date()): number {
   return Math.floor((now.getTime() - Date.parse(`${table.dataDate}T00:00:00Z`)) / 86_400_000);
 }
 
+/** Shown in NYCHA's copies in place of a name the file does not have. It is not in the file, so no search finds it. */
+export const NAME_LEFT_OUT = "Name left out by BetaNYC: may be a person";
+/** For a search by name in a copy that leaves names out: 0 records is no answer about a person. */
+export const LEFT_OUT_SEARCH = "No search finds a name that was left out, so no match does not mean that nobody by that name is there.";
+
 /** What a filter needs to write its SQL: `p` adds a value and returns its place ($1, $2, …). */
 interface Sql {
   p: (value: string) => string;

@@ -12,7 +12,7 @@
 import type { Criteria } from "./checkbook.js";
 import type { LocalRow, LocalTableSpec } from "./local-store.js";
 import {
-  BadFilterError, amounts, codeOrName, contains, days, exact, lookupFacts, NotInCopyError, oneOfSeveral, sameText, TEXT, yearFrom, YES,
+  BadFilterError, amounts, codeOrName, contains, days, exact, lookupFacts, NAME_LEFT_OUT, NotInCopyError, oneOfSeveral, sameText, TEXT, yearFrom, YES,
   type CopyTable, type Filter,
 } from "./local-tables.js";
 
@@ -310,6 +310,8 @@ export const NYCEDC_COLUMNS = [
 
 /** NYCHA's codes are not published. Three letters or more with no digit are taken for a name. A name the copy knows is never taken for one (copyOrLive). */
 const NYCHA_CODE = /^(\S{1,2}|(?=\D*\d)\S{1,6})$/;
+/** The vendor as an answer shows it. */
+const NYCHA_VENDOR = `case when name_left_out then '${NAME_LEFT_OUT}' else vendor end`;
 const nychaName = (column: string, what: string) => codeOrName(column, null, what);
 export const NYCHA_CONTRACTS: CopyTable = {
   spec: {
@@ -322,14 +324,14 @@ export const NYCHA_CONTRACTS: CopyTable = {
       ...each(DEC, "current_amount", "original_amount", "invoiced_amount"),
       ...each("DATE", "start_date", "end_date", "approved_date"),
       number_of_releases: "INTEGER",
-      ...each("BOOLEAN", "is_repeat", "amount_adds_up", "invoiced_adds_up"),
+      ...each("BOOLEAN", "is_repeat", "amount_adds_up", "invoiced_adds_up", "name_left_out"),
     },
     facts: lookupFacts({ purchase_order_type: null, contract_type: null, award_method: null, industry: null, responsibility_center: null }, NYCHA_YEAR),
   },
   source: "nycha-contracts-copy",
   title: "Checkbook NYC's NYCHA contracts",
-  note: "Contracts, their releases and their lines are separate records of the same money, so never add one kind to another. Purchase orders have no purpose here: BetaNYC left those notes out because some name people.",
-  changes: "made a smaller file from a Checkbook NYC download; marked the kind of each record; left out repeats of a record, the notes on purchase orders, which can name people, and most names of staff in titles; no amounts changed",
+  note: "Contracts, their releases and their lines are separate records of the same money, so never add one kind to another. Purchase orders have no purpose here: BetaNYC left those notes out because some name people. BetaNYC left out vendor names that may be a person's, as in its copy of NYCHA's spending.",
+  changes: "made a smaller file from a Checkbook NYC download; marked the kind of each record; left out repeats of a record, the notes on purchase orders, which can name people, vendor names that may be a person's, and most names of staff in titles; no amounts changed",
   leaveOut: "is_repeat",
   codes: { purchase_order_type: NYCHA_CODE, responsibility_center: NYCHA_CODE, contract_type: NYCHA_CODE, award_method: NYCHA_CODE, industry: NYCHA_CODE, ...PARTY_CODES },
   filters: {
@@ -349,7 +351,7 @@ export const NYCHA_CONTRACTS: CopyTable = {
     approved_date: days("approved_date", "approved_date", true),
   },
   groups: {
-    vendor: { sql: "vendor" }, purchase_order_type: { sql: "purchase_order_type" }, contract_type: { sql: "contract_type" }, award_method: { sql: "award_method" }, industry: { sql: "industry" },
+    vendor: { sql: NYCHA_VENDOR }, purchase_order_type: { sql: "purchase_order_type" }, contract_type: { sql: "contract_type" }, award_method: { sql: "award_method" }, industry: { sql: "industry" },
     fiscal_year: { sql: NYCHA_YEAR, byTime: true }, responsibility_center: { sql: "responsibility_center" }, funding_source: { sql: "funding_source" },
   },
 };
@@ -366,7 +368,7 @@ export const NYCHA_LINE_MEASURES =
   `${LINE_SUM("current_amount", "amount_adds_up")} as current_amount, ${LINE_SUM("invoiced_amount", "invoiced_adds_up")} as invoiced_amount, count(*) filter (invoiced_amount is null) as without_invoiced_amount, ` +
   "count(*) filter (not amount_adds_up) as lines_left_out_of_current_amount, count(*) filter (not invoiced_adds_up) as lines_left_out_of_invoiced_amount";
 const nychaAmounts = (level: string) => [TEXT("current_amount", `${level}_current_amount`), TEXT("original_amount", `${level}_original_amount`), TEXT("invoiced_amount", `${level}_invoiced_amount`)];
-const NYCHA_ALL = [TEXT("contract_id"), TEXT("purchase_order_type"), TEXT("vendor"), TEXT("purpose")];
+const NYCHA_ALL = [TEXT("contract_id"), TEXT("purchase_order_type"), TEXT(NYCHA_VENDOR, "vendor"), TEXT("purpose")];
 const NYCHA_DAYS = [TEXT("start_date"), TEXT("end_date"), TEXT("approved_date"), TEXT("contract_type"), TEXT("award_method"), TEXT("industry"), TEXT("pin")];
 export const NYCHA_COLUMNS: Record<NychaRecords, string> = {
   contracts: [...NYCHA_ALL, ...nychaAmounts("contract"), TEXT("number_of_releases"), ...NYCHA_DAYS].join(", "),

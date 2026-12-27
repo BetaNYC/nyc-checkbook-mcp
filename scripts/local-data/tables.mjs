@@ -66,6 +66,7 @@ export const TITLE_NAMES = [
   [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*[^A-Za-z0-9]{1,6})((${WORK})( (${WORK})){0,2}[.]? *([)/&,;]|$))`, "$10\u0001$2"],
   [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*)([^A-Za-z0-9]{1,6})${NAME_WORD}( ${NAME_WORD}){0,2} *([)/&,;]|$)`, "$1$2[name left out]$4"],
   ["0\u0001", ""],
+  ["(Services: )[A-Z][a-z]+ [A-Z][a-z]+( - [A-Z]{4,}[0-9]{5,})", "$1[name left out]$2"],
   ["( [-–] *)[A-Z][a-z]+ [A-Z][.] [A-Z][a-z]+$", "$1[name left out]"],
   ["\\b([A-Z])[.]( ?)(Brighton|BRIGHTON|Jamaica|JAMAICA|Garvey|GARVEY|River|RIVER|Tremont|TREMONT|Robinson|ROBINSON|Hook|HOOK|Hood|Floor|Duty|Exhaust|THOMPSON|Ops|Office|COP|BK)\\b", "$1\u0001$2$3"],
   ["(^|[^A-Za-z.&'’])[A-Z][.] ?([A-Z]['’])?[A-Z][A-Za-z'’]+(-[A-Z][a-z]+)?", "$1[name left out]"],
@@ -103,16 +104,16 @@ const bySub = (sub, prime) => `case when "Vendor Record Type" = 'Sub Vendor' the
  * name_left_out is true. The published record is the Comptroller's; this is BetaNYC's choice about its own
  * copy, and it leaves out too much rather than too little.
  */
-const ORGANIZATION_ENDING =
+export const ORGANIZATION_ENDING =
   "\\b(INC|INCORPORATED|LLC|L[.]L[.]C|L L C|CORP|CORPORATION|LTD|LIMITED|LLP|L[.]?P|COMPANY|HDFC|ASSOCIATION|AUTHORITY|FOUNDATION)[., ]*$";
 /** Governments, unions and companies whose name has no such ending, or a word that would hide it: whole names, read one by one in the
  * files of 2010 to 2026. Never how a name starts: a person's name could come after it. Add one only after reading it. */
 const KNOWN_ORGANIZATIONS = JSON.parse(readFileSync(new URL("./nycha-organizations.json", import.meta.url), "utf8"));
 /** Payees on contracts, read the same way: organizations whose name the rule below would leave out. Only for contracts. */
 const CONTRACT_ORGANIZATIONS = JSON.parse(readFileSync(new URL("./nycha-contract-organizations.json", import.meta.url), "utf8"));
-/** THE CHOICE about people paid on a contract under their own name: arbitrators and artists, but most of them workers hired by the hour before 2016.
+/** THE CHOICE, for NYCHA's contracts and its spending alike, about people paid on a contract under their own name: arbitrators and artists, but most of them workers hired by the hour before 2016.
  * true: only organizations are named on a contract. false: everybody on a contract is, but for the shapes of `personOnContract`. After a change: build
- * the table again, and change what README.md, DATA-SOURCES.json (then data.json) and src/local-other-spending.ts say of people on contracts; a test fails
+ * the table again, and change what README.md, DATA-SOURCES.json (then data.json) src/local-other-spending.ts and src/copy-answers.ts say of people on contracts; a test fails
  * until the last one is done. */
 export const LEAVE_OUT_PEOPLE_ON_CONTRACTS = true;
 /** Signs of a person, or of a payment to more than one payee. The last two: somebody who works alone, such as an arbitrator, and a letter the rules below cannot read. */
@@ -170,11 +171,11 @@ const businessOnly =
 const OWNER_AND_COMPANY = "^[^0-9]*([/+;:(] *[A-Z]|[/+;:] *[0-9]|[(] *[0-9]+[^0-9)]|, *[A-Z0-9])|^[^0-9 ]+ [^0-9]*[^0-9 ] ?- ?[A-Z0-9]|^[0-9].*[/+;:] *[A-Z]+ [A-Z]";
 /** The category in capitals, with one space for whatever is between its words: "Self-Sufficiency" is SELF SUFFICIENCY. */
 const category = `trim(regexp_replace(upper(coalesce("Expense Category", '')), '[^A-Z0-9]+', ' ', 'g'))`;
-/** Never named on a contract, whatever the choice above: somebody a court named to act for another person, a child, a guardian, an estate, a joint
+/** Never named on a contract, whatever the choice above (src/requests.ts has the same for live answers; a test compares them): somebody a court named to act for another person, a child, a guardian, an estate, a joint
  * payee, and names joined by OR, with no number and no ending of an organization. It hides some companies too, but for those on the lists. */
-const LEGAL_PERSON =
+export const LEGAL_PERSON =
   "\\bAD[ .-]+LITEM\\b|\\b[A-Z] ?/ ?N ?/ ?G\\b|\\bN ?/ ?G\\b|\\b[A-Z][.]N[.]G\\b|J ?/ ?W ?/ ?O|\\bJ[.]W[.]O|\\bINFANTS?\\b|\\bA MINOR\\b|, ?MINORS?\\b|\\bMINORS?[. ]*$|[(]MINOR|\\bMINOR CHILD|\\bGUARDIANS? (OF|FOR)\\b|\\b(LEGAL|AS|NATURAL) GUARDIAN|[,(] ?GUARDIAN|\\bGUARDIANS?[. ]*$|\\bC ?/ ?O\\b|\\bESTATE OF\\b|\\bDECEASED\\b|\\bEXECUT(OR|RIX)\\b|\\bADMINISTRAT(OR|RIX) OF\\b|, ?ADMINISTRAT(OR|RIX)\\b|BENEFIT OF|\\bEST[.]? OF\\b|\\bC[.]O[.]|\\bF ?/ ?B ?/ ?O\\b|\\bF[.]B[.]O|\\bFBO\\b|\\bINF[.]|, ?INF\\b|\\bDEC'D";
-const TWO_BY_OR = "^[^0-9]*[^0-9 ].*\\bOR\\b[^0-9]*[^0-9 ][^0-9]*$";
+export const TWO_BY_OR = "^[^0-9]*[^0-9 ].*\\bOR\\b[^0-9]*[^0-9 ][^0-9]*$";
 const listed = (names) => `trim(upper("Vendor")) in (${names.map(q).join(", ")})`;
 const listedOnContract = listed([...KNOWN_ORGANIZATIONS, ...CONTRACT_ORGANIZATIONS]);
 const personOnContract = `(not ${listedOnContract} and (regexp_matches(${vendor}, ${q(LEGAL_PERSON)}) or regexp_matches(${vendor}, ${q(TWO_BY_OR)}) and not regexp_matches(${vendor}, ${q(ORGANIZATION_ENDING)})))`;
@@ -187,8 +188,22 @@ const namedElsewhere =
   `${listed(KNOWN_ORGANIZATIONS)} and (not regexp_matches(${category}, ${q(TO_PEOPLE)}) or not regexp_matches(${category}, 'SELF ?SUFF|STIPEND|\\b(FSS|F S S)\\b') and regexp_matches(${vendor}, '^(NEW YORK CITY|NYC|NEW YORK STATE|NYS|BRIDGES AND TUNNELS)( |$)')) ` +
   `or not regexp_matches(${category}, ${q(TO_PEOPLE)}) and ${ORGANIZATION} ` +
   `and case when "Spending Category" = 'Section 8' or "Section 8" = 'Y' then not regexp_matches(regexp_replace(${vendor}, ${q(LEGAL_COMMA)}, ' \\1', 'g'), ${q(OWNER_AND_COMPANY)}) and ${businessOnly} else ${NOT_JOINED} end`;
+/** Whether a NYCHA contract's vendor is named, with either choice. The one rule for the contracts and for what was paid on them: one file must not
+ * name somebody the other leaves out, because both have the contract's number. */
+export const contractNamedWhen = (leaveOutPeople) => `("Vendor" in ('N/A', 'N/A(Privacy/Security)') or not ${personOnContract} and ${namedOnContract(leaveOutPeople)})`;
+const contractNamed = `coalesce(${contractNamedWhen(LEAVE_OUT_PEOPLE_ON_CONTRACTS)}, false)`;
+/** Words of a title that say what the work is, and not who does it. */
+const WORK_WORD =
+  "\\b(ARCHITECT(S|URE|URAL)?|LANDSCAPE|DESIGN|ENGINEER(S|ING|ED)?|CONSULT(ING|ANT|ANTS)|CPA|LAW|LEGAL|ENERGY|GAS|STEAM|PLUMBING|HEATING|ELECTRIC(AL)?|ELEVATORS?|TESTING|TRAINING|TRUST|MARSHALS?|COURT|REPORT(ER|ERS|ING)|CARPENT(RY|ERS?)|CLEANING|FIRE|SAFETY|SECURITY|CCTV|" +
+  "ENVIRONMENTAL|EQUIPMENT|SUPPLY|SUPPLIES|PARTS|REPLACEMENT|LOCKS?|FOOD|CATERING|KITCHEN|OFFICE|GENERAL|SMALL|PUBLIC|REPAIRS?|PAINTING|CABINETS?|MEDICINE|PRODUCTS?|STANDARD|ALL|WITH)\\b";
+const nameWordsOf = (sql) => `list_filter(string_split(trim(regexp_replace(${[BUSINESS_WORD, NOT_A_NAME, WORK_WORD].reduce(without, `upper(${sql})`)}, '[^A-Z]+', ' ', 'g')), ' '), lambda x: length(x) > 2)`;
+/** Text of a contract's record, but none where the vendor's name is left out and `most` or more of its own words are in the text: some titles are
+ * "Hearing Officer Services - Pat Roe". */
+const withoutVendor = (sql, column, most) => `case when ${contractNamed} or len(list_intersect(${nameWordsOf('"Vendor"')}, ${nameWordsOf(`coalesce("${column}", '')`)})) < ${most} then ${sql} end`;
+/** Shapes no finished NYCHA file may have in a contract's vendor: another way than the rule that chose the names. */
+const SHAPES_ON_CONTRACT = "'AD.LITEM|[A-Z] ?/ ?N ?/ ?G|J ?/ ?W ?/ ?O|INFANT|ESTATE OF|DECEASED|GUARDIAN (OF|FOR) |(LEGAL|NATURAL) GUARDIAN|/ ?OR\\b'";
 /** Whether the file names a line's payee, with either choice: the tests look at both. */
-export const nychaNamedWhen = (leaveOutPeople) => `("Vendor" in ('N/A', 'N/A(Privacy/Security)') or case when "Spending Category" = 'Contracts' then not ${personOnContract} and ${namedOnContract(leaveOutPeople)} else ${namedElsewhere} end)`;
+export const nychaNamedWhen = (leaveOutPeople) => `("Vendor" in ('N/A', 'N/A(Privacy/Security)') or case when "Spending Category" = 'Contracts' then ${contractNamedWhen(leaveOutPeople)} else ${namedElsewhere} end)`;
 const nychaNamed = nychaNamedWhen(LEAVE_OUT_PEOPLE_ON_CONTRACTS);
 /** For a NYCHA line: whether its order's lines add up to the order's own amount, give or take a dollar of rounding.
  * Some orders have one line two times, each with the whole amount, so a sum of their lines is too high. An order is a
@@ -395,10 +410,12 @@ export const TABLES = {
       release_number: text("Release Number"),
       line_number: text("Line Number"),
       shipment_number: text("Shipment Number"),
-      vendor: text("Vendor"),
-      purpose: nychaPurpose("Purpose", "Purchase Order Type"),
+      vendor: `case when ${contractNamed} then ${text("Vendor")} end`,
+      name_left_out: `${text("Vendor")} is not null and not ${contractNamed}`,
+      purpose: withoutVendor(nychaPurpose("Purpose", "Purchase Order Type"), "Purpose", 1),
       item_category: text("Item Category"),
-      item_description: text("Item Description"),
+      // Two words or more: one alone is the kind of thing, or a maker's name.
+      item_description: withoutVendor(text("Item Description"), "Item Description", 2),
       quantity_ordered: text("Quantity Ordered"),
       ...Object.fromEntries([["current_amount", "Current Amount"], ["original_amount", "Original Amount"], ["invoiced_amount", "Invoiced Amount"]].map(([name, m]) => [
         name,
@@ -428,6 +445,7 @@ export const TABLES = {
     repeats: [{ where: `"Record Type" = 'Agreement'`, by: ["Contract ID"], mayDiffer: [] }],
     unique: [{ where: `"Record Type" = 'Release'`, by: ["Contract ID", "Release Number"] }],
     rules: {
+      "a vendor whose name is left out, or a child, a guardian, an estate or a joint payee, got through": `vendor is not null and (name_left_out or regexp_matches(upper(vendor), ${SHAPES_ON_CONTRACT}))`,
       "no note of a purchase order, email address or phone number got through": "purpose is not null and (purchase_order_type = 'PURCHASE ORDER' or contains(purpose, '@') and regexp_matches(purpose, '@[A-Za-z]+[.]') or regexp_matches(purpose, '(^|[^0-9])[0-9]{3}[^0-9A-Za-z]{1,3}[0-9]{3}[^0-9A-Za-z]?[0-9]{4}([^0-9]|$)'))",
       // Another way than the one that took the names out.
       "a staff member's name got through": "regexp_matches(contract_type, '(?i)(request of|created by|attn)') or regexp_matches(purpose, '[A-Z]{4,}[0-9]{6} *[-–] *[A-Z][.] ?[A-Z][a-z]+')",
@@ -613,7 +631,7 @@ export const TABLES = {
     rules: {
       // Another way than the one that chose the names.
       "no name of a person got through":
-        "payee_name is not null and name_left_out or spending_category = 'Contracts' and regexp_matches(upper(payee_name), 'AD.LITEM|[A-Z] ?/ ?N ?/ ?G|J ?/ ?W ?/ ?O|INFANT|ESTATE OF|DECEASED|GUARDIAN (OF|FOR) |(LEGAL|NATURAL) GUARDIAN|/ ?OR\\b') or " +
+        "payee_name is not null and name_left_out or spending_category = 'Contracts' and regexp_matches(upper(payee_name), " + SHAPES_ON_CONTRACT + ") or " +
         "spending_category <> 'Contracts' and payee_name is not null and not starts_with(payee_name, 'N/A') and (regexp_matches(upper(payee_name), 'INFANT|GUARDIAN|ESTATE OF|ATTORNEY|/N/G|J/W/O|C/O') " +
         "or regexp_matches(upper(payee_name), '[^A-Z](PTR|MBR|ET AL|TRUST|MARSHAL)([^A-Z]|$)') and not regexp_matches(upper(payee_name), 'TRUST FUND|^NYC RETIREMENT SYSTEMS TRUST') or regexp_matches(upper(expense_category), 'STIPEND|SELF.?SUFF'))",
       // Each check is the sum of its lines, or a line's share is not what it says. Five numbers of 2018 and 2019 are on two payments each, of

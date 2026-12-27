@@ -6,6 +6,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { callCheckbookApi, DEFAULT_COLUMNS, MAX_RECORDS_PER_CALL, type Criteria, type DataDomain } from "./checkbook.js";
 import { textResult, showing } from "./answers.js";
+import { NAME_LEFT_OUT } from "./local-tables.js";
 
 // ─── Criteria construction ───────────────────────────────────────────────────
 
@@ -307,15 +308,30 @@ export const TITLE_NAMES: readonly (readonly [string, string])[] = [
   [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*[^A-Za-z0-9]{1,6})((${WORK})( (${WORK})){0,2}[.]? *([)/&,;]|$))`, "$10\u0001$2"],
   [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*)([^A-Za-z0-9]{1,6})${NAME_WORD}( ${NAME_WORD}){0,2} *([)/&,;]|$)`, "$1$2[name left out]$4"],
   ["0\u0001", ""],
+  ["(Services: )[A-Z][a-z]+ [A-Z][a-z]+( - [A-Z]{4,}[0-9]{5,})", "$1[name left out]$2"],
   ["( [-–] *)[A-Z][a-z]+ [A-Z][.] [A-Z][a-z]+$", "$1[name left out]"],
   ["\\b([A-Z])[.]( ?)(Brighton|BRIGHTON|Jamaica|JAMAICA|Garvey|GARVEY|River|RIVER|Tremont|TREMONT|Robinson|ROBINSON|Hook|HOOK|Hood|Floor|Duty|Exhaust|THOMPSON|Ops|Office|COP|BK)\\b", "$1\u0001$2$3"],
   ["(^|[^A-Za-z.&'’])[A-Z][.] ?([A-Z]['’])?[A-Z][A-Za-z'’]+(-[A-Z][a-z]+)?", "$1[name left out]"],
   ["\u0001", "."],
 ];
+/** A NYCHA vendor that is a guardian, a child, an estate or a joint payee: as personOnContract in scripts/local-data/tables.mjs, and the same text. */
+export const LEGAL_PERSON =
+  "\\bAD[ .-]+LITEM\\b|\\b[A-Z] ?/ ?N ?/ ?G\\b|\\bN ?/ ?G\\b|\\b[A-Z][.]N[.]G\\b|J ?/ ?W ?/ ?O|\\bJ[.]W[.]O|\\bINFANTS?\\b|\\bA MINOR\\b|, ?MINORS?\\b|\\bMINORS?[. ]*$|[(]MINOR|\\bMINOR CHILD|\\bGUARDIANS? (OF|FOR)\\b|\\b(LEGAL|AS|NATURAL) GUARDIAN|[,(] ?GUARDIAN|\\bGUARDIANS?[. ]*$|\\bC ?/ ?O\\b|\\bESTATE OF\\b|\\bDECEASED\\b|\\bEXECUT(OR|RIX)\\b|\\bADMINISTRAT(OR|RIX) OF\\b|, ?ADMINISTRAT(OR|RIX)\\b|BENEFIT OF|\\bEST[.]? OF\\b|\\bC[.]O[.]|\\bF ?/ ?B ?/ ?O\\b|\\bF[.]B[.]O|\\bFBO\\b|\\bINF[.]|, ?INF\\b|\\bDEC'D";
+export const TWO_BY_OR = "^[^0-9]*[^0-9 ].*\\bOR\\b[^0-9]*[^0-9 ][^0-9]*$";
+export const ORGANIZATION_ENDING = "\\b(INC|INCORPORATED|LLC|L[.]L[.]C|L L C|CORP|CORPORATION|LTD|LIMITED|LLP|L[.]?P|COMPANY|HDFC|ASSOCIATION|AUTHORITY|FOUNDATION)[., ]*$";
+/** The organizations on the build's lists that have such a shape. */
+export const ORGANIZATIONS_LIKE_IT = ["F.N.G. REALTY CORP.", "BISK EDUCATION, INC. F.B.O VILLANOVA UNIVERSITY", "H.V.W INC DBA FLOOR GUARDIAN", "SGK CORP. D/B/A AAA BEST CHAIR OR ATLAS PARTY RENTALS"];
+const [LEGAL_RE, OR_RE, ENDING_RE] = [LEGAL_PERSON, TWO_BY_OR, ORGANIZATION_ENDING].map((r) => new RegExp(r));
+export function privateNychaVendor(vendor: unknown): boolean {
+  const v = String(vendor ?? "").toUpperCase().replace(/[ _]+/g, " ").trim();
+  return !ORGANIZATIONS_LIKE_IT.includes(v) && (LEGAL_RE.test(v) || (OR_RE.test(v) && !ENDING_RE.test(v)));
+}
 /** NYCHA's notes on purchase orders can name a tenant. The copy's file leaves them out, and the email addresses, phone
  * numbers and people in the titles of agreements (nychaPurpose in scripts/local-data/tables.mjs): the same rule here. */
 export function withoutPrivateNotes(record: Record<string, unknown>): Record<string, unknown> {
   if (record.contract_type) record = { ...record, contract_type: String(record.contract_type).replace(/[ ?]*created at the request of .*$/i, "") };
+  // The title can have the name too.
+  if (privateNychaVendor(record.vendor)) return { ...record, vendor: NAME_LEFT_OUT, purpose: "" };
   if (!record.purpose) return record;
   // On the title as it came, as in the build: the names rule can take out the very word that says to blank it.
   const title = /^(BLANKET|PLANNED) AGREEMENT$/i.test(String(record.purchase_order_type ?? "")) && !/RELOCATION SERVICES DEP|\bATTN\b|\bM(R|S|RS)[.] /i.test(String(record.purpose));
@@ -327,7 +343,7 @@ export function withoutPrivateNotes(record: Record<string, unknown>): Record<str
       : "",
   };
 }
-export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too.";
+export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too. A vendor that is a child, a guardian, an estate or a joint payee is left out; every other vendor is named here as Checkbook NYC publishes it, also people whose name BetaNYC's own copy leaves out.";
 
 /** Response columns for a NYCHA contracts search, given the criteria it sends. */
 export function nychaContractsColumns(criteria: Criteria[]): string[] {

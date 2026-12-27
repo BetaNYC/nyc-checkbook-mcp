@@ -777,7 +777,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             const found = (more?: Record<string, unknown>, edit?: Parameters<typeof runSearch>[8]) =>
               runSearch("search_nycha_contracts", "Contracts_NYCHA", nychaContractsColumns(criteria), criteria, input.page, input.page_size, { ...note, ...more }, contracts && signal, edit);
             // The copy leaves these notes out, so an answer from the API instead of the copy does too.
-            return contracts ? found({ purpose_note: NYCHA_PURPOSE_NOTE }, { row: withoutPrivateNotes, says: "notes on purchase orders, and most staff names, email addresses and phone numbers in titles, left out" }) : found();
+            return contracts ? found({ purpose_note: NYCHA_PURPOSE_NOTE }, { row: withoutPrivateNotes, says: "notes on purchase orders, and most staff names, email addresses and phone numbers in titles, and vendors that are a child, a guardian, an estate or a joint payee, left out" }) : found();
           });
         })
     ),

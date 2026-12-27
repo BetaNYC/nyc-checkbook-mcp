@@ -974,7 +974,7 @@
           "reshaped",
           "fields-removed"
         ],
-        "detail": "The API answers in XML. The server turns each record into JSON with the API's own field names, keeping every value as text so codes keep their leading zeros. It trims spaces from the start and end of each value; nothing else in a value is changed. Records are not left out or reordered. Each tool asks the API for a set list of fields, so fields the API offers but the tool does not ask for are left out. On a server that has BetaNYC's copies, notes on purchase orders, which can name people, are also left out, and so are most staff names, email addresses and phone numbers in titles."
+        "detail": "The API answers in XML. The server turns each record into JSON with the API's own field names, keeping every value as text so codes keep their leading zeros. It trims spaces from the start and end of each value; nothing else in a value is changed. Records are not left out or reordered. Each tool asks the API for a set list of fields, so fields the API offers but the tool does not ask for are left out. On a server that has BetaNYC's copies, notes on purchase orders, which can name people, are also left out, and so are most staff names, email addresses and phone numbers in titles, and vendors that are a child, a guardian, an estate or a joint payee. Every other vendor is named as Checkbook NYC publishes it."
       },
       "verify_at": "https://www.checkbooknyc.com/",
       "freshness": {
@@ -1034,7 +1034,7 @@
           "filtered",
           "counted"
         ],
-        "detail": "BetaNYC marked what kind of record each row is and put each kind's amounts under one name in the file. One purchase order is in the download twice, and is used once. BetaNYC left out the free-text notes on purchase orders, because some name a tenant or a worker, and email addresses, phone numbers and most names of NYCHA staff in the titles of agreements and in one contract type. No amounts were changed. The server counts and adds up records of one kind at a time."
+        "detail": "BetaNYC marked what kind of record each row is and put each kind's amounts under one name in the file. One purchase order is in the download twice, and is used once. BetaNYC left out the free-text notes on purchase orders, because some name a tenant or a worker, and email addresses, phone numbers and most names of NYCHA staff in the titles of agreements and in one contract type. It also left out vendor names that may be a person's, by the same rule as in its copy of NYCHA's spending, and a title or description that has such a vendor's own name: a vendor is named only when its name ends the way only an organization's does, or when it is an organization BetaNYC read and listed. People paid on a contract under their own name are left out too, and so are some businesses. The contracts and their money are kept. No amounts were changed. The server counts and adds up records of one kind at a time."
       },
       "verify_at": "https://www.checkbooknyc.com/",
       "freshness": {
