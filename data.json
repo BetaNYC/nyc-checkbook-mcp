@@ -484,7 +484,7 @@
       "provenance": [
         "BetaNYC modified this data: joined it with other data, reshaped it, left some fields out, left some records out, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
         "BetaNYC downloaded one file per year from Checkbook NYC's data feeds page and joined them into one file. The server answers from that file, and each answer gives the day of the download.",
-        "Modified by BetaNYC: BetaNYC joined the yearly files; left out invoice numbers; marked the checks that were voided, which no answer lists or adds up; left out the note on what each purchase was for, because some name a person; and left out payee names that may be a person's, such as a tenant in a savings program, a child in a court settlement, a paid worker or a small landlord. A payee is named only when its name ends the way only an organization's does, or when it is one of the governments, unions and companies BetaNYC read and listed. People paid on a contract under their own name are left out too, such as workers hired by the hour, but also some who run a business. A Section 8 landlord's company is not named when its name could be its owner's: it needs a number or a word such as REALTY, and no more than one other word. Outside a contract, nobody paid from a tenant's savings, a stipend or a settlement is named, but for a public body paid in a settlement. This leaves out some organizations too. The money and the number of lines without a name are kept. No amounts were changed: every check that was not voided equals the sum of its lines. The server adds up each line's own share of its check. Two responsibility centers had a borough manager's name after the office: BetaNYC kept the office and left out the name."
+        "Modified by BetaNYC: BetaNYC joined the yearly files; left out invoice numbers, the numbers of an invoice's lines and the mark that says a payment is Section 8's (the spending category says it too, but for 251 lines in the category Other); and marked the checks that were voided, which no answer lists or adds up. Payees and the notes on what each purchase was for are as Checkbook NYC publishes them. No amounts were changed: every check that was not voided equals the sum of its lines. The server adds up each line's own share of its check."
       ],
       "page": [
         {
@@ -531,7 +531,7 @@
         "Credit: Source: Checkbook NYC, Office of the New York City Comptroller.",
         "Terms of use: https://comptroller.nyc.gov/disclaimer/"
       ],
-      "scopeNote": "Known gap: The dates here are what Checkbook NYC publishes. BetaNYC adds years to its copy as it downloads them, so the copy can have fewer. Each answer gives the years in the file. Known gap: Payments made after the download are missing. Known gap: Payees whose name BetaNYC left out cannot be searched by name, and count as one group. A few lines have no name in Checkbook NYC's own file, and those are another group. Known gap: Checkbook NYC's file marks almost no check as voided before July 2019, so sums for earlier dates can include checks that were voided. Known gap: Most checks of 2010 to 2012 have the status RECONCILED UNACCOUNTED, and none later. Checkbook NYC's file does not say what it means. They are counted. Caveat: NYCHA's fiscal year is the calendar year. Caveat: Each record is one line of an invoice and repeats the whole check's amount. Only amount_spent adds up. Caveat: Payroll records have a date, an amount and no name. The file has no employee names. Caveat: Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission. Caveat: Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com."
+      "scopeNote": "Known gap: The dates here are what Checkbook NYC publishes. BetaNYC adds years to its copy as it downloads them, so the copy can have fewer. Each answer gives the years in the file. Known gap: Payments made after the download are missing. Known gap: Some payees are N/A or N/A(Privacy/Security), and a few lines have no payee: Checkbook NYC's own file does not give those names. Known gap: Checkbook NYC's file marks almost no check as voided before July 2019, so sums for earlier dates can include checks that were voided. Known gap: Most checks of 2010 to 2012 have the status RECONCILED UNACCOUNTED, and none later. Checkbook NYC's file does not say what it means. They are counted. Caveat: NYCHA's fiscal year is the calendar year. Caveat: Each record is one line of an invoice and repeats the whole check's amount. Only amount_spent adds up. Caveat: Payroll records have a date, an amount and no name. The file has no employee names. Caveat: Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission. Caveat: Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com."
     },
     {
       "@id": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#contracts",
@@ -1090,7 +1090,7 @@
       "provenance": [
         "BetaNYC modified this data: joined it with other data, reshaped it, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
         "BetaNYC downloaded one file per year from Checkbook NYC's data feeds page and joined them into one file. The server answers from that file, and each answer gives the day of the download.",
-        "Modified by BetaNYC: BetaNYC joined the yearly files. No amounts were changed. The server adds up records. Two responsibility centers had a borough manager's name after the office: BetaNYC kept the office and left out the name."
+        "Modified by BetaNYC: BetaNYC joined the yearly files. No amounts were changed. The server adds up records."
       ],
       "page": [
         {
@@ -1776,9 +1776,9 @@
         }
       ],
       "provenance": [
-        "BetaNYC modified this data: reshaped it, left some fields out, and left some records out. This copy should not be considered the official record. Official record: Checkbook NYC API (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds/api",
+        "BetaNYC modified this data: reshaped it and left some fields out. This copy should not be considered the official record. Official record: Checkbook NYC API (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds/api",
         "Read-only requests to the Checkbook NYC API (https://www.checkbooknyc.com/api, data domain Contracts_NYCHA) at the moment you ask. No key is needed. The server sends at most one request per second, the limit the Comptroller's office set.",
-        "Modified by BetaNYC: The API answers in XML. The server turns each record into JSON with the API's own field names, keeping every value as text so codes keep their leading zeros. It trims spaces from the start and end of each value; nothing else in a value is changed. Records are not reordered, and none is left out but as said below. Each tool asks the API for a set list of fields, so fields the API offers but the tool does not ask for are left out. On a server that has BetaNYC's copies, notes on purchase orders, which can name people, are also left out, and so are most staff names in titles and item descriptions, email addresses and phone numbers in titles, titles that may have a person's name in another way, the names of borough managers in responsibility centers, and vendors that are a child, a guardian, an estate or a joint payee, with their titles and item descriptions. There, a search by vendor name or purpose does not list a record of such a vendor, or one that matches only in words that were left out. Every other vendor is named as Checkbook NYC publishes it."
+        "Modified by BetaNYC: The API answers in XML. The server turns each record into JSON with the API's own field names, keeping every value as text so codes keep their leading zeros. It trims spaces from the start and end of each value; nothing else in a value is changed. Records are not left out or reordered. Each tool asks the API for a set list of fields, so fields the API offers but the tool does not ask for are left out."
       ],
       "page": [
         {
@@ -1799,10 +1799,6 @@
         {
           "@type": "Activity",
           "label": "fields-removed"
-        },
-        {
-          "@type": "Activity",
-          "label": "filtered"
         }
       ],
       "accrualPeriodicity": "unknown",
@@ -1876,9 +1872,9 @@
         }
       ],
       "provenance": [
-        "BetaNYC modified this data: reshaped it, left some fields out, left some records out, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
+        "BetaNYC modified this data: reshaped it, left some records out, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
         "BetaNYC downloaded all years of NYCHA contracts from Checkbook NYC's data feeds page and built one file from the download. The server answers from that file, and each answer gives the day of the download. The number of records in the file is the number the site gave.",
-        "Modified by BetaNYC: BetaNYC marked what kind of record each row is and put each kind's amounts under one name in the file. One purchase order is in the download twice, and is used once. BetaNYC left out the free-text notes on purchase orders, because some name a tenant or a worker, and email addresses, phone numbers and most names of NYCHA staff in the titles of agreements, in three item descriptions and in one contract type. About 100 titles that may have a person's name in another way are left out whole. It also left out vendor names that may be a person's, by the same rule as in its copy of NYCHA's spending, and a title or description that has such a vendor's own name: a vendor is named only when its name ends the way only an organization's does, or when it is an organization BetaNYC read and listed. People paid on a contract under their own name are left out too, and so are some businesses. The contracts and their money are kept. No amounts were changed. The server counts and adds up records of one kind at a time. One responsibility center had a borough manager's name after the office: BetaNYC kept the office and left out the name."
+        "Modified by BetaNYC: BetaNYC marked what kind of record each row is and put each kind's amounts under one name in the file. One purchase order is in the download twice, and is used once. Vendors, titles, notes and all other text are as Checkbook NYC publishes them. No amounts were changed. The server counts and adds up records of one kind at a time."
       ],
       "page": [
         {
@@ -1895,10 +1891,6 @@
         {
           "@type": "Activity",
           "label": "reshaped"
-        },
-        {
-          "@type": "Activity",
-          "label": "fields-removed"
         },
         {
           "@type": "Activity",

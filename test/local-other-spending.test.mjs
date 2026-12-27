@@ -1,12 +1,11 @@
 // #81: spending by NYCEDC and NYCHA from BetaNYC's local copies, through the real tools. No network: fetch is stubbed.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { DuckDBInstance, listValue } from "@duckdb/node-api";
+import { DuckDBInstance } from "@duckdb/node-api";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { build, newDir, removeDir } from "./helpers/local-data.mjs";
 import { NYCHA_SPENDING } from "../dist/local-other-spending.js";
-import { LEAVE_OUT_PEOPLE_ON_CONTRACTS, nychaNamedWhen } from "../scripts/local-data/tables.mjs";
 import { buildContracts, buildOtherSpending, buildTable, nycedcCheck, nychaCheck, PEOPLE, withCopies } from "./helpers/local-tables.mjs";
 
 let dir;
@@ -44,7 +43,7 @@ test("NYCEDC: totals, groups and records, and a warning that the City's spending
 test("NYCHA: each line's own share is added up, once, and voided checks are left out", async () => {
   await withCopies(dir, async ({ ask, calls }) => {
     const all = (await ask("sum_spending", { entity: "nycha" })).json;
-    assert.deepEqual(all.totals, { records: PEOPLE.length + 7, amount_spent: `${PEOPLE.length + 118}.00` }); // 10 + 20 + 70 + 44 people + 3 + 4 + 5 + 6
+    assert.deepEqual(all.totals, { records: PEOPLE.length + 7, amount_spent: `${PEOPLE.length + 118}.00` }); // 10 + 20 + 70 + the people + 3 + 4 + 5 + 6
     assert.deepEqual(Object.fromEntries((await ask("sum_spending", { entity: "nycha", group_by: "spending_category" })).json.groups.map((g) => [g.spending_category, g.amount_spent])),
       { Payroll: "70.00", Contracts: "36.00", "Section 8": `${landlords + 9}.00`, Other: `${PEOPLE.length - landlords + 3}.00` });
     assert.deepEqual((await ask("sum_spending", { entity: "nycha", group_by: "issue_month" })).json.groups.map((g) => g.issue_month), ["2024-01", "2025-03"]);
@@ -97,80 +96,31 @@ test("NYCHA: dates outside the years in the file are refused, never answered wit
   });
 });
 
-test("NYCHA: no person's name is in the file or an answer", async () => {
-  const words = /robin|jones|\bdoe\b|\broe\b|landlord|stipend worker|lee\.worker|555-0100|SOAP|ROOFS/i;
+test("NYCHA: payees and what each purchase was for are as Checkbook NYC publishes them, and a search finds them", async () => {
   await withCopies(dir, async ({ ask }) => {
-    for (const payee_name of ["robin", "doe", "roe", "landlord", "NYC", "may be a person"]) assert.equal((await ask("search_spending", { entity: "nycha", payee_name })).json.total_records, 0, payee_name);
     const r = await ask("search_spending", { entity: "nycha", page_size: 1000 });
-    assert.equal(r.json.records.filter((x) => x.payee_name === "Name left out by BetaNYC: may be a person").length, PEOPLE.length + (LEAVE_OUT_PEOPLE_ON_CONTRACTS ? 3 : 0));
-    assert.doesNotMatch(r.text, words);
-    assert.match(r.json.answered_by, /left out payee names that may be a person's/);
-    assert.match(r.json.note, /many different payees, not one; BetaNYC left those names out\. No search finds .* "N\/A" and "N\/A\(Privacy\/Security\)" are different: Checkbook NYC itself does not give those names/);
+    for (const [name] of PEOPLE) {
+      assert.equal(r.json.records.filter((x) => x.payee_name === name).length, 1, name);
+      assert.equal((await ask("search_spending", { entity: "nycha", payee_name: name, payee_match: "exact" })).json.total_records, 1, name);
+      assert.equal((await ask("sum_spending", { entity: "nycha", payee_name: name, payee_match: "exact" })).json.totals.records, 1, name);
+    }
+    assert.equal((await ask("search_spending", { entity: "nycha", payee_name: "pat smith" })).json.total_records, 2);
+    const note = "ROOFS call 212-555-0100 or lee.worker@nycha.example.gov";
+    assert.equal(r.json.records.find((x) => x.payee_name === "ROOFCO").purpose, note);
+    for (const tool of ["search_spending", "sum_spending"]) for (const keyword of ["roofs call", "lee.worker"]) assert.equal((({ total_records, totals }) => total_records ?? totals.records)((await ask(tool, { entity: "nycha", keyword })).json), 1);
+    assert.doesNotMatch(r.text, /name left out|left out (by BetaNYC|names|payee)|may be a person/i);
+    assert.match(r.json.note, /The payees "N\/A" and "N\/A\(Privacy\/Security\)" are Checkbook NYC's own words/);
     const g = (await ask("sum_spending", { entity: "nycha", group_by: "payee_name", spending_category: "s8" })).json.groups;
-    assert.deepEqual(g.map((x) => [x.payee_name, x.records]), [["Name left out by BetaNYC: may be a person", landlords], ["TWSP HOUSING AUTHORITY", 1], ["N/A(Privacy/Security)", 1]]);
-    // Two lines of a person on a contract, and one of a company whose name has no ending and is not on the list.
-    assert.equal((await ask("search_spending", { entity: "nycha", payee_name: "pat smith" })).json.total_records, LEAVE_OUT_PEOPLE_ON_CONTRACTS ? 0 : 2);
-    assert.equal((await ask("search_spending", { entity: "nycha", payee_name: "roofco" })).json.total_records, LEAVE_OUT_PEOPLE_ON_CONTRACTS ? 0 : 1);
-    // A file from 2018 on may be one that names people on contracts, so nothing is promised about them.
-    assert.doesNotMatch(r.text, /paid on a contract/);
+    assert.deepEqual(g.map((x) => x.payee_name).sort(), ["ESTATE OF PAT ROE", "N/A(Privacy/Security)", "PAT ROE REALTY LLC", "Sam Landlord", "TWSP HOUSING AUTHORITY"]);
   });
   const current = JSON.parse(readFileSync(join(dir, "spending-nycha", "current.json"), "utf8"));
   const db = await DuckDBInstance.create(":memory:");
   const c = await db.connect();
   const rows = (await c.runAndReadAll(`select * from read_parquet('${join(dir, "spending-nycha", current.file)}')`)).getRowObjectsJson();
   assert.equal(rows.length, 9 + PEOPLE.length);
-  assert.doesNotMatch(JSON.stringify(rows), words, "nor in any other column");
-  assert.doesNotMatch(JSON.stringify(rows), /"I1"/, "nor the invoice numbers");
+  assert.ok(!("invoice_number" in rows[0]) && !("name_left_out" in rows[0]));
   c.closeSync();
   db.closeSync();
-});
-
-test("NYCHA: on a contract, organizations are named, a child, a guardian or a joint payee never, and people by one choice", async () => {
-  const d = newDir();
-  const never = [
-    "GUARDIAN AD LITEM GAL PAT ROE", "Pat Roe, Guardian ad Litem", "PAT ROE GUARDIAN-AD-LITEM INC", "PAT T ROE OR KIM DOE", "Pat Roe or Kim Doe", "PAT OR KIM ROE", "PAT ROE AND/OR KIM ROE",
-    "PAT ROE M/N/G OF KIM ROE J/W /O ACME BANK", "PAT ROE F/N/G KIM ROE", "KIM ROE, INFANT", "PAT ROE J.W.O. ACME BANK CORP", "PAT ROE AS GUARDIAN OF KIM ROE", "ESTATE OF PAT ROE", "PAT ROE C/O KIM ROE", "PAT ROE EXECUTOR", "KIM ROE A MINOR",
-    "KIM ROE, MINOR", "KIM ROE (MINOR)", "PAT ROE, GUARDIAN", "PAT ROE AS GUARDIAN", "PAT TOWERS OR KIM DOE", "PAT ROE OR KIM HOUSE", "JOS\u00c9 ROE OR KIM DOE", "PAT ROE/OR KIM DOE", "(PAT ROE OR KIM DOE)", "PAT ROE/OR/KIM DOE", "PAT ROE AS NATURAL GUARDIAN KIM ROE", "PAT ROE NATURAL GUARDIAN KIM ROE", "PAT ROE EST. OF KIM ROE", "PAT ROE C.O. KIM ROE", "PAT ROE F/B/O KIM ROE", "PAT ROE, ADMINISTRATOR", "PAT ROE AS ADMINISTRATOR", "PAT ROE, INF.", "PAT ROE DEC'D", "THIS OR THAT", "PAINT OR PAPER SERVICES",
-  ];
-  const people = ["PAT ROE", "ROE, PAT", "PAT ROE AND KIM ROE", "PAT ROE DBA ACME WORKS INC", "ACME INC D/B/A PAT ROE", "PAT ROE/ACME INC", "PAT ROE, COURT REPORTER", "DR. PAT ROE", "MARSHAL PAT ROE", "PAT ROE CATERING", "PAT ROE TRUSTEE CORP"];
-  const unread = ["GUARDIAN ALARM", "DOOR WORKS", "24 OR MORE LOCKS", "GOODS AND/OR SERVICES INC"]; // Maybe companies: nobody read them yet.
-  const organizations = ["GUARDIAN GATE CO. INC.", "ACME WORKS LLC", "Acme Works, Inc.", "CON EDISON", "Verizon Wireless", "AT&T"];
-  const hidden = LEAVE_OUT_PEOPLE_ON_CONTRACTS ? [...never, ...people, ...unread] : never;
-  const named = LEAVE_OUT_PEOPLE_ON_CONTRACTS ? organizations : [...organizations, ...people, ...unread];
-  // Both choices, whichever the build has now.
-  const c = await (await DuckDBInstance.create(":memory:")).connect();
-  for (const [leaveOut, wanted] of [[true, organizations], [false, [...organizations, ...people, ...unread]]]) {
-    await c.run("create or replace table v as select unnest($1::varchar[]) as \"Vendor\", 'Contracts' as \"Spending Category\", 'N' as \"Section 8\", 'X' as \"Expense Category\"", [listValue([...never, ...people, ...unread, ...organizations])]);
-    const got = (await c.runAndReadAll(`select "Vendor" v from v where ${nychaNamedWhen(leaveOut)}`)).getRowObjectsJson().map((x) => x.v);
-    assert.deepEqual(got.sort(), [...wanted].sort(), `leave out people: ${leaveOut}`);
-  }
-  c.closeSync();
-  try {
-    buildTable(d, "spending-nycha", [...hidden, ...named].map((Vendor, i) => nychaCheck({ "Document ID": `C${i}`, Vendor, "Check Amount": "10.00" })));
-    await withCopies(d, async ({ ask }) => {
-      const r = await ask("search_spending", { entity: "nycha", page_size: 100 });
-      const shown = r.json.records.map((x) => x.payee_name);
-      assert.deepEqual(shown.filter((n) => n !== "Name left out by BetaNYC: may be a person").sort(), [...named].sort());
-      assert.equal(shown.length, hidden.length + named.length);
-      assert.equal((await ask("sum_spending", { entity: "nycha" })).json.totals.amount_spent, `${10 * shown.length}.00`);
-      assert.equal((await ask("search_spending", { entity: "nycha", payee_name: "litem" })).json.total_records, 0);
-    });
-  } finally {
-    removeDir(d);
-  }
-});
-
-const READ_BEFORE_DBA = ["ACADEMY MARKING PRODUCTS", "ALB ELECTRONIC", "ASSET MGT HOLDINGS", "ATD AMERICAN", "CDC PUBLISHING", "CEDAR FAIR", "CELLCO PARTNERSHIP", "CENTRAL AMUSEMENT INTERNATIONAL", "COLONY HARDWARE", "COMMERCIAL INDUSTRIES", "COMPUMERIC ENGINEERING", "CORPORATE PSYCHOLOGY RESOURCES", "CROWN TROPHY", "DUKE FIRE", "EATONTOWN AMUSEMENT", "EBSCO INDUSTRIES", "FLAG ENTERPRISES", "FORDS PRESS", "FS ACQUISTIONS", "HUDSON BUILDING SUPPLY", "INGHAM INDUSTRIES", "INTERLINE BRANDS", "KORANGY PUBLISHING", "LIONS DEN ENTERPRISES", "MARCON INTERNATIONAL", "MOORE WALLACE", "MS AWARDS", "NLF HOLDINGS", "OMEGA LABS", "POCH-RISMAN BEER DISTR", "RAINHAS CHURRASCARIA", "RECREATIONAL INDUSTRY SERVICE", "SEAMORHEN II CATERING", "SERVICE ALLIANCE", "SETTLERS HOSPITALITY GROUP", "SPECTRUM OF CREATIONS", "STAT PLUMBING SUPPLY", "THE FUN PLEX", "THE GORDIAN GROUP", "THE LUSK GROUP", "VISION TWO HOSPITALITY", "WASHINGTON INVENTORY SERVICE", "WESTCHESTER PARTY RENTALS", "WEX BANK", "YARDI SYSTEMS"];
-test("NYCHA: the list of organizations on contracts has nobody's own name before a business name", () => {
-  const FORM = /\b(INC|INCORPORATED|LLC|LLD|L\.L\.C|CORP|CORPORATION|LTD|LLP|LP|L\.P|CO|COMPANY|P\.?C|D\.?P\.?C|PLLC)\b/;
-  const list = JSON.parse(readFileSync(new URL("../scripts/local-data/nycha-contract-organizations.json", import.meta.url), "utf8"));
-  // Two or three plain words before D/B/A, with no legal form, can be a person: each of these was read, and is a business.
-  const read = new Set(READ_BEFORE_DBA);
-  const before = (names) => names.map((n) => n.toUpperCase().split(/[ ,;(/-]*\b(?:D *\/* *B *\/* *A|D\.B\.A|T *\/ *A|A *\/ *K *\/ *A)\b/)).filter((p) => p.length > 1 && /^[A-Z'.-]+(,? [A-Z'.-]+){1,2}$/.test(p[0].trim()) && !FORM.test(p[0])).map((p) => p[0].trim());
-  const ways = ["PAT ROE D/B/A ACME", "PAT ROE, D/B/A ACME", "PAT ROE/DBA ACME", "PAT ROE D//B/A ACME", "PAT ROE D/BA ACME", "PAT ROE (DBA ACME)", "PAT ROE D.B.A. ACME"];
-  assert.deepEqual(before(ways), ways.map(() => "PAT ROE"), "however it is written");
-  const odd = before(list);
-  assert.deepEqual(odd.filter((n) => !read.has(n)), []);
 });
 
 test("the City's spending: a whole payee name, and guidance for what only the others have", async () => {
@@ -200,13 +150,7 @@ test("the build stops at a check status or category it does not know", () => {
     for (const none of ["N/A", "-", ""]) refuses([nychaCheck({ "Document ID": none })], /every line but payroll's has its check's number/);
     refuses([nychaCheck({ "Amount Spent": "30.00" }), nychaCheck({ "Document ID": "D9", "Amount Spent": "30.00", Year: "2023", "Issue Date": "2023-01-02" })], /a year is missing in "Year"/);
     refuses([nychaCheck({ "Spending Category": "Payroll", "Document ID": "N/A", "Check Amount": "100.00", "Amount Spent": "60.00" })], /a payroll line has only its check's amount/);
-    refuses([nychaCheck({ "Amount Spent": "30.00", "Section 8": "Y" })], /a line is both a contract's and Section 8's/);
     refuses([nychaCheck({ "Amount Spent": "30.00", "Issue Date": "2023-01-02" })], /a check is dated in another year than its file's/);
-    refuses([nychaCheck({ "Amount Spent": "30.00", "Spending Category": "Other", Vendor: "PAT ROE", Project: "Work by Pat Roe" })], /another column repeats a name that is left out/);
-    for (const kept of [{ "Release Number": "PAT ROE" }, { Project: "ROE, PAT" }]) refuses([nychaCheck({ "Amount Spent": "30.00", "Spending Category": "Other", Vendor: "PAT ROE", ...kept })], /another column repeats a name that is left out/);
-    // One of two payees, too.
-    for (const kept of [{ Project: "ROE, KIM" }, { "Release Number": "PAT ROE" }]) refuses([nychaCheck({ "Amount Spent": "30.00", "Spending Category": "Other", Vendor: "PAT ROE AS GUARDIAN OF KIM ROE", ...kept })], /another column repeats a name that is left out/);
-    for (const [Vendor, Project] of [["P. ROE", "ROE, P."], ["PAT ROE (INFANT)", "PAT ROE"]]) refuses([nychaCheck({ "Amount Spent": "30.00", "Spending Category": "Other", Vendor, Project })], /another column repeats a name that is left out/);
     // One check number on two payments that nothing tells apart.
     for (const o of [{ Vendor: "OTHER INC" }, { "Issue Date": "2025-03-05" }]) refuses([nychaCheck({ "Amount Spent": "20.00", "Check Amount": "30" }), nychaCheck(o)], /two payees or two dates/);
     // A void of another day has the amount below zero.
@@ -271,8 +215,8 @@ test("a filter by payee name says which names it met, and an exact one which it 
     }
     // Sub-vendor records are not in a sum, so their names are not in its list.
     assert.ok(!("payee_names_counted" in (await ask("sum_spending", { fiscal_year: "2025", payee_name: "SMALL SUB" })).json));
-    // A name left out of the NYCHA copy is not in a list either.
-    assert.doesNotMatch((await ask("sum_spending", { entity: "nycha", payee_name: "a" })).text, /robin|jones|\bdoe\b|\broe\b|landlord/i);
+    // People are in NYCHA's list, as everybody else.
+    assert.ok((await ask("sum_spending", { entity: "nycha", payee_name: "pat roe" })).json.payee_names_counted.names.some((x) => x.name === "PAT ROE, CITY MARSHAL"));
     assert.equal(calls.length, 0);
   });
 });
@@ -290,8 +234,6 @@ test("the same records in another order make the same file, and a new range of y
       assert.deepEqual(r.totals, { records: 5, amount_spent: "40.00" });
       assert.match(r.answered_by, /2010 to 2011/);
       assert.match(r.note, /marks almost no check as voided before July 2019.*RECONCILED UNACCOUNTED is on most checks of 2010 to 2012/);
-      // What is said of people on contracts must be what the build does.
-      assert.equal(/People paid on a contract under their own name are among the names left out/.test(r.note), LEAVE_OUT_PEOPLE_ON_CONTRACTS);
     });
     await withCopies(dir, async ({ ask }) => assert.doesNotMatch((await ask("sum_spending", { entity: "nycha" })).json.note, /July 2019|UNACCOUNTED/));
     // One check number on two payments of two amounts, each the sum of its lines.

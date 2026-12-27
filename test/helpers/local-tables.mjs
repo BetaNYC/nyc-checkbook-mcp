@@ -179,26 +179,10 @@ export const nychaCheck = (o = {}) => ({
 });
 const other = (o) => nychaCheck({ "Spending Category": "Other", "Contract ID": "-", ...o });
 const SECTION_8 = { "Spending Category": "Section 8", "Section 8": "Y" };
-/** Made-up payees who are people, some beside an organization, in the forms the real file has. */
+/** Made-up payees who are people, in the forms the real file has: the copy has each as it is published. */
 export const PEOPLE = [
-  ["Robin Jones", { "Expense Category": "FAM SELF SUFF CREDITS RESERVE" }], ["ALEX & JO DOE", { "Expense Category": "TEMPORARY STAFF & STIPENDS" }], ["STIPEND WORKER SERVICES", { "Expense Category": "TEMPORARY STAFF & STIPENDS" }],
-  ["PAT ROE AS M/N/G OF KIM ROE, AN INFANT, J/W/O OF SAVINGS BANK CORP", {}], ["PAT ROE LEGAL GUARDIAN OF KIM ROE AND A FEDERAL SAVINGS ASSOCIATION", {}], ["PAT ROE AND LAW FIRM, P.C. AS ATTORNEYS", {}], ["PAT ROE C/O LAW FIRM LLP", {}],
-  ["ESTATE OF PAT ROE, ASSOC LP", SECTION_8], ["EDISON LANDLORD", SECTION_8], ["Sam Landlord", SECTION_8], ["FEDERAL BANK LANDLORD", SECTION_8], ["PAT ROE INC", { "Expense Category": "ACCRUED CONTINGENCY LIABILITY" }], ["12 MAIN ST LLC PAT ROE MBR", SECTION_8], ["12 MAIN ST LLC PAT ROE", SECTION_8], ["PAT ROE AND 12 MAIN ST LLC", SECTION_8], ["PAT ROE & LAW FIRM LLP", {}],
-  ["PAT ROE DBA HOMES INC", SECTION_8], ["PAT ROE FAMILY TRUST", SECTION_8], ["12 MAIN REALTY CO LLC, PAT ROE PTR", SECTION_8], ["PAT ROE REALTY", SECTION_8], ["PAT ROE LLC", SECTION_8], ["ROE, PAT INC.", SECTION_8], ["PAT J ROE REALTY LLC", SECTION_8], ["PAT ROE HOMES LLC", SECTION_8], ["PAT ROE & 12 MAIN REALTY LLC", SECTION_8], ["JP MORGAN CHASE BANK FBO PAT ROE", {}], ["PAT ROE LLC", { "Section 8": "Y" }], ["NYC AND PAT ROE", { "Expense Category": "ACCRUED CONTINGENCY LIABILITY" }], ["NEW YORK CITY MARSHAL PAT ROE", {}],
-  // An initial beside a surname, and a full name after a number.
-  ["P ROE PROPERTIES LLC", SECTION_8], ["P.J. ROE REALTY CORP.", SECTION_8], ["PAT R. REALTY CORP.", SECTION_8], ["12 PAT ROE PARTNERS LLC", SECTION_8], ["12 P ROE REALTY LLC", SECTION_8], ["PAT NG REALTY LLC", SECTION_8],
-  // A full name before a slash, or with a number stuck to it, and somebody who works alone.
-  ["PAT T ROE/ROE BUSINESS CONSULTING, LLC", {}], ["PAT ROE ARBITRATOR, INC", {}], ["NYS LANDLORD FUND CORP.", { "Expense Category": "FAM SELF SUFF CREDITS RESERVE", ...SECTION_8 }], ["PAT ROE2 LLC", SECTION_8], ["PAT2 ROE REALTY LLC", SECTION_8],
-  ["PAT  ROE/ROE CONSULTING INC", {}], ["PAT KIM ROE/ROE CONSULTING INC", {}], ["PAT ROE JR/ROE CONSULTING INC", {}], ["ROE, PAT/ROE CONSULTING INC", {}], ["PAT ROE/123 CONSULTING INC", {}], ["PAT ROE & COMPANY INC", {}], ["PAT ROE + ACME LLC", {}], ["PAT ROE - ACME LLC", {}], ["ACME WORKS (PAT ROE) INC", {}],
-  ["PAT 2ROE REALTY LLC", SECTION_8], ["P2 ROE REALTY LLC", SECTION_8], ["P 2ROE REALTY LLC", SECTION_8], ["PAT WEST REALTY LLC", SECTION_8], ["P BEDFORD REALTY LLC", SECTION_8], ["WEST, PAT REALTY LLC", SECTION_8], ["\u041f\u0410\u0422 \u0420\u041e\u0423 REALTY LLC", SECTION_8],
-  ["PAT_ROE REALTY LLC", SECTION_8], ["JR ROE REALTY LLC", SECTION_8], ["ACME / PAT ROE LLC", {}], ["PAT ROE, LAW FIRM LLP", {}], ["PAT ROE J.W.O. SAVINGS CORP", {}], ["PAT ROE ON BEHALF OF KIM ROE SAVINGS CORP", {}], ["PAT ROE MEDIATOR LLC", {}], ["PAT ROE SERVICES INC", { "Expense Category": "Resident Stipends" }], ["PAT ROE INC", { "Expense Category": "TORT SETTLEMENTS" }],
-  ["P.WEST REALTY LLC", SECTION_8], ["PAT 2WEST REALTY LLC", SECTION_8], ["PAT URBAN REALTY LLC", SECTION_8], ["PAT ROE D.B.A ACME LLC", {}], ["PAT ROE J.W.O ACME LLC", {}], ["PAT ROE -ACME LLC", {}],
-  ...["FAMILY SELF-SUFFICIENCY", "FAMILY SELF  SUFFICIENCY", "FAMILY SELFSUFFICIENCY", "F.S.S. CREDITS RESERVE"].map((c) => ["PAT ROE INC", { "Expense Category": c }]),
-  ["ACME & PAT ROE INC", {}], ["ACME - PAT ROE INC", {}], ["ACME (PAT ROE) INC", {}], ["PAT ROE, ACME INC", {}], ["PAT ROE-ACME INC", {}], ["ACME-PAT ROE INC", {}], ["123 REALTY / PAT WEST LLC", {}], ["PAT ROE F.N.G. SAVINGS CORP", {}], ["PAT ROE OBO ACME INC", {}], ["PAT ROE EST. OF KIM ROE CORP", {}],
-  ...["PAT TOWERS/ NYC REALTY LLC", "PAT PLACE / NYC REALTY LLC", "PAT STREET+NYC REALTY LLC", "PAT TOWERS/123 REALTY LLC", "PAT TOWERS - NYC REALTY LLC", "PAT TOWERS-NYC REALTY LLC", "PAT TOWERS, NYC REALTY LLC", "123 REALTY / PAT TOWERS LLC", "123 REALTY (PAT TOWERS) LLC", "123 REALTY - PAT TOWERS LLC", "123 REALTY, PAT TOWERS LLC", "PAT - TOWERS REALTY LLC"].map((n) => [n, SECTION_8]),
-  ["12 PAT WEST REALTY LLC", SECTION_8], ["JR ROE 1 REALTY LLC", SECTION_8], ["JRS ROE REALTY LLC", SECTION_8], ["ROE JR REALTY LLC", SECTION_8],
-  // After the start of a listed organization's name: only a whole listed name is one.
-  ["NYC PAT ROE LLC", SECTION_8], ["VERIZON PAT ROE", {}], ["NYC PAT ROE", {}], ["PITNEY BOWES PAT ROE INDIVIDUALLY", { "Expense Category": "ACCRUED CONTINGENCY LIABILITY" }],
+  ["Robin Jones", { "Expense Category": "FAM SELF SUFF CREDITS RESERVE" }], ["ALEX & JO DOE", { "Expense Category": "TEMPORARY STAFF & STIPENDS" }], ["PAT ROE AS M/N/G OF KIM ROE, AN INFANT, J/W/O OF SAVINGS BANK CORP", {}],
+  ["PAT ROE LEGAL GUARDIAN OF KIM ROE", {}], ["PAT ROE DBA ACME INC", {}], ["PAT ROE, CITY MARSHAL", {}], ["ESTATE OF PAT ROE", SECTION_8], ["Sam Landlord", SECTION_8], ["PAT ROE REALTY LLC", SECTION_8],
 ];
 /** NYCEDC's and NYCHA's spending. */
 export function buildOtherSpending(dir) {

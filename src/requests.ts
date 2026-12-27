@@ -4,9 +4,8 @@
  */
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { callCheckbookApi, CheckbookApiError, DEFAULT_COLUMNS, MAX_RECORDS_PER_CALL, type Criteria, type DataDomain } from "./checkbook.js";
-import { GuidanceError, textResult, showing } from "./answers.js";
-import { NAME_LEFT_OUT } from "./local-tables.js";
+import { callCheckbookApi, DEFAULT_COLUMNS, MAX_RECORDS_PER_CALL, type Criteria, type DataDomain } from "./checkbook.js";
+import { textResult, showing } from "./answers.js";
 
 // ─── Criteria construction ───────────────────────────────────────────────────
 
@@ -45,15 +44,6 @@ export function rangeCriterion(
 /** Rows get_contract asks for (one per contract version or line). */
 export const GET_CONTRACT_MAX = 10;
 
-/** Records a search by a NYCHA name reads at once. The most any name that is left out had in 2026 is 66. */
-const FIRST_RECORDS = 1000;
-/** Records a search by title reads at most to find one that may be listed. An agreement's title is on each of its lines: the most any title
- * with something left out had in 2026 is 27,447, but one name can be in many titles. So the answer after that many is the same as when nothing
- * matches, and NYCHA_PURPOSE_NOTE, which is in every answer, says how far a search looks: an error would say that the words are there. */
-const TITLE_RECORDS = 3 * MAX_RECORDS_PER_CALL;
-const incomplete = () =>
-  new GuidanceError("Checkbook NYC did not send all the records it matched, so this search has no answer. Do not conclude that there are none, or that there are some. Try again in a few minutes, or search by contract_id.");
-
 
 export async function runSearch(
   tool: string,
@@ -63,50 +53,20 @@ export async function runSearch(
   page: number,
   page_size: number,
   extra?: Record<string, unknown>,
-  canceled?: AbortSignal,
-  /** A change to each record, and what the answer says of it. `unfindable`: records a search by a name or a title must not find or count. */
-  edit?: { row: (record: Record<string, unknown>) => Record<string, unknown>; says: string; unfindable?: (record: Record<string, unknown>) => boolean; byTitle?: boolean }
+  canceled?: AbortSignal
 ): Promise<CallToolResult> {
   // The API accepts up to 20,000 records per call (confirmed by the
   // Comptroller's office, 2026-07-28). We previously clamped to 1,000, which
   // silently capped anyone asking for more and wasted the 1 req/sec budget by
   // forcing extra calls. Same bug class as New-York-City-Budget#42.
   const pageSize = Math.min(page_size, MAX_RECORDS_PER_CALL);
-  const from = (page - 1) * pageSize;
-  const get = (start: number, max: number) => callCheckbookApi({ type_of_data: domain, records_from: start + 1, max_records: max, criteria, response_columns: columns }, canceled);
-  let result: Awaited<ReturnType<typeof get>>;
-  let shown: string | undefined;
-  if (edit?.unfindable) {
-    // The count of the matches would say that a name left out is there. So the first records are read at once, whatever the page, and those
-    // are taken out before anything is counted. Only words that match more than that keep Checkbook NYC's own count and pages: a search by title
-    // reads up to 20,000 records for its count, and goes on for as long as it has met none that it may list.
-    // A reply without all its records is an error that says no number: it could be the number of those left out.
-    const whole = async (start: number, max: number) => {
-      const r = await get(start, max).catch((e: unknown) => { throw e instanceof CheckbookApiError && e.kind === "silent-empty" ? incomplete() : e; });
-      if (r.records.length < Math.min(max, r.total_records - start)) throw incomplete();
-      return r;
-    };
-    const most = page === 1 ? Math.max(FIRST_RECORDS, pageSize) : FIRST_RECORDS;
-    const first = await whole(0, most);
-    const findable = (records: Record<string, unknown>[]) => records.filter((r) => !edit.unfindable!(r));
-    let kept = findable(first.records);
-    let read = first.records.length;
-    const more = () => edit.byTitle && read < TITLE_RECORDS && read < first.total_records && (first.total_records <= MAX_RECORDS_PER_CALL || !kept.length);
-    while (more()) {
-      const next = await whole(read, MAX_RECORDS_PER_CALL - (read % MAX_RECORDS_PER_CALL));
-      if (!next.records.length) throw incomplete();
-      kept = kept.concat(findable(next.records));
-      read += next.records.length;
-    }
-    if (read >= first.total_records || (edit.byTitle && !kept.length)) {
-      result = { total_records: kept.length, records: kept.slice(from, from + pageSize) };
-    } else {
-      const total = first.total_records;
-      result = { total_records: total, records: findable(from + pageSize <= most || from >= total ? first.records.slice(from, from + pageSize) : (await whole(from, pageSize)).records) };
-      if (from < total) shown = `This page is records ${from + 1} to ${Math.min(from + pageSize, total)} of the ${total} that Checkbook NYC counts. A record that BetaNYC leaves out of such a search is not listed but is in that count, so a page can have fewer records. ` +
-        (total > from + pageSize ? `For more, call again with page=${page + 1}.` : "It is the last page.");
-    }
-  } else result = await get(from, pageSize);
+  const result = await callCheckbookApi({
+    type_of_data: domain,
+    records_from: (page - 1) * pageSize + 1,
+    max_records: pageSize,
+    criteria,
+    response_columns: columns,
+  }, canceled);
 
   // No `error` field here: callCheckbookApi THROWS on any upstream failure
   // (issue #21), which guard() turns into an isError result. So total_records is
@@ -118,9 +78,9 @@ export async function runSearch(
     page,
     page_size: pageSize,
     has_more: result.total_records > page * pageSize,
-    showing: shown ?? showing(result.total_records, page, pageSize, result.records.length),
-    records: edit ? result.records.map(edit.row) : result.records,
-  }, undefined, edit?.says);
+    showing: showing(result.total_records, page, pageSize, result.records.length),
+    records: result.records,
+  });
 }
 
 // ─── Contracts criteria (exported for tests) ─────────────────────────────────
@@ -332,133 +292,6 @@ export const NYCHA_TOO_BROAD_MESSAGE =
 export const FISCAL_YEAR_AMOUNTS_NOTE =
   "With fiscal_year, each contract's amount and version are the ones in that fiscal year, which can be an older version. " +
   "Spent to date is not limited to that year, so it can be more than the amount shown. For the latest amount, use get_contract.";
-
-/** The names of staff in NYCHA's titles, taken out in this order: the same list as TITLE_NAMES in scripts/local-data/tables.mjs. */
-const NAME_WORD = "[A-Za-z][A-Za-z'’.-]*";
-/** After a request number, words that are work and not a name ("#TECHNI002373-Boiler Welding"): kept when every word is one of these. */
-const WORK = [
-  "SP", "Dem", "GSD", "Man", "Boro", "Planning", "Capital", "Fund", "Funded-Lead", "DCAS", "DOITT", "DOIIT", "MSA", "ATT", "Manhattan", "Brooklyn", "Bronx", "Queens", "Backdrop", "Agreement", "Contract", "Single", "Source",
-  "Boiler", "Welding", "General", "Service", "Services", "Unarmed", "Uniform", "Security", "Cablevision", "Internet", "Circuits", "Elevator", "Roof", "Roofing", "Plumbing", "Heating", "Electrical", "Asbestos", "Painting", "Cleaning",
-  "Repair", "Repairs", "Replacement", "Installation", "Maintenance", "Inspection", "Testing", "Training", "Consulting", "Equipment", "Supplies", "Software", "Hardware", "Emergency", "Citywide",
-].flatMap((w) => [w, w.toUpperCase()]).join("|");
-/** A dash or an apostrophe, also the way some titles have it: three wrong letters. */
-const DASH = "(-|–|—|\u00e2\u0080[\u0093\u0094])";
-const NAME_LETTERS = "[A-Za-z'’.\u00e2\u0080\u0099-]*";
-const SOMEONE = `[A-Z]${NAME_LETTERS}( [A-Z]${NAME_LETTERS}){1,2}`;
-/** Words of the work: with one of them, two words are not taken for a name. */
-export const TITLE_WORK =
-  "CONSULTANTS?|FEES?|PROGRAMS?|PROG|MGMT|MGT|MANAGE?MENT|SERVICES?|SERV|SVCS|SVCES|WORK|WORKERS?|REFINISHING|RENTAL|CAPITAL|HOUSES|HSES|INSPECTIONS?|" +
-  "INSP|INSPECT|INSTRUCTOR|LABOR|JANITORIAL|TRAINING|VARIOUS|ASBESTOS|ABATEMENT|PACKAGE|PCKG|PKG|TILES?|ASSISTANT|ADMINISTRATIVE|ADMINISTRATOR|ADMINISTRATION|" +
-  "ADMIN|SANDY|BROOKLYN|BRONX|MANHATTAN|QUEENS|QNS|BKLYN|BX|BORO|FUNDED|FUNDS?|FURNISH|FURNISHING|AVE|AVENUE|STREET|APARTMENTS|APTS|ISLAND|DEVELOPMENTS?|DEV|" +
-  "TOWERS?|DOORS?|TORT|FIVE|PH|SOURCE|TECH|TECHNICAL|EMERGENCY|AGREEMENT|ELEVATOR|CONTRACT|OFFICE|DELIVERY|DOUBLE|FINANCE|BATHROOM|BATHTUB|QUARTER|" +
-  "WORKSHOPS?|II|III|SEWER|HINGE|ADVISER|PACKING|REPLACEMENT|REPLACE|MAINTENANCE|PARTS|PART|MOLD|DIRECTOR|COMMUNITY|STRATEGIC|BASKETBALL|STOVES?|OPS|" +
-  "OPERATIONS|RENOVATION|THE|SUPPORT|ARTS|SUNDRY|SITES?|GROUP|COMPLIANCE|PAYROLL|DESIGN|PLANNING|ELECTRICAL|HEATING|HEATERS?|PLUMBING|LIGHTING|ROOFING|" +
-  "BOILER|CC|CCC|SC|REHABS?|ROOF|WASTE|CONCRETE|BRUSH|KNOBS|CARBON|SWITCH|SWITCHES|PIPES?|FIXTURE|CHILLER|CONDENSER|EXTINGUISHERS?|ITEMS|REFUSE|BAGS?|" +
-  "COUNTERTOPS|CABINETS|SUPPLIES|EQUIPMENT|EQUIP|MATERIALS?|COMPUTER|YOUTH|LEAGUE|FOOTBALL|COACH|WRITER|WRITING|LEADERSHIP|RETREAT|CAREER|MONITORING|" +
-  "PARTNERS|CLASSES|OUTREACH|THEATER|VOCAL|CASH|INVESTIGATIONS|PUMPING|PUMPS?|CONTROL|IMPROVEMENTS?|COUNSEL|DEPARTMENT|LAW|SITE|INSURANCE|PAYMENT|PENDING|" +
-  "PROCUREMENT|PROCR|DATA|SYSTEMS?|TELECOMMUNICATION|CABLING|CABLE|PHONES|CALL|SCOPE|BOND|GEN|GENERAL|CONSTR|CONST|FREE|ARCHITECTURAL|LOCATIONS|CHILDREN|" +
-  "MOU|INTER|USE|MODEL|ORDER|INCREASES?|PLAN|UNIT|PURCHASE|PLACEMENT|WINDOW|LUMBER|LAUNDRY|SOAP|BRACKETS?|PAPER|DIARY|DIARIES|RACKS|TRACKS|SEALER|SHIP|" +
-  "VACUUM|TESTER|BEEPERS|INSERTER|COMPACTOR|BROOM|RANGE|INSTALL|INSULATION|INTERCOM|INTERCOMS|REPAIR|WIRE|FLANGE|VALVES|FITTING|FUSE|TIMESWITCH|SURROUNDS|" +
-  "GASKETS|STRIKE|GUARDS|GARDENS|GARD|PLACE|ST|INC|HOLDINGS|LLC|SOFTWARE|ENHANCEMENTS|MAXIMO|HYGIENIST|RETARDANT|COMPONENTS|CERTIFIED|GRAFFITI|" +
-  "STAKEHOLDERS|NEXTGEN|TSD|CPD|PMD|LOCKBOX|DEVELOPER|LAB|RESIDENTIAL|MIXED|ATTACHED|BPA|COMBO|EAST|SIDE|ACTIVITIES|TAI|REDD|ELECTRIC|WHITNEY|ENERGY|RISK|AUDIT|RESIDENT|BUDGET";
-/** One word that can be a surname, with or without an initial before it, and the words and short forms that are none. */
-const SURNAME = "([A-Z][., ] ?)?[A-Z][a-z]+[A-Za-z'’-]*[a-z]";
-const NO_SURNAME = TITLE_WORK.split("|").map((w) => w[0] + w.slice(1).toLowerCase()).join("|") + "|Tort|Torts|Man|Bdgt|GenSvc|Varp?|Sunshine|RiskFin|Citywid[A-Za-z]*|ComOps[A-Za-z]*|ADGMOp[A-Za-z]*";
-export const TITLE_NAMES: readonly (readonly [string, string])[] = [
-  [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*[^A-Za-z0-9]{1,6})((${WORK})( (${WORK})){0,2}[.]? *([)/&,;]|$))`, "$10\u0001$2"],
-  [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*)([^A-Za-z0-9]{1,6})${NAME_WORD}( ${NAME_WORD}){0,2} *([)/&,;]|$)`, "$1$2[name left out]$4"],
-  // "(Roe_RFQ12345)", "(P Roe_ABCDEF012345)", "(P Roe ABC012345)", "(HR-Roe)", "_P Roe (ABCD)" and "(Tech) P Roe".
-  [`([(] *)((${NO_SURNAME})[ _-])`, "$10\u0001$2"],
-  [`([(] *)${SURNAME}( *[_-] *RFQ| *[_-] *[A-Z]{4,}_?[0-9]{5,}| +[A-Z]{3,}[0-9]{5,})`, "$1[name left out]$3"],
-  [`([(][A-Z/&]+ ?- ?)((${NO_SURNAME})[)])`, "$10\u0001$2"],
-  [`([(][A-Z/&]+ ?- ?)${SURNAME}([)])`, "$1[name left out]$3"],
-  ["(_ ?)[A-Z] [A-Z][a-z]{2,}( *[(])", "$1[name left out]$2"],
-  ["([)] )[A-Z] [A-Z][A-Za-z]{2,}$", "$1[name left out]"],
-  // "(ABC_N/A_DE.Roe)" and "Strategic Operations - Roe PACT".
-  ["(_)[A-Z]{1,2}[.] ?[A-Z][a-z]{2,}([)])", "$1[name left out]$2"],
-  [`(Operations *- *)${SURNAME}( PACT )`, "$1[name left out]$3"],
-  // "(ABCDEF012345 P ROE for ABC)" and "(ROE-BACKDROP)".
-  ["([A-Z]{4,}[0-9]{5,} )[A-Z] [A-Z][A-Za-z]{2,}( for )", "$1[name left out]$2"],
-  [`([(/])((${TITLE_WORK}|BOROUGH|CITYWIDE|DCAS|NYCHA)-BACKDROP)`, "$10\u0001$2"],
-  ["([(/])[A-Z]{4,}(-BACKDROP)", "$1[name left out]$2"],
-  ["0\u0001", ""],
-  // "Asbestos: Pat Roe - ABCDEF012345", "Special Repair Projects - Pat Roe - MSA 1234567" and "Law Dept: Pat Roe".
-  [`(: *)${SOMEONE}( *${DASH} *| *: *)((MSA |[A-Z]{3,}_?)[0-9]{4,})`, "$1[name left out]$3$5"],
-  [`((Special Repair Projects|Remediation|Healthy Homes) *${DASH} *)${SOMEONE}( *${DASH}| MSA|$)`, "$1[name left out]$5"],
-  ["( [-–] *)[A-Z][a-z]+ [A-Z][.] [A-Z][a-z]+$", "$1[name left out]"],
-  ["\\b([A-Z])[.]( ?)(Brighton|BRIGHTON|Jamaica|JAMAICA|Garvey|GARVEY|River|RIVER|Tremont|TREMONT|Robinson|ROBINSON|Hook|HOOK|Hood|Floor|Duty|Exhaust|THOMPSON|Ops|Office|COP|BK)\\b", "$1\u0001$2$3"],
-  ["(^|[^A-Za-z.&'’])[A-Z][.] ?[.]?([A-Z]['’])?[A-Z][A-Za-z'’]+(-[A-Z][a-z]+)?", "$1[name left out]"],
-  // What is left of a name after a comma: "[name left out],.Roe)".
-  [`(\\[name left out\\]),[. ]*${NAME_WORD}([)])`, "$1$2"],
-  ["\u0001", "."],
-];
-/** The same in the description of an item: after a request number, and "AS PER P.ROE". */
-export const ITEM_NAMES: readonly (readonly [string, string])[] = [
-  [`([A-Z]{4,}_?[0-9]{5,}[A-Z0-9]*[^A-Za-z0-9]{1,6})[A-Z][.] ?${NAME_WORD}`, "$1[name left out]"],
-  ["\\b((?:PER|Per|per|BY|By|by) )[A-Z][.] ?[A-Z][A-Za-z'’-]{2,}", "$1[name left out]"],
-];
-/** Places in a title where some have a person's name: two words, with none of TITLE_WORK in them. The whole title is left out then, also of some
- * where it is not a name: nobody can tell for sure. */
-const TWO_WORDS = "([A-Za-z][A-Za-z'’\u00e2\u0080\u0099-]*[.]?,? [A-Za-z][A-Za-z'’\u00e2\u0080\u0099-]*[.]?)";
-const ANY_DASH = "(?:-|–|—|\u00e2\u0080[\u0093\u0094])";
-export const TITLE_PERSON: readonly string[] = [
-  `[(](?:[A-Za-z&/_. ]*[-_/] ?)? *${TWO_WORDS}(?:,? Jr[., ]*)? *(?:[-,/][^()]*)?[)]`,
-  `[0-9]{5,}[A-Z]? *[-_]? *${TWO_WORDS} *(?:[)]|$)`,
-  `(?:${ANY_DASH}|[/:]) *${TWO_WORDS} *${ANY_DASH}? *$`,
-  `(?:${ANY_DASH}|/) *${TWO_WORDS}(?:, |-[A-Z]+_| *- *MSA)`,
-  `(?:Consultant|${ANY_DASH}) *${TWO_WORDS} *(?:[(]|[A-Z]{5,}[0-9]{5,})`,
-  `[(] *${TWO_WORDS} *(?:[-,/]|[)])`,
-];
-const replaceAll = (text: string, rules: typeof TITLE_NAMES) => rules.reduce((t, [from, to]) => t.replace(new RegExp(from, "g"), to), text);
-const PERSON_RES = TITLE_PERSON.map((rx) => new RegExp(rx, "g"));
-const WORK_RE = new RegExp(`(^|[^A-Z])(${TITLE_WORK})([^A-Z]|$)`);
-const namesSomebody = (title: string) => PERSON_RES.some((rx) => [...title.matchAll(rx)].some((m) => !WORK_RE.test(m[1]!.toUpperCase())));
-/** A NYCHA vendor that is a guardian, a child, an estate or a joint payee: as personOnContract in scripts/local-data/tables.mjs, and the same text. */
-export const LEGAL_PERSON =
-  "\\bAD[ .-]+LITEM\\b|\\b[A-Z] ?/ ?N ?/ ?G\\b|\\bN ?/ ?G\\b|\\b[A-Z][.]N[.]G\\b|J ?/ ?W ?/ ?O|\\bJ[.]W[.]O|\\bINFANTS?\\b|\\bA MINOR\\b|, ?MINORS?\\b|\\bMINORS?[. ]*$|[(]MINOR|\\bMINOR CHILD|\\bGUARDIANS? (OF|FOR)\\b|\\b(LEGAL|AS|NATURAL) GUARDIAN|[,(] ?GUARDIAN|\\bGUARDIANS?[. ]*$|\\bC ?/ ?O\\b|\\bESTATE OF\\b|\\bDECEASED\\b|\\bEXECUT(OR|RIX)\\b|\\bADMINISTRAT(OR|RIX) OF\\b|\\bAS ADMINISTRAT(OR|RIX)\\b|, ?ADMINISTRAT(OR|RIX)\\b|BENEFIT OF|\\bEST[.]? OF\\b|\\bC[.]O[.]|\\bF ?/ ?B ?/ ?O\\b|\\bF[.]B[.]O|\\bFBO\\b|\\bINF[.]|, ?INF\\b|\\bDEC'D";
-export const TWO_BY_OR = "^[^0-9]*[^0-9 ].*\\bOR\\b[^0-9]*[^0-9 ][^0-9]*$";
-export const ORGANIZATION_ENDING = "\\b(INC|INCORPORATED|LLC|L[.]L[.]C|L L C|CORP|CORPORATION|LTD|LIMITED|LLP|L[.]?P|COMPANY|HDFC|ASSOCIATION|AUTHORITY|FOUNDATION)[., ]*$";
-/** The organizations on the build's lists that have such a shape. */
-export const ORGANIZATIONS_LIKE_IT = ["F.N.G. REALTY CORP.", "BISK EDUCATION, INC. F.B.O VILLANOVA UNIVERSITY", "H.V.W INC DBA FLOOR GUARDIAN", "SGK CORP. D/B/A AAA BEST CHAIR OR ATLAS PARTY RENTALS"];
-const [LEGAL_RE, OR_RE, ENDING_RE] = [LEGAL_PERSON, TWO_BY_OR, ORGANIZATION_ENDING].map((r) => new RegExp(r));
-export function privateNychaVendor(vendor: unknown): boolean {
-  if (vendor && typeof vendor === "object") return true; // not a plain text: no rule here can read it
-  const v = String(vendor ?? "").toUpperCase().replace(/[ _]+/g, " ").trim();
-  return !ORGANIZATIONS_LIKE_IT.includes(v) && (LEGAL_RE.test(v) || (OR_RE.test(v) && !ENDING_RE.test(v)));
-}
-/** The name of a borough office's manager, in brackets after the office: the same as in scripts/local-data/tables.mjs. */
-export const CENTER_MANAGER = "^((?:BRONX|BROOKLYN|MANHATTAN|QUEENS|STATEN ISLAND)(?: (?:NORTH|SOUTH|EAST|WEST))?) *[(][^0-9()]*[)]?";
-const CENTER_RE = new RegExp(CENTER_MANAGER, "i");
-/** NYCHA's notes on purchase orders can name a tenant. The copy's file leaves them out, and the email addresses, phone
- * numbers and people in the titles of agreements (nychaPurpose in scripts/local-data/tables.mjs): the same rule here. */
-export function withoutPrivateNotes(record: Record<string, unknown>): Record<string, unknown> {
-  // A field that came as more than a plain text (XML with attributes) cannot be read by these rules, so it is left out.
-  if (record.vendor && typeof record.vendor === "object") record = { ...record, vendor: NAME_LEFT_OUT, purpose: "", item_description: "" };
-  record = Object.fromEntries(Object.entries(record).map(([k, v]) => [k, v && typeof v === "object" ? "" : v]));
-  if (record.contract_type) record = { ...record, contract_type: String(record.contract_type).replace(/[ ?]*created at the request of .*$/i, "") };
-  if (record.responsibility_center) record = { ...record, responsibility_center: String(record.responsibility_center).replace(CENTER_RE, "$1") };
-  // The title and the item can have the name too.
-  if (privateNychaVendor(record.vendor)) return { ...record, vendor: NAME_LEFT_OUT, purpose: "", ...(record.item_description ? { item_description: "" } : {}) };
-  if (record.item_description) record = { ...record, item_description: replaceAll(String(record.item_description), ITEM_NAMES) };
-  if (!record.purpose) return record;
-  // On the title as it came, as in the build: the names rule can take out the very word that says to blank it.
-  const title = /^(BLANKET|PLANNED) AGREEMENT$/i.test(String(record.purchase_order_type ?? "")) && !/RELOCATION SERVICES DEP|\bATTN\b|\bM(R|S|RS)[.] /i.test(String(record.purpose));
-  const purpose = replaceAll(String(record.purpose), TITLE_NAMES);
-  return {
-    ...record,
-    purpose: title && !namesSomebody(purpose)
-      ? purpose.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+[.][A-Za-z0-9.-]+/g, "[email left out]").replace(/[(][0-9]{3}[)][-. ]*[0-9]{3}[-. ]?[0-9]{4}|\b[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}\b/g, "[phone left out]")
-      : "",
-  };
-}
-/** Whether a search for `words` in titles met them only in what is left out of this record: to list it would say that they are there. */
-export function onlyInWhatIsLeftOut(record: Record<string, unknown>, words: string): boolean {
-  const plain = (text: unknown) => String(text ?? "").toLowerCase();
-  // The words as one piece, as Checkbook NYC looks for them: apart, the pieces of a name can be in the rest of the title. Nothing is met across a mark, or in it.
-  const shown = plain(withoutPrivateNotes(record).purpose);
-  return (!shown || shown !== plain(record.purpose)) && !shown.split(/\[(?:name|email|phone) left out\]/).some((part) => part.includes(plain(words)));
-}
-export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too, and the names of borough managers in responsibility centers. A vendor that is a child, a guardian, an estate or a joint payee is left out, and no search by name or title finds one, so no match does not mean that there is none; a search by title does not find purchase orders, or words that were left out, and looks no further when the first 60,000 matches have none to list, so add a contract_id or a vendor_name to very common words; every other vendor is named here as Checkbook NYC publishes it, also people whose name BetaNYC's own copy leaves out.";
 
 /** Response columns for a NYCHA contracts search, given the criteria it sends. */
 export function nychaContractsColumns(criteria: Criteria[]): string[] {

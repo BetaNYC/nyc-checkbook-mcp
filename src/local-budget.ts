@@ -84,7 +84,7 @@ export const NYCHA_BUDGET: SimpleTable = {
   years: "fiscal_year",
   title: "Checkbook NYC's NYCHA budget",
   note: "It has fiscal years {years}; NYCHA's fiscal year is the calendar year.",
-  changes: "joined one Checkbook NYC download per year into one file; left out borough managers' names in responsibility centers; no amounts changed",
+  changes: "joined one Checkbook NYC download per year into one file; no amounts changed",
   filters: { year: yearIn("fiscal_year"), keyword: containsAny("budget_name", "expense_category", "funding_source", "responsibility_center", "program", "project") },
   groups: {
     fiscal_year: { sql: "fiscal_year", byTime: true }, budget_type: { sql: "budget_type" }, budget_name: { sql: "budget_name" }, expense_category: { sql: "expense_category" },

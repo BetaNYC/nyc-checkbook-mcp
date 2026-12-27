@@ -29,7 +29,7 @@ import { readOnlyAnnotations, type ToolAnnotations } from "./betanyc-tools.js";
 import { textResult, showing, GuidanceError, guard } from "./answers.js";
 import {
   valueCriteria, rangeCriterion, GET_CONTRACT_MAX, runSearch, REVENUE_FISCAL_YEAR_UNSUPPORTED_MESSAGE, isRegisteredRevenueFiscalYear, VENDOR_NAME_UNSUPPORTED_MESSAGE,
-  contractsColumns, sendsFiscalYear, nychaTooBroad, NYCHA_TOO_BROAD_RULE, NYCHA_TOO_BROAD_MESSAGE, FISCAL_YEAR_AMOUNTS_NOTE, nychaContractsColumns, NYCHA_PURPOSE_NOTE, withoutPrivateNotes, privateNychaVendor, onlyInWhatIsLeftOut,
+  contractsColumns, sendsFiscalYear, nychaTooBroad, NYCHA_TOO_BROAD_RULE, NYCHA_TOO_BROAD_MESSAGE, FISCAL_YEAR_AMOUNTS_NOTE, nychaContractsColumns,
   nycedcContractsColumns, contractsCriteria, nycedcContractsCriteria, nychaContractsCriteria,
 } from "./requests.js";
 import {
@@ -774,10 +774,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           const criteria = nychaContractsCriteria(input);
           return copyOrLive(contracts, NYCHA_CONTRACTS, input, usedCopyOnly(input, ["vendor_match", "records", "group_by"]), signal, (store) => nychaFromCopy(store, input, criteria, signal), async (note) => {
             if (nychaTooBroad(criteria)) throw new GuidanceError(NYCHA_TOO_BROAD_MESSAGE);
-            const found = (more?: Record<string, unknown>, edit?: Parameters<typeof runSearch>[8]) =>
-              runSearch("search_nycha_contracts", "Contracts_NYCHA", nychaContractsColumns(criteria), criteria, input.page, input.page_size, { ...note, ...more }, contracts && signal, edit);
-            // The copy leaves these notes out, so an answer from the API instead of the copy does too.
-            return contracts ? found({ purpose_note: NYCHA_PURPOSE_NOTE }, { row: withoutPrivateNotes, byTitle: !!input.purpose, unfindable: input.vendor_name || input.purpose ? (r) => privateNychaVendor(r.vendor) || (!!input.purpose && onlyInWhatIsLeftOut(r, input.purpose)) : undefined, says: "notes on purchase orders, most staff names in titles and items, some whole titles, email addresses and phone numbers in titles, names of borough managers, and vendors that are a child, a guardian, an estate or a joint payee, with their titles and items, left out; a search by name or title does not list records that match only in what is left out" }) : found();
+            return runSearch("search_nycha_contracts", "Contracts_NYCHA", nychaContractsColumns(criteria), criteria, input.page, input.page_size, { ...note }, contracts && signal);
           });
         })
     ),

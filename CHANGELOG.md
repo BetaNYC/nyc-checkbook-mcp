@@ -39,8 +39,10 @@ Moves to BetaNYC's shared module 1.6.0.
   whole budget, so only `recognized` is added up.
 - NYCEDC and NYCHA spending from local copies (#81): `entity` on `search_spending` and `sum_spending`,
   with `keyword`. NYCEDC's payments are in the City's spending too, and answers say so. NYCHA adds up
-  each line's own share, leaves voided checks out, and its file has no name that may be a person's.
+  each line's own share and leaves voided checks out. Its years are 2010 to 2026.
   `payee_match="exact"` matches a whole payee name.
+- Names, titles and notes are as Checkbook NYC publishes them, in the copies and in live answers: BetaNYC
+  mirrors the public record and hides nothing because it names a person.
 - `scripts/local-data/build-table.mjs` builds and checks those files. `about_data` lists each copy.
 - `src/local-store.ts`, which opens a table by name and knows nothing about spending, so other
   tables can follow. DuckDB (`@duckdb/node-api`) is an optional peer dependency, not installed

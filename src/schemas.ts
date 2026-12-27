@@ -103,7 +103,7 @@ export const otherSpendingShape = {
   entity: spendingEntitySchema,
   payee_match: z.enum(["contains", "exact"]).optional().describe("How payee_name matches, in any case: contains (default, and the safer choice: one payee can be under several names, such as with and without INC.) or exact, which misses those"),
   spending_category: z.enum([...SPENDING_CATEGORY_CODES, "s8"]).optional().describe("cc Capital Contracts, c Contracts, p Payroll, o Others, ta Trust & Agency, s8 Section 8 (nycha only); omit for all"),
-  keyword: z.string().optional().describe("nycedc and nycha only: words in the expense category (nycedc: also the contract's purpose and budget name; nycha: also the funding source, responsibility center, program or project)"),
+  keyword: z.string().optional().describe("nycedc and nycha only: words in the expense category (nycedc: also the contract's purpose and budget name; nycha: also the note on what the purchase was for, the funding source, responsibility center, program or project)"),
 };
 /** Page size where a copy answers: the copy's own limit, and the API's. */
 export const copyPageSizeSchema = pageSizeSchema.describe(`Results per page (default: 50, max: ${LOCAL_PAGE_MAX}, or ${MAX_RECORDS_PER_CALL} with live=true)`);
