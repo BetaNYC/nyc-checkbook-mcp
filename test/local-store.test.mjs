@@ -450,4 +450,7 @@ test("staging test of #75: a file that opens but cannot be read is logged once, 
     for (let i = 0; i < 3; i++) await assert.rejects(store.ask("spending", () => mine), problem("unavailable"));
     assert.equal(log.filter((l) => /could not be read: IO Error: disk/.test(l)).length, 1);
     assert.equal(log.length, 2, log.join("\n"));
+    await store.ask("spending", () => [{ sql: "select 2" }]);
+    for (let i = 0; i < 2; i++) await assert.rejects(store.ask("spending", () => mine), problem("unavailable"));
+    assert.equal(log.filter((l) => /could not be read: IO Error: disk/.test(l)).length, 2, "it worked in between, so it is said once more");
   }));

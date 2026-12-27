@@ -469,7 +469,14 @@ The query engine, [DuckDB](https://duckdb.org/), is not installed with this pack
 npm install @betanyc/nyc-checkbook-mcp @duckdb/node-api@2.0.1-r.2
 ```
 
-With `npm install -g`, name both the same way. If the package is a folder you unpacked yourself, run `npm install @duckdb/node-api@2.0.1-r.2` in the folder **above** it. Inside the package's own folder, `npm install` with `--omit=dev` says "up to date" and installs nothing.
+With `npm install -g`, name both the same way. If you unpacked the package yourself, into a folder named `package`, run these two in the folder **above** it:
+
+```bash
+(cd package && npm install --omit=dev --ignore-scripts)
+npm install @duckdb/node-api@2.0.1-r.2
+```
+
+Do not install the engine inside the package's own folder with `--omit=dev`: npm leaves it out and does not say so.
 
 If the server cannot use the copy, it says why in its log (stderr): the engine is missing, there is no file, or the file does not match its checksum. It checks when it starts, and again when spending questions come in, and writes each reason once. People who ask see only that the copy is not available.
 

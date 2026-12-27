@@ -149,6 +149,8 @@ interface Slot {
   problem?: string;
   /** The log lines written since the copy last changed or recovered: each is written once. */
   said: Set<string>;
+  /** The last question could not read the file. */
+  failed?: boolean;
   /** The last check ran out of time: nothing is known to be wrong with the file. */
   unfinished?: boolean;
 }
@@ -234,12 +236,16 @@ export class LocalStore {
 
   /** Runs the queries one after another on one file of the table, as one question in the line. */
   async read(table: LocalTable, queries: readonly LocalQuery[], signal?: AbortSignal, used?: Used): Promise<LocalRow[][]> {
+    const slot = this.slot(table.name);
     try {
-      return await this.inLine((run) => this.query(table, queries, run), signal, used);
+      const results = await this.inLine((run) => this.query(table, queries, run), signal, used);
+      if (slot.failed) slot.said.clear(); // it works again: a later problem is news
+      slot.failed = false;
+      return results;
     } catch (e) {
       if (!(e instanceof LocalStoreError) || e.problem !== "unavailable") throw e;
       // The file broke or went away while in use: check it again on the next question.
-      const slot = this.slot(table.name);
+      slot.failed = true;
       this.say(slot, `${table.file} could not be read: ${reason(e)}`);
       if (slot.table === table) {
         slot.table = undefined;
