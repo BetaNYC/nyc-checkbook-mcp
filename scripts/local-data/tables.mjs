@@ -104,6 +104,10 @@ export const TITLE_NAMES = [
   // "(ABC_N/A_DE.Roe)" and "Strategic Operations - Roe PACT".
   ["(_)[A-Z]{1,2}[.] ?[A-Z][a-z]{2,}([)])", "$1[name left out]$2"],
   [`(Operations *- *)${SURNAME}( PACT )`, "$1[name left out]$3"],
+  // "(ABCDEF012345 P ROE for ABC)" and "(ROE-BACKDROP)".
+  ["([A-Z]{4,}[0-9]{5,} )[A-Z] [A-Z][A-Za-z]{2,}( for )", "$1[name left out]$2"],
+  [`([(/])((${TITLE_WORK}|BOROUGH|CITYWIDE|DCAS|NYCHA)-BACKDROP)`, "$10\u0001$2"],
+  ["([(/])[A-Z]{4,}(-BACKDROP)", "$1[name left out]$2"],
   ["0\u0001", ""],
   // "Asbestos: Pat Roe - ABCDEF012345", "Special Repair Projects - Pat Roe - MSA 1234567" and "Law Dept: Pat Roe".
   [`(: *)${SOMEONE}( *${DASH} *| *: *)((MSA |[A-Z]{3,}_?)[0-9]{4,})`, "$1[name left out]$3$5"],

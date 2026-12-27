@@ -60,7 +60,7 @@ export async function runSearch(
   page_size: number,
   extra?: Record<string, unknown>,
   canceled?: AbortSignal,
-  /** A change to each record, and what the answer says of it. `unfindable`: records a search by a name must not find or count. */
+  /** A change to each record, and what the answer says of it. `unfindable`: records a search by a name or a title must not find or count. */
   edit?: { row: (record: Record<string, unknown>) => Record<string, unknown>; says: string; unfindable?: (record: Record<string, unknown>) => boolean }
 ): Promise<CallToolResult> {
   // The API accepts up to 20,000 records per call (confirmed by the
@@ -81,15 +81,16 @@ export async function runSearch(
       if (r.records.length < Math.min(max, r.total_records - start)) throw incomplete();
       return r;
     };
-    const first = await whole(0, FIRST_RECORDS);
+    const most = page === 1 ? Math.max(FIRST_RECORDS, pageSize) : FIRST_RECORDS;
+    const first = await whole(0, most);
     const findable = (records: Record<string, unknown>[]) => records.filter((r) => !edit.unfindable!(r));
-    if (first.total_records <= FIRST_RECORDS) {
+    if (first.total_records <= most) {
       const kept = findable(first.records);
       result = { total_records: kept.length, records: kept.slice(from, from + pageSize) };
     } else {
       const total = first.total_records;
-      result = { total_records: total, records: findable(from + pageSize <= FIRST_RECORDS ? first.records.slice(from, from + pageSize) : (await whole(from, pageSize)).records) };
-      if (from < total) shown = `This page is records ${from + 1} to ${Math.min(from + pageSize, total)} of the ${total} that Checkbook NYC counts. A vendor that BetaNYC leaves out is not listed but is in that count, so a page can have fewer records. ` +
+      result = { total_records: total, records: findable(from + pageSize <= most || from >= total ? first.records.slice(from, from + pageSize) : (await whole(from, pageSize)).records) };
+      if (from < total) shown = `This page is records ${from + 1} to ${Math.min(from + pageSize, total)} of the ${total} that Checkbook NYC counts. A record that BetaNYC leaves out of such a search is not listed but is in that count, so a page can have fewer records. ` +
         (total > from + pageSize ? `For more, call again with page=${page + 1}.` : "It is the last page.");
     }
   } else result = await get(from, pageSize);
@@ -363,6 +364,10 @@ export const TITLE_NAMES: readonly (readonly [string, string])[] = [
   // "(ABC_N/A_DE.Roe)" and "Strategic Operations - Roe PACT".
   ["(_)[A-Z]{1,2}[.] ?[A-Z][a-z]{2,}([)])", "$1[name left out]$2"],
   [`(Operations *- *)${SURNAME}( PACT )`, "$1[name left out]$3"],
+  // "(ABCDEF012345 P ROE for ABC)" and "(ROE-BACKDROP)".
+  ["([A-Z]{4,}[0-9]{5,} )[A-Z] [A-Z][A-Za-z]{2,}( for )", "$1[name left out]$2"],
+  [`([(/])((${TITLE_WORK}|BOROUGH|CITYWIDE|DCAS|NYCHA)-BACKDROP)`, "$10\u0001$2"],
+  ["([(/])[A-Z]{4,}(-BACKDROP)", "$1[name left out]$2"],
   ["0\u0001", ""],
   // "Asbestos: Pat Roe - ABCDEF012345", "Special Repair Projects - Pat Roe - MSA 1234567" and "Law Dept: Pat Roe".
   [`(: *)${SOMEONE}( *${DASH} *| *: *)((MSA |[A-Z]{3,}_?)[0-9]{4,})`, "$1[name left out]$3$5"],
@@ -429,7 +434,12 @@ export function withoutPrivateNotes(record: Record<string, unknown>): Record<str
       : "",
   };
 }
-export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too, and the names of borough managers in responsibility centers. A vendor that is a child, a guardian, an estate or a joint payee is left out, and no search by name or title finds one, so no match does not mean that there is none; every other vendor is named here as Checkbook NYC publishes it, also people whose name BetaNYC's own copy leaves out.";
+/** Whether a search for `words` in titles met them only in what is left out of this record: to list it would say that they are there. */
+export function onlyInWhatIsLeftOut(record: Record<string, unknown>, words: string): boolean {
+  const shown = String(withoutPrivateNotes(record).purpose ?? "").toLowerCase();
+  return shown !== String(record.purpose ?? "").toLowerCase() && words.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => !shown.replaceAll("[name left out]", "").includes(w));
+}
+export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too, and the names of borough managers in responsibility centers. A vendor that is a child, a guardian, an estate or a joint payee is left out, and no search by name or title finds one, so no match does not mean that there is none; a search by title does not find purchase orders, or words that were left out; every other vendor is named here as Checkbook NYC publishes it, also people whose name BetaNYC's own copy leaves out.";
 
 /** Response columns for a NYCHA contracts search, given the criteria it sends. */
 export function nychaContractsColumns(criteria: Criteria[]): string[] {

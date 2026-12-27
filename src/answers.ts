@@ -72,7 +72,7 @@ export function answerProvenance(tool: string, now: Date = new Date(), copy?: An
       ? copy.def?.changes ?? (tool === "sum_spending" ? spendingSumChanges : spendingCopyChanges)(copy)
       : CHANGES_BY_SOURCE[s.id ?? ""];
     if (!detail) throw new Error(`No one-line description of BetaNYC's changes for source ${s.id}`);
-    changedByBetanyc = { kind, detail: also ? `${detail}; ${also}` : detail };
+    changedByBetanyc = { kind, detail: also ? `${detail.replace("rows not dropped or reordered", "rows not reordered")}; ${also}` : detail };
   }
   return provenance(
     { sourceName: s.source_name, publisher: s.publisher.name, sourceUrl: s.source_url, kind: copy ? "snapshot" : "live", asOf: copy?.dataDate, changedByBetanyc },

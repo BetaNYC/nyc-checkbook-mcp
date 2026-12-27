@@ -70,7 +70,7 @@ export const NYCHA_SPENDING: SimpleTable = {
   note:
     "It has years {years}; NYCHA's fiscal year is the calendar year. One record is one line of an invoice: check_amount is the whole check, repeated on each of its lines, and amount_spent is the line's own share. " +
     "Checks later voided are left out. BetaNYC left out payee names that may be a person's, and what each purchase was for, a note that can name people.",
-  changes: "joined one Checkbook NYC download per year into one file; marked voided checks, which no answer lists or adds up; left out invoice numbers, notes on purchases, and payee names that may be a person's; no amounts changed",
+  changes: "joined one Checkbook NYC download per year into one file; marked voided checks, which no answer lists or adds up; left out invoice numbers, notes on purchases, payee names that may be a person's, and borough managers' names in responsibility centers; no amounts changed",
   leaveOut: "is_void",
   filters: {
     fiscal_year: yearIn("fiscal_year"),

@@ -539,7 +539,7 @@ test("NYCHA's notes on purchase orders are left out of an answer from the API to
       const r = await ask("search_nycha_contracts", args);
       assert.deepEqual(r.json.records.map((x) => x.purpose), ["", "", "ROOFS [email left out] [phone left out]", ""]);
       assert.match(r.json.purpose_note, /left those notes out/);
-      assert.match(r.json.source.changed_by_betanyc.detail, /notes on purchase orders, and most staff names.*left out$/);
+      assert.match(r.json.source.changed_by_betanyc.detail, /notes on purchase orders, most staff names.*, left out; a search by name or title does not list records that match only in what is left out$/);
       assert.doesNotMatch(r.text, /PAT TENANT/);
     }
   });
@@ -573,6 +573,7 @@ const TITLES = [
   ["Work (P Roe_ABCDEF012345)", "Work ([name left out]_ABCDEF012345)"], ["Searches (P Roe ABC012345678)", "Searches ([name left out] ABC012345678)"], ["Services for Development_P Roe (REDD)", "Services for Development_[name left out] (REDD)"],
   ["Review(N/A-Roe)", "Review(N/A-[name left out])"], ["Training (HR-Roe)", "Training (HR-[name left out])"], ["Boxes (Tech Srvs) P Roe", "Boxes (Tech Srvs) [name left out]"],
   ["Hoods (TECH SRVS) P ROE", "Hoods (TECH SRVS) [name left out]"], ["Staff Services (P, Roe ABCDEF012345)", "Staff Services ([name left out] ABCDEF012345)"], ["Claims (ABC000012345 - P. Doe) (ABCDEF012345 - K. Doe,.Roe)", "Claims (ABC000012345 - [name left out]) (ABCDEF012345 - [name left out])"],
+  ["Burners (ABCDEF012345 P ROE for ABCD)", "Burners (ABCDEF012345 [name left out] for ABCD)"], ["ABATEMENT (DOEROE-BACKDROP)", "ABATEMENT ([name left out]-BACKDROP)"], ["FLOOR TILE/ROEDOE-BACKDROP", "FLOOR TILE/[name left out]-BACKDROP"], ["Cleaning (BOROUGH-BACKDROP)", "Cleaning (BOROUGH-BACKDROP)"],
   ["Assessment (ABC_N/A_DE.Roe)", "Assessment (ABC_N/A_[name left out])"], ["Strategic Operations - Roe PACT Mold Analyst - ABCDEF012345", "Strategic Operations - [name left out] PACT Mold Analyst - ABCDEF012345"],
   ...["Inspection (Tech_RFQ12345)", "Fuel (Energy_ENERGY012345)", "Claims (Tort_LAW012345)", "Cleaning (IT-Maintenance)", "Tiles, V/C Floor (Bronx)", "Hearing (NYCHA v. Roe) (LAW012345678)"].map((t) => [t, t]),
   // Two words that can be a name, where some titles have one: the whole title is left out.
@@ -717,6 +718,32 @@ test("a NYCHA vendor's name that is left out of its spending is not in its contr
         assert.match(showing, says);
         assert.equal(has_more, page < 4);
       }
+      // One call to the API is enough for a big first page, and for a page after the last.
+      const counted = async (args) => {
+        let n = 0;
+        const stub = globalThis.fetch;
+        globalThis.fetch = (...a) => (n++, stub(...a));
+        const { json } = await ask("search_nycha_contracts", { vendor_name: "roe", live: true, ...args });
+        globalThis.fetch = stub;
+        return [n, json.total_records, json.records.length, json.has_more];
+      };
+      assert.deepEqual(await counted({ page_size: 2000 }), [1, 1500, 1500, false]);
+      assert.deepEqual(await counted({ page: 9, page_size: 1000 }), [1, 1500 + never.length, 0, false]);
+      // A search by title does not say that its words are in a note or a name that was left out, of any vendor.
+      const titled = [["PURCHASE ORDER", "MOVE PAT ROE"], ["BLANKET AGREEMENT", "Boiler work (ABCDEF012345 - P. Roe)"], ["BLANKET AGREEMENT", "Court Reporting (Pat Roe)"], ["BLANKET AGREEMENT", "Boiler parts for Roe Houses"]];
+      globalThis.fetch = async (_url, init) => {
+        const word = String(init.body).match(/<name>purpose<\/name>\s*<type>value<\/type>\s*<value>([^<]*)</)[1].toLowerCase();
+        const found = titled.filter(([, p]) => p.toLowerCase().includes(word));
+        return new Response(`<response><status><result>success</result></status><result_records><record_count>${found.length}</record_count>${found.length ? `<t>${found.map(([k, p]) => `<transaction><purchase_order_type>${k}</purchase_order_type><vendor>ACME INC</vendor><purpose>${p}</purpose></transaction>`).join("")}</t>` : ""}</result_records></response>`, { status: 200 });
+      };
+      const byTitle = async (purpose) => {
+        const r = await ask("search_nycha_contracts", { purpose, live: true });
+        assert.equal(r.json.total_records, r.json.records.length);
+        assert.doesNotMatch(r.text, /rows not dropped/);
+        return r.json.records.map((x) => x.purpose);
+      };
+      assert.deepEqual([await byTitle("pat roe"), await byTitle("p. roe"), await byTitle("roe"), await byTitle("move"), await byTitle("name")], [[], [], [titled[3][1]], [], []]);
+      assert.deepEqual(await byTitle("BOILER"), ["Boiler work (ABCDEF012345 - [name left out])", titled[3][1]]);
       // A reply without all its records says no number, which could be the number of those left out.
       for (const [count, sent] of [[1, 0], [2, 1], [1203, 0], [1203, 7]]) {
         globalThis.fetch = async () => new Response(`<response><status><result>success</result></status><result_records><record_count>${count}</record_count>${sent ? `<t>${row(never[0]).repeat(sent)}</t>` : ""}</result_records></response>`, { status: 200 });

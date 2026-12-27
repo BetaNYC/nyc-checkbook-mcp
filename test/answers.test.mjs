@@ -161,7 +161,7 @@ test("review of #65: the API sources' detail says values are trimmed, not 'every
   for (const s of api) {
     assert.doesNotMatch(s.changes.detail, /every value unchanged/, s.id);
     assert.match(s.changes.detail, /trims spaces from the start and end of each value/, s.id);
-    assert.match(s.changes.detail, /Records are not left out or reordered/, s.id);
+    assert.match(s.changes.detail, s.id === "nycha-contracts" ? /Records are not reordered, and none is left out but as said below/ : /Records are not left out or reordered/, s.id);
   }
   assert.match(answerProvenance("search_spending").text, /spaces trimmed from the ends of values/);
 });
