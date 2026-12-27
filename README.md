@@ -95,7 +95,7 @@ Search registered or pending NYC contracts with structured filters.
 | `fiscal_year` | string | no | — | e.g. `"2024"` |
 | `agency_code` | string | no | — | 3-digit code, e.g. `"858"` for OTI/DoITT |
 | `vendor_name` | string | no | — | On a server with [BetaNYC's copy](#betanycs-copies-of-the-data): the vendor's name, or part of it. Elsewhere **not a supported contracts filter**: the Checkbook API has no vendor-name parameter and no name→code lookup. Supplying it returns actionable guidance (use `vendor_code`, or `search_spending(payee_name=…)` for name search). |
-| `vendor_code` | string | no | — | Vendor ID code (the only vendor filter for contracts) |
+| `vendor_code` | string | no | — | Vendor ID code (the live API's only vendor filter for contracts) |
 | `contract_id` | string | no | — | e.g. `"CT185820201424467"` |
 | `amount_min` | number | no | — | Minimum current contract amount |
 | `amount_max` | number | no | — | Maximum current contract amount |
@@ -111,7 +111,7 @@ Search registered or pending NYC contracts with structured filters.
 | `page` | number | no | `1` | Pagination |
 | `page_size` | number | no | `50` | Results per page (max 20000) |
 
-**Amounts with `fiscal_year`:** a registered contract's amount and version are the ones in that fiscal year, which can be an older version, while spent to date is not limited to that year. So spending can look higher than the amount (seen 2026-12-23: version 1 at $1.2M beside $2.9M spent; `get_contract` showed version 3 at $2.9M). Such answers carry a `note` saying so. For the latest amount, use `get_contract`.
+**Amounts with `fiscal_year`, from the live API:** a registered contract's amount and version are the ones in that fiscal year, which can be an older version, while spent to date is not limited to that year. So spending can look higher than the amount (seen 2026-12-23: version 1 at $1.2M beside $2.9M spent; `get_contract` showed version 3 at $2.9M). Such answers carry a `note` saying so. For the latest amount, use `get_contract`.
 
 **Known API limitation:** registered `revenue` searches with `fiscal_year` return no rows. Checkbook NYC reports a match count but sends no records, whatever columns are requested (live, 2026-10-16). The tool refuses that combination with an error and guidance, without sending a request. Search without `fiscal_year` and narrow by date range instead.
 
@@ -480,7 +480,7 @@ What to know about the answers:
 * **Kinds of record are never added together.** `counts` lists contracts, master agreements and the orders under them apart. A master agreement's amount is a ceiling, and what was spent on it is what was spent on the orders under it. Other kinds that match are named in `also_match_but_not_counted`: 5.6 million delivery orders, sub-vendor records, revenue contracts.
 * **The file has no year.** `fiscal_year` is BetaNYC's own reading, and each answer says so: for the City, contracts registered from July 1 to June 30; for NYCHA, the calendar year of the approval (or of the start, where there is no approval date); for NYCEDC, contracts that start in the City's fiscal year. `live=true` gives Checkbook NYC's own list.
 * **Days from start to registration** are given for each City contract that has both dates, with the middle value (the median) for the ones that match.
-* **NYCEDC amounts are not added up**, because each line of a contract carries amounts for about the whole contract.
+* **NYCEDC contracts are nearly all orders under a master agreement**; the few master agreements are counted apart. **Their amounts are not added up**, because each line of a contract carries amounts for about the whole contract.
 * **Codes or names.** Award methods, contract types, industries, agencies and M/WBE categories can be a code or the name the records show. NYCHA's can only be names. Vendor codes are not in the files, so a search with one goes to the live API.
 * **A contract the copy does not have** is looked up in the live API.
 * **A name match is not proof** that two records are the same company or group.

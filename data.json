@@ -483,7 +483,7 @@
       "provenance": [
         "BetaNYC modified this data: reshaped it, left some fields out, left some records out, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
         "BetaNYC downloaded all years of registered contracts from Checkbook NYC's data feeds page and built one file from the download. The server answers from that file, and each answer gives the day of the download. The number of records in the file is the number the site gave.",
-        "Modified by BetaNYC: BetaNYC marked what kind of record each row is, from Checkbook NYC's own document code; added the agency code that is part of each contract number, and the codes Checkbook NYC's own form gives for contract types, award methods, industries and M/WBE categories; and left some fields out. No amounts were changed. Two contracts are in the download four times each; the latest version of each is used. About 1,900 subcontracts are in it more than once, the same but for the M/WBE category; each is used once, with all its categories. The repeats, 2,133 records, are left out of every answer. Where a sub-vendor record lacked its contract's registration date, BetaNYC took it from the contract's other records. The server counts and adds up records, and works out the days between a contract's start and its registration."
+        "Modified by BetaNYC: BetaNYC marked what kind of record each row is, from Checkbook NYC's own document code; added the agency code that is part of each contract number, and the codes Checkbook NYC's own form gives for contract types, award methods, industries and M/WBE categories; and left some fields out. No amounts were changed. Two contracts are in the download four times each; the latest version of each is used. About 1,900 subcontracts are in it more than once, the same but for the M/WBE category; each is used once, with all its categories. The repeats, 2,133 records, are left out of every answer. What a sub-vendor record says of its contract (registration date, award method, contract type, parent, PIN) comes from the contract's own record: some sub-vendor records lack it, or have an older version's. The server counts and adds up records, and works out the days between a contract's start and its registration."
       ],
       "page": [
         {
@@ -1070,7 +1070,7 @@
       "provenance": [
         "BetaNYC modified this data: reshaped it, left some fields out, left some records out, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
         "BetaNYC downloaded all years of NYCEDC contracts from Checkbook NYC's data feeds page and built one file from the download. The server answers from that file, and each answer gives the day of the download. The number of records in the file is the number the site gave.",
-        "Modified by BetaNYC: BetaNYC added the codes Checkbook NYC's own form gives for contract types, award methods and industries. No amounts were changed. The server counts contracts and lines."
+        "Modified by BetaNYC: BetaNYC added the codes Checkbook NYC's own form gives for contract types, award methods and industries. No amounts were changed. The server counts contracts, master agreements and lines."
       ],
       "page": [
         {

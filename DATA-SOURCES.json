@@ -228,7 +228,7 @@
           "filtered",
           "counted"
         ],
-        "detail": "BetaNYC marked what kind of record each row is, from Checkbook NYC's own document code; added the agency code that is part of each contract number, and the codes Checkbook NYC's own form gives for contract types, award methods, industries and M/WBE categories; and left some fields out. No amounts were changed. Two contracts are in the download four times each; the latest version of each is used. About 1,900 subcontracts are in it more than once, the same but for the M/WBE category; each is used once, with all its categories. The repeats, 2,133 records, are left out of every answer. Where a sub-vendor record lacked its contract's registration date, BetaNYC took it from the contract's other records. The server counts and adds up records, and works out the days between a contract's start and its registration."
+        "detail": "BetaNYC marked what kind of record each row is, from Checkbook NYC's own document code; added the agency code that is part of each contract number, and the codes Checkbook NYC's own form gives for contract types, award methods, industries and M/WBE categories; and left some fields out. No amounts were changed. Two contracts are in the download four times each; the latest version of each is used. About 1,900 subcontracts are in it more than once, the same but for the M/WBE category; each is used once, with all its categories. The repeats, 2,133 records, are left out of every answer. What a sub-vendor record says of its contract (registration date, award method, contract type, parent, PIN) comes from the contract's own record: some sub-vendor records lack it, or have an older version's. The server counts and adds up records, and works out the days between a contract's start and its registration."
       },
       "verify_at": "https://www.checkbooknyc.com/",
       "freshness": {
@@ -578,7 +578,7 @@
           "filtered",
           "counted"
         ],
-        "detail": "BetaNYC added the codes Checkbook NYC's own form gives for contract types, award methods and industries. No amounts were changed. The server counts contracts and lines."
+        "detail": "BetaNYC added the codes Checkbook NYC's own form gives for contract types, award methods and industries. No amounts were changed. The server counts contracts, master agreements and lines."
       },
       "verify_at": "https://www.checkbooknyc.com/",
       "freshness": {

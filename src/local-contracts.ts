@@ -88,7 +88,7 @@ export const CITY_CONTRACTS: CopyTable = {
   groups: {
     ...cityGroups,
     fiscal_year: { sql: fiscalYearSql("registration_date"), byTime: true },
-    prime_vendor: { sql: "coalesce(prime_vendor, vendor)" },
+    prime_vendor: { sql: "case when kind = 'sub_vendor' then prime_vendor else vendor end" },
     sub_contract_status: { sql: "sub_contract_status" },
   },
 };
@@ -297,7 +297,7 @@ export const NYCEDC_COLUMNS = [
 
 // ─── NYCHA ───────────────────────────────────────────────────────────────────
 
-/** NYCHA's codes are not published; its names have a space or are long words. */
+/** NYCHA's codes are not published. A name the copy knows is never taken for one (copyOrLive). */
 const NYCHA_CODE = /^\S{1,6}$/;
 const nychaName = (column: string, what: string) => codeOrName(column, null, what);
 export const NYCHA_CONTRACTS: CopyTable = {

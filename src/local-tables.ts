@@ -109,6 +109,8 @@ export const oneOfSeveral = (column: string, codeColumn: string, what: string): 
   const v = c.value ?? "";
   const has = (text: string | null) => (text ?? "").toUpperCase().split(" + ").includes(v.toUpperCase());
   const known = lookup(column);
+  // The whole text of a record that has several, as a group shows it.
+  if (known.some((k) => k.name?.toUpperCase() === v.toUpperCase())) return v.includes(" + ") ? `upper(${column}) = upper(${p(v)})` : `list_contains(string_split(upper(${column}), ' + '), upper(${p(v)}))`;
   const by = known.some((k) => has(k.code)) ? codeColumn : known.some((k) => has(k.name)) ? column : undefined;
   if (!by) throw new NotInCopyError(`BetaNYC's copy has no ${what} "${v.slice(0, 60)}"`, `Write the ${what} code, or its name, as the records show it, or leave it out and group by it to see them all.`);
   return `list_contains(string_split(upper(${by}), ' + '), upper(${p(v)}))`;
@@ -143,7 +145,7 @@ export function openEnds(criteria: readonly Criteria[], input: Readonly<Record<s
 export const yearFrom = (sql: string): Filter => (c, { p, table, lookup }) => {
   const v = c.value ?? "";
   if (!/^\d{4}$/.test(v)) throw new BadFilterError('fiscal_year must be a 4-digit year, for example "2025".');
-  if (Number(v) > Number(lookup("last year")[0]?.name)) throw new NotInCopyError(`BetaNYC's copy was downloaded on ${table.dataDate}, before year ${v}`, "Ask about an earlier year.");
+  if (Number(v) > Number(lookup("last year")[0]?.name)) throw new NotInCopyError(`BetaNYC's copy, downloaded on ${table.dataDate}, has nothing for year ${v}: its last is ${lookup("last year")[0]?.name}`, "Ask about an earlier year.");
   return `${sql} = ${p(v)}::integer`;
 };
 
@@ -175,6 +177,10 @@ export function whereOf(def: CopyTable, table: LocalTable, criteria: readonly Cr
 
 /** The matching rows, as something to select from. */
 const matching = (def: CopyTable, where: string) => (def.over ? `(select *, ${def.over} from t where ${where}) t where true` : `t where ${where}`);
+
+/** Whether the copy in use has this as a name in that column. */
+export const isKnownName = (table: LocalTable | undefined, column: string, value: string): boolean =>
+  (table?.facts[0] ?? []).some((r) => r.k === column && String(r.n).toUpperCase() === value.toUpperCase());
 
 /** Text of a column as an answer gives it: "" for none, as from the API. */
 export const TEXT = (column: string, as = column) => `coalesce(${column}::varchar, '') as ${as}`;
@@ -264,8 +270,8 @@ export async function copyGroups(
 }
 
 /** Whether the copy has a contract with this number, whatever the other filters are. */
-export async function hasContract(store: LocalStore, def: CopyTable, contract_id: string, signal?: AbortSignal): Promise<boolean> {
-  const { results } = await store.ask(def.spec.name, () => [{ sql: "select count(*) n from t where contract_id = $1", values: [contract_id] }], signal);
+export async function hasContract(store: LocalStore, def: CopyTable, number: string, signal?: AbortSignal, column: "contract_id" | "entity_contract_number" = "contract_id"): Promise<boolean> {
+  const { results } = await store.ask(def.spec.name, () => [{ sql: `select count(*) n from t where ${column} = $1`, values: [number] }], signal);
   return Number(results[0][0].n) > 0;
 }
 
