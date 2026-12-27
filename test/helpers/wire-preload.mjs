@@ -41,6 +41,11 @@ const NOTES = {
   notices: [{ level: "urgent", servers: ["nyc-checkbook-mcp"], text: "Checkbook NYC is down.", start: "2020-01-01T00:00:00Z", end: "2099-01-01T00:00:00Z" }],
   latest: {},
 };
+// Also what someone connecting is told, once: an info note and a newer version.
+if (process.env.WIRE_NEWS) {
+  NOTES.notices.push({ ...NOTES.notices[0], level: "info", text: "News." });
+  NOTES.latest["nyc-checkbook-mcp"] = "999.0.0";
+}
 
 let t = 0;
 globalThis.fetch = async (input, init) => {

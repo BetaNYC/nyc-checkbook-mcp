@@ -1054,7 +1054,13 @@ export function registerTools(server: Server, local: LocalSpending | undefined =
     try {
       const tool = byName.get(name);
       if (!tool) throw new McpError(ErrorCode.InvalidParams, `Tool ${name} not found`);
-      return await tool.answer(await parseArgs(tool, args), signal);
+      const result = await tool.answer(await parseArgs(tool, args), signal);
+      // Two turns of the promise queue, the ones McpServer took here to check a result. They let a
+      // refusal of a call sent just before this one go out first. That order decides which answer
+      // carries BetaNYC's news, which goes out once (withNotices in betanyc-tools.ts).
+      await null;
+      await null;
+      return result;
     } catch (err) {
       // An answer that says it is an error, never a protocol error, so the model can read it.
       return { content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }], isError: true };

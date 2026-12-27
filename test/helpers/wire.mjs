@@ -30,13 +30,15 @@ function start(entry, env) {
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CHECKBOOK_|BETANYC_|NODE_OPTIONS|NODE_TEST_CONTEXT)/.test(k)));
   const child = spawn(process.execPath, ["--import", PRELOAD, entry], { env: { ...inherited, BETANYC_NOTICES: "off", WIRE_REPLY: "ok", ...env }, stdio: ["pipe", "pipe", "pipe"] });
   const waiting = new Map();
-  const lines = []; // every line, in order
+  const order = []; // the id of each answer, in the order they came
+  const extra = []; // lines nobody asked for, such as a second answer to one call
   let stderr = "";
   child.stderr.on("data", (d) => (stderr += d));
   createInterface({ input: child.stdout }).on("line", (line) => {
-    lines.push(steady(line));
     const { id } = JSON.parse(line);
-    waiting.get(id)?.(steady(line));
+    order.push(id);
+    if (!waiting.has(id)) return void extra.push(line);
+    waiting.get(id)(steady(line));
     waiting.delete(id);
   });
   let gone = false;
@@ -47,13 +49,14 @@ function start(entry, env) {
     waiting.clear();
   });
   return {
-    lines,
+    order,
     write: (raw) => child.stdin.write(`${raw}\n`),
     answer: (id) => new Promise((resolve) => (gone ? resolve("SERVER EXITED") : waiting.set(id, resolve))),
     async stop() {
       child.stdin.end();
       child.kill();
       await exited;
+      if (extra.length) throw new Error(`lines from the server that answer nothing: ${extra.join("\n").slice(0, 1000)}`);
       return stderr.split("\n").filter((l) => l.startsWith("REQUEST ")).map((l) => l.slice(8));
     },
   };
@@ -129,9 +132,28 @@ const RUNS = (dir) => [
   { run: "smart search on", env: { CHECKBOOK_ENABLE_SMART_SEARCH: "1" }, few: true },
   ...["none", "silent-empty", "refused", "server-error", "not-xml", "bad-value", "network"].map((r) => ({ run: r, env: { WIRE_REPLY: r }, few: true })),
   { run: "all at once", few: true, together: true },
+  { run: "two at once", env: { BETANYC_NOTICES: "all", WIRE_NEWS: "1" }, few: true, pairs: true },
 ];
 
-async function playRun(entry, { run, env, few, together }, wide) {
+/** Calls answered without asking Checkbook NYC: refused in each way, and answered. The first two
+ * are sent first of all, when the news for someone connecting is still to be told. */
+const QUICK = {
+  "smart_search refused": `{"name":"smart_search","arguments":{}}`,
+  about_betanyc: `{"name":"about_betanyc","arguments":{}}`,
+  "smart_search off": `{"name":"smart_search","arguments":{"query":"a"}}`,
+  "no arguments": `{"name":"smart_search"}`,
+  "unknown tool": `{"name":"no_such_tool","arguments":{}}`,
+  "about_betanyc refused": `{"name":"about_betanyc","arguments":{"x":1}}`,
+  about_data: `{"name":"about_data","arguments":{}}`,
+  whats_changed: `{"name":"whats_changed","arguments":{}}`,
+  "whats_changed refused": `{"name":"whats_changed","arguments":{"tag":5}}`,
+  "no filter": `{"name":"search_nycha_contracts","arguments":{}}`,
+  "get_contract refused": `{"name":"get_contract","arguments":{}}`,
+  "vendor refused": `{"name":"search_contracts","arguments":{"vendor_name":"A"}}`,
+  "search_spending refused": `{"name":"search_spending","arguments":{"fiscal_year":5,"bogus":1}}`,
+};
+
+async function playRun(entry, { run, env, few, together, pairs }, wide) {
   const server = start(entry, env);
   const out = [];
   let id = 0;
@@ -148,14 +170,26 @@ async function playRun(entry, { run, env, few, together }, wide) {
     const { tools } = JSON.parse(out.at(-1).got).result;
     if (few) out.length = 0; // the same as in the first run
     const params = tools.filter((t) => !few || wide || run === "notes" || !SHARED.test(t.name)).flatMap((t) => (few ? callsFor(t, false).slice(2, 4) : callsFor(t, wide)));
-    if (together) {
-      const from = server.lines.length;
+    if (pairs) {
+      // Which of two calls sent together is answered first, and which answers tell the news.
+      const quick = Object.entries(QUICK);
+      const all = quick.flatMap((a) => quick.map((b) => [a, b]));
+      const [, firstPair] = all;
+      for (const [[a, one], [b, two]] of [firstPair, ...all]) {
+        const from = server.order.length;
+        const [x, y] = [id++, id++];
+        const answers = [server.answer(x), server.answer(y)];
+        server.write(`${call(x, one)}\n${call(y, two)}`);
+        const told = (await Promise.all(answers)).map((got) => got.includes("- News."));
+        out.push({ run, sent: `${a} + ${b}`, got: `first: ${server.order[from] === x ? a : b}; news: ${[told[0] && a, told[1] && b].filter(Boolean).join(", ") || "none"}` });
+      }
+    } else if (together) {
       const first = id;
       const answers = params.map(() => server.answer(id++));
       server.write(params.map((p, i) => call(first + i, p)).join("\n")); // in one piece, so the server reads them together
-      await Promise.all(answers);
-      // The order they came back in, too.
-      out.push(...server.lines.slice(from).map((got) => ({ run, sent: `(${params.length} calls at once)`, got })));
+      // Not the order they came back in: Node versions differ in how fast they read a reply. The
+      // order they were sent to Checkbook NYC is in the requests below.
+      for (const [i, got] of (await Promise.all(answers)).entries()) out.push({ run, sent: call(first + i, params[i]), got });
     } else {
       for (const p of params) {
         const answer = server.answer(id);
