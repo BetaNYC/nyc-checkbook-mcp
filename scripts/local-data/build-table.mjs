@@ -79,7 +79,7 @@ try {
     if (n !== o.downloads) fail(`the files have ${n} different years in "${def.yearly}", and --downloads says ${o.downloads}: this table is one download per year`);
   }
   for (const [what, sql] of Object.entries(def.input ?? {})) {
-    const [{ n }] = await all(`select count(*) n from ${from} where ${sql}`);
+    const [{ n }] = await all(`select count(*) n from ${from} where ${sql.replaceAll("DOWNLOAD", () => from)}`);
     if (n !== "0") fail(`${n} records break this rule: ${what}`);
   }
   for (const { where, by } of def.unique ?? []) {
