@@ -9,7 +9,7 @@ bash scripts/probe-api-spec.sh   # writes probe-results.txt, 43 paced requests, 
 npm run check:columns            # compares every default column list, per call shape, against it; no network
 ```
 
-**Build against this output, not against the published documentation.** That distinction is not academic: it is the difference between a working release and a broken one. See *Documentation defects* below, and the `SUB_VENDOR_COLUMNS` comment in `src/tools.ts`.
+**Build against this output, not against the published documentation.** That distinction is not academic: it is the difference between a working release and a broken one. See *Documentation defects* below, and the `SUB_VENDOR_COLUMNS` comment in `src/requests.ts`.
 
 ## Two things to know before trusting the output
 

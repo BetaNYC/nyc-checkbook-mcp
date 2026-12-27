@@ -56,6 +56,11 @@ Moves to BetaNYC's shared module 1.6.0.
   no longer does: a call that leaves `arguments` out is taken as `{}`. The newer SDKs that npx
   installs did that already; 1.29.0, the one in this repo's lockfile, refused it. The SDK must now
   be 1.29.0 or newer.
+- Tool descriptions say what a tool does, without test dates and counts from development; the inputs,
+  names and answers are the same (#82). `get_contract`, from a copy, also gives the APT PIN, OCA number and
+  COVID percentages (#10).
+- `src/tools.ts` was split: `src/schemas.ts`, `src/requests.ts`, `src/answers.ts` and
+  `src/copy-answers.ts` (#82).
 
 ## [1.9.0] - 2026-12-23
 

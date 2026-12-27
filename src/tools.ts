@@ -188,13 +188,10 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
       {
         annotations: readOnlyAnnotations(true, "Smart search (off by default)"),
         description:
-          "DISABLED BY DEFAULT (opt in with CHECKBOOK_ENABLE_SMART_SEARCH=1). The " +
-          "checkbooknyc.com /smart_search endpoint is not a supported Checkbook NYC API " +
-          "endpoint — it is a WAF-fronted, JavaScript-rendered web page — so this server " +
-          "does not call it by default. Prefer the structured tools: search_spending" +
-          "(payee_name=…) to find checks paid to a named vendor, search_contracts for " +
-          "contract filters. When disabled (or when opted-in but WAF-blocked) this returns " +
-          "structured fallback guidance rather than data.",
+          "Off unless the server's operator sets CHECKBOOK_ENABLE_SMART_SEARCH=1; while off, it only says which tool to use " +
+          "instead. It reads a checkbooknyc.com web page that is not part of the Checkbook NYC API and often blocks programs. " +
+          "Use the other tools: search_spending with payee_name for checks to a named vendor, " +
+          (contracts ? "search_contracts with vendor_name for a vendor's contracts." : "search_contracts for contracts."),
         inputSchema: strictSchema({
           query: z
             .string()
@@ -234,11 +231,9 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
       {
         annotations: readOnlyAnnotations(true, "Search contracts"),
         description:
-          "Search NYC registered and pending contracts with structured filters. " +
-          "Filter by agency, vendor_code, contract ID, date range, amount range, industry, MWBE category, and more. " +
+          "Search the City's registered and pending contracts by agency, vendor, contract ID, dates, amount, industry, M/WBE category and more. " +
           (contracts ? CONTRACTS_COPY_TIP : "No vendor-name filter (vendor_code only). " + VENDOR_NAME_TIP + " ") +
-          (contracts ? "" : "KNOWN API LIMITATION: ") + "registered revenue contracts (category 'revenue') with fiscal_year return no rows " +
-          "from Checkbook NYC (a match count, no records), so the tool refuses that combination without sending a request; omit fiscal_year and filter by dates instead.",
+          "Checkbook NYC's live API gives no records for registered revenue contracts (category 'revenue') with fiscal_year, so that is refused: filter by dates instead.",
         inputSchema: strictSchema({
           status: z
             .enum(["registered", "pending"])
@@ -604,9 +599,8 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
       {
         annotations: readOnlyAnnotations(true, "Agency spending for a year"),
         description:
-          "Get all spending for a specific NYC agency in a fiscal year. " +
-          "A convenience wrapper around search_spending for agency-level financial overview." +
-          (local ? ` ${COPY_TIP}` : ""),
+          "List one agency's checks in a fiscal year, a page at a time: search_spending with only those two filters. It does not add them up." +
+          (local ? ` For totals, use sum_spending. ${COPY_TIP}` : ""),
         inputSchema: strictSchema({
           agency_code: z
             .string()
@@ -664,9 +658,8 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
       {
         annotations: readOnlyAnnotations(true, "Search NYCEDC contracts"),
         description:
-          "Search NYCEDC / Other Government Entities (OGE) contracts (Checkbook domain Contracts_OGE). " +
-          "These are separate from citywide contracts and cover economic-development-corporation and " +
-          "other-government-entity agreements. Registered expense contracts only. Filter by fiscal year, " +
+          "Search the contracts of the Economic Development Corporation (NYCEDC), which Checkbook NYC lists apart from the City's " +
+          "under Other Government Entities (OGE). Registered expense contracts only. Filter by fiscal year, " +
           "vendor, entity contract number, OGE agency code, award method, expense category, budget name, " +
           "commodity line, amount, and date ranges." + (contracts ? ` ${ENTITY_COPY_TIP.trim()}` : ""),
         inputSchema: strictSchema({
@@ -720,9 +713,8 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
       {
         annotations: readOnlyAnnotations(true, "Search NYCHA contracts"),
         description:
-          "Search NYCHA (New York City Housing Authority) contracts (Checkbook domain Contracts_NYCHA). " +
-          "These are separate from citywide contracts and are reported at release / line-item granularity " +
-          "(purchase-order releases, funding source, program/project). Filter by fiscal year, vendor, " +
+          "Search the contracts of the New York City Housing Authority (NYCHA), which Checkbook NYC lists apart from the City's, " +
+          "down to each release (an order under a contract) and line (an item). Filter by fiscal year, vendor, " +
           "purchase-order type, responsibility center, contract type, industry, amount, and date ranges " +
           "(including approved date). " +
           (contracts

@@ -56,7 +56,7 @@ export const liveSchema = z.boolean().optional().describe("true: ask Checkbook N
 /** Said on the contracts tools when the server has a copy of them. */
 export const CONTRACTS_COPY_TIP =
   "Answers come from BetaNYC's copy, one record per contract, with counts and totals; group_by gives the largest vendors, agencies and so on. " +
-  "vendor_code, or live=true, asks Checkbook NYC's live API, where ";
+  "vendor_code, or live=true, asks Checkbook NYC's live API. ";
 export const ENTITY_COPY_TIP = "Answers come from BetaNYC's copy, with counts; group_by gives the largest vendors and so on. Codes the copy lacks, or live=true, ask Checkbook NYC's live API. ";
 /** Said on search_spending when the server has a local copy. */
 export const COPY_TIP = `Answers come from BetaNYC's copy (page_size up to ${LOCAL_PAGE_MAX}) unless live=true.`;
@@ -111,7 +111,7 @@ export const copyPageSizeSchema = pageSizeSchema.describe(`Results per page (def
 export const codeFilter = (what: string, copy: unknown) => z.string().optional().describe(copy ? `${what}: a code, or the name the records show` : `${what} code`);
 /** With a copy there is no default to fill in: an answer must know whether the caller asked for a category. */
 export const categorySchema = <K extends string>(names: readonly [K, ...K[]], text: string, copy: unknown) =>
-  (copy ? z.enum(names).optional().describe(`${text}. A contract asked for by its number is found without it`) : z.enum(names).optional().default("expense" as never).describe(text)) as z.ZodOptional<z.ZodEnum<[K, ...K[]]>>;
+  (copy ? z.enum(names).optional().describe(`${text.replace(/\.$/, "")}. A contract asked for by its number is found without it`) : z.enum(names).optional().default("expense" as never).describe(text)) as z.ZodOptional<z.ZodEnum<[K, ...K[]]>>;
 /** For a tool that takes `shape` only where there is a copy: typed as always there, and optional. */
 export const ifCopy = <S extends z.ZodRawShape>(local: unknown, shape: S): S => (local ? shape : {}) as S;
 

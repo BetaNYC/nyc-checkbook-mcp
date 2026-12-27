@@ -20,7 +20,7 @@ import type { SpendingFilters } from "./schemas.js";
 
 // ─── Spending: BetaNYC's local copy, or the live API (#32) ───────────────────
 
-/** An issue-date or amount filter, for the spending tools. */
+/** What the spending tools filter by, as criteria for the API or a copy. */
 export function spendingCriteria(input: Omit<SpendingFilters, "spending_category"> & { spending_category?: string; payee_match?: "contains" | "exact" }): Criteria[] {
   const criteria = valueCriteria(input as Record<string, unknown>, {
     fiscal_year: "fiscal_year",

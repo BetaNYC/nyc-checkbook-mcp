@@ -438,7 +438,7 @@ The list is public: [BetaNYC/mcp-notices](https://github.com/BetaNYC/mcp-notices
 
 A server can answer spending, contracts, budget and revenue questions from files instead of the live API. This is **off** unless `CHECKBOOK_LOCAL_DATA_DIR` is set, and nothing in this package downloads the files. When it is off, the only difference is that `about_data` lists the copies as not available on this server. Payroll always comes from the live API.
 
-Each table is its own file and works without the others. If one is missing or damaged, its questions go to the live API, and the answers say so. NYCHA's budget and revenue have no live version in this server, so there you get a plain error.
+Each table is its own file and works without the others. If one is missing or damaged, its questions go to the live API, and the answers say so. NYCHA's budget and revenue, and NYCEDC's and NYCHA's spending, have no live version in this server, so there you get a plain error.
 
 ### Spending
 
@@ -681,7 +681,7 @@ Text several tools share (agency code examples, the fiscal year, vendor names, c
 
 - `src/index.ts` starts the server and registers tools
 - `src/checkbook.ts` holds the API client, request pacing, XML construction, and response parsing
-- `src/tools.ts` holds tool definitions, schemas, and criteria mapping
+- `src/tools.ts` defines the tools and answers every call; `src/schemas.ts` has the inputs they share, `src/requests.ts` the criteria and columns sent to the API, `src/answers.ts` the source, link and date on every answer and the words of errors, and `src/copy-answers.ts` the answers from the local copies
 - `src/local-store.ts` opens BetaNYC's local copy of a table, by name, and runs questions on it within fixed limits; `src/local-spending.ts` is the spending table, `src/local-contracts.ts` the contracts tables, `src/local-budget.ts` budget and revenue, `src/local-other-spending.ts` NYCEDC and NYCHA spending, and `src/local-tables.ts` what tables other than spending share
 - `src/betanyc.ts` adds `whats_changed`, `about_betanyc` and `about_data`, the three tools BetaNYC adds to each of its MCP servers, from `src/betanyc-tools.ts`. That file, `scripts/whats_changed.py`, `scripts/tests/catalog_validate.py` and `scripts/mcp_shared/` are copies of shared files in BetaNYC's workspace: never edit them here
 - `DATA-SOURCES.json` says where each kind of data comes from; `about_data` answers from it. `data.json` is generated from it with `python3 scripts/whats_changed.py about-data catalog DATA-SOURCES.json`: never edit it by hand
