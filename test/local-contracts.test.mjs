@@ -55,7 +55,7 @@ test("each contract is counted once, apart from delivery orders, sub-vendors and
     assert.equal(r.json.total_records, 5);
     assert.deepEqual(ids(r), ["CT105620250000001", "CT182620210000006", "CT185020250000002", "CTA105620250000004", "MA104020200000003"]);
     assert.deepEqual(r.json.counts.map((c) => [c.kind, c.count, c.current_amount]), [["contracts", 3, "900200.10"], ["master agreements", 1, "5000.00"], ["orders under a master agreement", 1, "70.00"]]);
-    assert.deepEqual(r.json.also_match_but_not_counted, [{ kind: "delivery orders", count: 2 }, { kind: "revenue contracts", count: 1 }, { kind: "sub-vendor records", count: 3 }]);
+    assert.deepEqual(r.json.also_match_but_not_counted, [{ kind: "delivery orders", count: 2 }, { kind: "revenue contracts", count: 1 }, { kind: "sub-vendor records", count: 4 }]);
     assert.ok(r.json.notes.some((n) => /Never add master agreements/.test(n)));
     const four = r.json.records.find((x) => x.prime_contract_id === "CT182620210000006");
     assert.deepEqual([four.prime_contract_version, four.prime_vendor_spent_to_date], ["21", "7.00"]);
@@ -122,10 +122,10 @@ test("sub-vendors: their own names, categories, amounts and status, and beside t
     const g = await ask("search_contracts", { records: "sub_vendors", group_by: "mwbe_category" });
     assert.deepEqual(g.json.groups, [
       { mwbe_category: "Women (Non-Minority)", records: 1, current_amount: "60.00", spent_to_date: "4.00" }, { mwbe_category: "Black American + Women (Non-Minority)", records: 1, current_amount: "40.00", spent_to_date: "4.00" },
-      { mwbe_category: "Non-M/WBE", records: 1, current_amount: "1.00", spent_to_date: "0.00" },
+      { mwbe_category: "Non-M/WBE", records: 2, current_amount: "1.00", spent_to_date: "0.00" },
     ]);
     assert.equal(g.json.counts[0].current_amount, "101.00", "a subcontract the download repeats is counted once");
-    for (const [mwbe_category, n] of [["2", 1], ["9", 2], ["women (non-minority)", 2], ["7", 1]]) assert.equal((await ask("search_contracts", { records: "sub_vendors", mwbe_category })).json.total_records, n, mwbe_category);
+    for (const [mwbe_category, n] of [["2", 1], ["9", 2], ["women (non-minority)", 2], ["7", 2]]) assert.equal((await ask("search_contracts", { records: "sub_vendors", mwbe_category })).json.total_records, n, mwbe_category);
     assert.equal((await ask("search_contracts", { records: "sub_vendors", fiscal_year: "2026" })).json.total_records, 3, "a missing registration date comes from the contract");
     for (const args of [{ award_method: "SOLE SOURCE" }, { contract_type: "PROGRAMS" }]) assert.equal((await ask("search_contracts", { records: "sub_vendors", ...args })).json.total_records, 3, "and so do its award method and type");
     assert.equal((await ask("search_contracts", { records: "sub_vendors", mwbe_category: "Black American + Women (Non-Minority)" })).json.total_records, 1, "a label a group shows can be searched");
@@ -168,7 +168,8 @@ test("groups: master agreements apart, time in order, pages of groups", async ()
 test("a contract is found by its number whatever kind it is; one the copy lacks goes to the live API", async () => {
   await withTools(async ({ ask, calls }) => {
     assert.deepEqual(ids(await ask("search_contracts", { contract_id: "DO104020250000001" })), ["DO104020250000001"]);
-    assert.deepEqual(ids(await ask("search_contracts", { contract_id: "RCT184620250000005" })), ["RCT184620250000005"]);
+    for (const records of [undefined, "contracts"]) assert.deepEqual(ids(await ask("search_contracts", { contract_id: "RCT184620250000005", ...(records ? { records } : {}) })), ["RCT184620250000005"]);
+    assert.equal((await ask("search_contracts", { contract_id: "CT185820140000099", records: "sub_vendors" })).json.total_records, 1);
     const m = (await ask("get_contract", { contract_id: "MA104020200000003" })).json;
     // A contract that is there, but not under the other filters, is "no records", with nothing sent.
     for (const args of [{ agency_code: "040" }, { vendor_name: "nobody" }, { parent_contract_id: "MA1" }, { group_by: "vendor", fiscal_year: "2020" }]) {
@@ -181,7 +182,8 @@ test("a contract is found by its number whatever kind it is; one the copy lacks 
     for (const [args, says] of [
       [{ contract_id: "CT105620279999999", group_by: "vendor" }, /no such contract\. It may be newer than the copy: leave out group_by/], [{ contract_id: "CT105620250000001", category: "revenue" }, /not a revenue contract/],
       [{ records: "delivery_orders", category: "revenue" }, /Revenue contracts have no delivery orders/], [{ records: "delivery_orders", fiscal_year: "2025", amount_min: 1 }, /fiscal_year and amount_min cannot be used/],
-      [{ records: "delivery_orders", group_by: "fiscal_year" }, /group_by="fiscal_year" cannot be used/], [{ status: "pending", registration_date_from: "2026-01-01", contract_includes_sub_vendors: 1 }, /registration_date_from and contract_includes_sub_vendors are only for registered/],
+      [{ records: "delivery_orders", group_by: "fiscal_year" }, /group_by="fiscal_year" cannot be used/], [{ records: "delivery_orders", group_by: "sub_contract_status" }, /Only sub-vendor records have/],
+      [{ status: "pending", registration_date_from: "2026-01-01", live: true }, /only for registered/], [{ received_date_to: "2026-01-01", live: true }, /only for pending/], [{ status: "pending", registration_date_from: "2026-01-01", contract_includes_sub_vendors: 1 }, /registration_date_from and contract_includes_sub_vendors are only for registered/],
       [{ received_date_from: "2026-01-01" }, /received_date_from is only for pending/],
     ]) assert.match((await ask("search_contracts", args)).text, says);
     assert.match((await ask("get_contract", { contract_id: "CT105620250000001", category: "revenue" })).text, /not a revenue contract/);
@@ -191,7 +193,11 @@ test("a contract is found by its number whatever kind it is; one the copy lacks 
     assert.equal(calls.length, 3);
     // A revenue contract's number asks the API's revenue list, whatever the category says.
     for (const tool of ["get_contract", "search_contracts"]) await ask(tool, { contract_id: "RCT199999999999999" });
+    assert.equal(calls.length, 5);
     assert.ok(calls.slice(3).every((body) => body.includes("<value>revenue</value>")));
+    // The copy has only a sub-vendor's record of this one.
+    for (const tool of ["get_contract", "search_contracts"]) assert.match((await ask(tool, { contract_id: "CT185820140000099" })).json.answered_by, /no such contract/);
+    assert.equal(calls.length, 7);
     calls.length = 0;
     for (const tool of ["get_contract", "search_contracts"]) {
       const r = await ask(tool, { contract_id: "CT105620279999999" });
@@ -274,12 +280,12 @@ test("NYCHA: contracts, releases and lines are never added together", async () =
     assert.equal((await ask("search_nycha_contracts", { records: "lines", responsibility_center: "red hook east" })).json.total_records, 2);
     const lines = (await ask("search_nycha_contracts", { records: "lines", vendor_name: "fastenal" })).json;
     assert.deepEqual(lines.records.map((x) => [x.line_number, x.item_description, x.line_invoiced_amount]), [["1", "SOAP", "20.00"], ["2", "SOAP", ""]]);
-    assert.equal(lines.counts[0].invoiced_amount, "20.00");
+    assert.deepEqual([lines.counts[0].invoiced_amount, lines.counts[0].without_invoiced_amount], ["20.00", 1], "a missing amount is not $0, and the sum says so");
     // The year is the calendar year of approval, or of the start.
     assert.deepEqual(ids({ json: (await ask("search_nycha_contracts", { fiscal_year: "2025" })).json }), ["PO1000002"]);
     assert.deepEqual(ids({ json: (await ask("search_nycha_contracts", { fiscal_year: "2024" })).json }), ["BA1000001"]);
     const g = (await ask("search_nycha_contracts", { group_by: "vendor" })).json;
-    assert.deepEqual(g.groups, [{ vendor: "FASTENAL COMPANY", contracts: 1, current_amount: "20.00", invoiced_amount: "20.00" }, { vendor: "ACME INC", contracts: 1, current_amount: "5.00", invoiced_amount: "20.00" }, { vendor: "FUTURE CO", contracts: 1, current_amount: "1.00", invoiced_amount: "20.00" }]);
+    assert.deepEqual(g.groups, [{ vendor: "FASTENAL COMPANY", contracts: 1, current_amount: "20.00", invoiced_amount: "20.00", without_invoiced_amount: 0 }, { vendor: "ACME INC", contracts: 1, current_amount: "5.00", invoiced_amount: "20.00", without_invoiced_amount: 0 }, { vendor: "FUTURE CO", contracts: 1, current_amount: "1.00", invoiced_amount: "20.00", without_invoiced_amount: 0 }]);
     assert.equal(calls.length, 0);
   });
 });
@@ -291,8 +297,8 @@ test("NYCEDC: contracts are counted once, and amounts are not added up", async (
     assert.equal(r.total_records, 2);
     assert.match(r.answered_by, /do not add them up/);
     const g = (await ask("search_nycedc_contracts", { group_by: "vendor" })).json;
-    assert.deepEqual(g.groups.map((x) => [x.vendor, x.contracts, x.lines]), [["Skanska USA", 1, 2], ["To Be Announced", 1, 1], ["Master Co", 0, 1]]);
-    assert.deepEqual((await ask("search_nycedc_contracts", {})).json.counts, { contracts: 2, master_agreements: 1, commodity_lines: 4 }, "master agreements apart");
+    assert.deepEqual(g.groups.map((x) => [x.vendor, x.contracts, x.lines]), [["Skanska USA", 1, 2], ["To Be Announced", 1, 1], ["Master Co", 0, 0]]);
+    assert.deepEqual((await ask("search_nycedc_contracts", {})).json.counts, { contracts: 2, master_agreements: 1, commodity_lines: 3 }, "master agreements apart");
     assert.deepEqual((await ask("search_nycedc_contracts", { fiscal_year: "2025" })).json.counts, { contracts: 1, master_agreements: 0, commodity_lines: 2 });
     assert.equal(calls.length, 0);
   });
@@ -349,6 +355,8 @@ test("the build script stops at a value it cannot read exactly, a new column, or
     refuses([city()], /1 rows; expected 2/, { expect: 2 });
     refuses([city()], /New: Surprise/, { columns: [...Object.keys(city()), "Prime Contract Expense Category", "Prime Contract APT PIN", "% Other Spending", "Prime OCA Number", "Surprise"] });
     for (const other of [{ "Sub Contract Current Amount": "41.00" }, { "Sub Contract Original Amount": "150.00" }]) refuses([city(), sub(), sub(other)], /1 repeated records do not say the same, for example CT185020250000002 001/);
+    assert.throws(() => buildTable(d, "contracts-nycha", [nycha("Release"), nycha("Release")]), (e) => /more than once, for example BA1000001 1/.test(String(e.stderr)));
+    assert.throws(() => buildTable(d, "contracts-pending", [pending(), pending({ "Current Amount": "9.00" })]), (e) => /more than once/.test(String(e.stderr)));
     assert.throws(() => buildTable(d, "contracts-nycha", [nycha("Agreement"), nycha("Agreement", { "Contract Current Amount": "99999.99" })]), (e) => /do not say the same/.test(String(e.stderr)));
     assert.throws(() => buildTable(d, "contracts-nycha", [nycha("Agreement", { "Number of Releases": "2.6" })]), (e) => /Number of Releases: 1 records, for example "2\.6"/.test(String(e.stderr)));
     assert.throws(() => buildTable(d, "contracts-nycedc", [edc({ "Spent to date": "" })]), (e) => /Spent to date/.test(String(e.stderr)));
@@ -375,5 +383,12 @@ test("a question canceled while it waits for its turn at the live API sends noth
     }
     await new Promise((resolve) => setTimeout(resolve, 1500));
     assert.equal(calls.length, 1);
+  });
+});
+
+test("a short name is not sent as a code while the copy is still being checked", async () => {
+  await withTools(async ({ ask, calls }) => {
+    assert.match((await ask("search_nycha_contracts", { industry: "Repair", live: true })).text, /only as a code/); // the first question, right after connecting
+    assert.equal(calls.length, 0);
   });
 });

@@ -159,6 +159,7 @@ export const TABLES = {
       emerging: yes("Emerging Business"),
     },
     money: ["current_amount", "original_amount"],
+    unique: [{ where: "true", by: ["Contract ID", "Version"] }],
     order: "agency_code, received_date, contract_id, version",
     rules: { "every row has a kind and an agency code": "kind is null or not regexp_full_match(coalesce(agency_code, ''), '[0-9]{3}')" },
   },
@@ -252,6 +253,7 @@ export const TABLES = {
     money: ["current_amount", "original_amount", "invoiced_amount"],
     order: "kind, contract_id, try_cast(release_number as integer), try_cast(line_number as integer), try_cast(shipment_number as integer)",
     repeats: [{ where: `"Record Type" = 'Agreement'`, by: ["Contract ID"], mayDiffer: [] }],
+    unique: [{ where: `"Record Type" = 'Release'`, by: ["Contract ID", "Release Number"] }],
     rules: {
       "every contract has its amount": "kind = 'contract' and current_amount is null",
     },

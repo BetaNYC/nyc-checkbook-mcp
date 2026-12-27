@@ -269,9 +269,9 @@ export async function copyGroups(
   return { table, counts, groups, total: Number(count.k) };
 }
 
-/** Whether the copy has a contract with this number, whatever the other filters are. */
-export async function hasContract(store: LocalStore, def: CopyTable, number: string, signal?: AbortSignal, column: "contract_id" | "entity_contract_number" = "contract_id"): Promise<boolean> {
-  const { results } = await store.ask(def.spec.name, () => [{ sql: `select count(*) n from t where ${column} = $1`, values: [number] }], signal);
+/** Whether the copy has a contract with this number, whatever the other filters are. `rows` narrows what counts as having it. */
+export async function hasContract(store: LocalStore, def: CopyTable, number: string, signal?: AbortSignal, column: "contract_id" | "entity_contract_number" = "contract_id", rows = "true"): Promise<boolean> {
+  const { results } = await store.ask(def.spec.name, () => [{ sql: `select count(*) n from t where ${column} = $1 and ${rows}`, values: [number] }], signal);
   return Number(results[0][0].n) > 0;
 }
 

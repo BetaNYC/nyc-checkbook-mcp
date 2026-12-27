@@ -59,6 +59,8 @@ export const CITY = [
   city({ "Document Code": "CTA1", "Prime Contract ID": "CTA105620250000004", "Parent Contract ID": "MMA185720200000009", "Prime Contract Current Amount": "70.00", "Prime Contract Purpose": "BRIDGE WORK", "Prime Contract PIN": "PIN2", "Prime Contract End Date": "2119-12-31" }),
   // The same subcontract again, word for word, and once more under a second M/WBE category.
   sub(), sub({ "Sub Vendor M/WBE Category": "Women (Non-Minority)" }),
+  // A sub-vendor's record without its contract.
+  sub({ "Prime Contract ID": "CT185820140000099", "Prime Contracting Agency": "Department of Information Technology and Telecommunications", "Sub Vendor": "ORPHAN SUB", "Prime Contract Award Method": "GRANTS", "Prime Contract Type": "LOANS", "Sub Vendor M/WBE Category": "Non-M/WBE", "Sub Contract Current Amount": "0.00", "Sub Vendor Paid To Date": "0.00", "Prime Contract Registration Date": "", "Prime Vendor": "" }),
   // A sub-vendor row without the registration date its contract has.
   sub({ "Sub Vendor": "NO DATE LLC", "Sub Contract Reference ID": "003", "Prime Contract Registration Date": "", "Prime Contract Award Method": "", "Prime Contract Type": "OTHERS", "Sub Vendor M/WBE Category": "Non-M/WBE", "Sub Contract Current Amount": "1.00", "Sub Vendor Paid To Date": "0.00" }),
   delivery(1),
@@ -92,7 +94,7 @@ export const nycha = (kind, o = {}) => {
 export function buildContracts(dir) {
   buildTable(dir, "contracts", CITY);
   buildTable(dir, "contracts-pending", [pending(), pending({ "Contract ID": "CTR10220270000001", Version: "3", "Received Date": "2026-12-10" }), pending({ "Contract ID": "CT110220270000003", "Document Code": "CT1", "Current Amount": "5.00", Purpose: "COFFEE", "Parent Contract ID": "MA1X" }), pending({ "Contract ID": "RCT184620270000002", "Document Code": "RCT1", Agency: "Department of Parks and Recreation" })]);
-  buildTable(dir, "contracts-nycedc", [edc({ "Contract ID": "MMA180120200000009", "Document Code": "MMA1", "Entity Contract #": "E9", "Start Date": "2020-01-01", "Prime Vendor": "Master Co" }), edc(), edc({ "Commodity Line": "2" }), edc({ "Contract ID": "CTA180120230000002", "Start Date": "2022-01-01", "Prime Vendor": "To Be Announced" })]);
+  buildTable(dir, "contracts-nycedc", [edc({ "Contract ID": "MMA180120200000009", "Document Code": "MMA1", "Commodity Line": "", "Entity Contract #": "E9", "Start Date": "2020-01-01", "Prime Vendor": "Master Co" }), edc(), edc({ "Commodity Line": "2" }), edc({ "Contract ID": "CTA180120230000002", "Start Date": "2022-01-01", "Prime Vendor": "To Be Announced" })]);
   buildTable(dir, "contracts-nycha", [
     nycha("Agreement"), nycha("Release"), nycha("Line"), nycha("Line", { "Line Number": "2", "Line Invoiced Amount": "" }),
     nycha("Agreement", { "Contract ID": "PO1000002", "Purchase Order Type": "PURCHASE ORDER", "Start Date": "-", "End Date": "-", "Approved Date": "03/01/2025", "Contract Current Amount": "5.00", Vendor: "ACME INC" }),
