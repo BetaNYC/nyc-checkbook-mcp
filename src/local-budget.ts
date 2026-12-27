@@ -12,6 +12,8 @@ import { codeOrName, containsAny, lookupFacts, NotInCopyError, TEXT, yearIn, typ
 const DEC = "DECIMAL(18,2)";
 const each = (type: string, ...columns: string[]) => Object.fromEntries(columns.map((c) => [c, type]));
 const SUM = (column: string) => `coalesce(sum(${column}), 0)::decimal(38,2)::varchar as ${column}`;
+/** The count of records whose amount is blank. Left out of an answer when it is 0. */
+export const BLANK = "records_without_an_amount";
 const names = (column: string, what: string) => codeOrName(column, null, what);
 
 /** One listing and one way to add it up. */
@@ -21,6 +23,8 @@ export interface SimpleTable extends CopyTable {
   says: string;
   /** The columns that may be added up. */
   sums: readonly string[];
+  /** Said beside the totals when Checkbook NYC leaves some amounts blank: how many records, by this test. */
+  blank?: string;
   /** Said beside the totals. */
   adding: (table: LocalTable) => string;
 }
@@ -178,7 +182,7 @@ export const NYCHA_REVENUE: SimpleTable = {
 export const BUDGET_TABLES: readonly SimpleTable[] = [CITY_BUDGET, NYCHA_BUDGET, CITY_REVENUE, NYCHA_REVENUE];
 
 /** The SQL that adds up a table's columns. */
-export const sumsOf = (def: SimpleTable): string => def.sums.map(SUM).join(", ");
+export const sumsOf = (def: SimpleTable): string => [...def.sums.map(SUM), ...(def.blank ? [`count(*) filter (where ${def.blank})::varchar as ${BLANK}`] : [])].join(", ");
 /** Largest first by the column that says most about it. */
 export const largestOf = (def: SimpleTable): string => {
   const main = ["recognized", "actual_amount", "modified"].find((c) => def.sums.includes(c)) ?? def.sums[0];

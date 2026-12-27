@@ -48,7 +48,7 @@ import {
 } from "./local-spending.js";
 import type { LocalRow, LocalStore, LocalTable } from "./local-store.js";
 import { aboutNames, aboutTable, copyGroups, copyPage, hasContract, isKnownName, openEnds, type CopyTable, type NamesMet } from "./local-tables.js";
-import { BUDGET_TABLES, CITY_BUDGET, CITY_REVENUE, largestOf, NYCHA_BUDGET, NYCHA_REVENUE, sumsOf, type SimpleTable } from "./local-budget.js";
+import { BLANK, BUDGET_TABLES, CITY_BUDGET, CITY_REVENUE, largestOf, NYCHA_BUDGET, NYCHA_REVENUE, sumsOf, type SimpleTable } from "./local-budget.js";
 import { NYCEDC_SPENDING, NYCHA_SPENDING, OTHER_SPENDING_TABLES } from "./local-other-spending.js";
 import {
   CITY_CONTRACTS, CITY_PENDING, CITY_RECORDS, cityGroupMeasures, cityListing, cityMeasures, cityOnly, CONTRACT_TABLES, countsOf, kindsIn, NYCEDC_COLUMNS, NYCEDC_CONTRACTS,
@@ -310,6 +310,7 @@ export async function runSearch(
 
 /** An issue-date or amount filter, for the spending tools. */
 function spendingCriteria(input: Omit<SpendingFilters, "spending_category"> & { spending_category?: string; payee_match?: "contains" | "exact" }): Criteria[] {
+  if (input.payee_match && !input.payee_name) throw new GuidanceError("payee_match needs a payee_name. Add one, or leave out payee_match.");
   const criteria = valueCriteria(input as Record<string, unknown>, {
     fiscal_year: "fiscal_year",
     agency_code: "agency_code",
@@ -829,6 +830,9 @@ interface SimpleInput {
   page_size: number;
 }
 
+/** A record of totals, without a count of blank amounts that is 0. */
+const noBlanks = ({ [BLANK]: blank, ...row }: LocalRow): LocalRow => (Number(blank ?? 0) ? { ...row, [BLANK]: Number(blank) } : row);
+
 /** One page of records, or of groups, from a table whose every record is the same kind. `totalsOnly`
  * is for a tool without pages: no records, and `page_size` is its limit on groups. */
 async function simpleFromCopy(store: LocalStore, def: SimpleTable, tool: string, input: SimpleInput, criteria: Criteria[], signal: AbortSignal, totalsOnly = false): Promise<CallToolResult> {
@@ -838,7 +842,8 @@ async function simpleFromCopy(store: LocalStore, def: SimpleTable, tool: string,
   const found = by
     ? await copyGroups(store, def, { ...base, by, groupMeasures: `count(*) as records, ${sumsOf(def)}`, largest: largestOf(def) }, signal)
     : await copyPage(store, def, { ...base, columns: def.columns, order: def.order, countsOnly: totalsOnly }, signal);
-  const { kind: _kind, n, ...totals } = found.counts[0] ?? {};
+  const { kind: _kind, n, ...totals } = noBlanks(found.counts[0] ?? {});
+  if ("groups" in found) found.groups = found.groups.map(noBlanks);
   const note = def.adding(found.table);
   return textResult(
     tool,
