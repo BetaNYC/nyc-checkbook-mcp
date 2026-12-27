@@ -28,7 +28,7 @@ const text = (c) => `nullif(nullif("${c}", ''), '-')`;
 export const CENTER_MANAGER = "^((?:BRONX|BROOKLYN|MANHATTAN|QUEENS|STATEN ISLAND)(?: (?:NORTH|SOUTH|EAST|WEST))?) *[(][^0-9()]*[)]?";
 const center = `regexp_replace(${text("Responsibility Center")}, ${"'(?i)" + CENTER_MANAGER + "'"}, '\\1')`;
 /** Another way than the one that took the names out: a borough and brackets, but the councils of tenant presidents. */
-const CENTER_RULE = { "the name of a borough office's manager got through": "regexp_matches(responsibility_center, '(?i)^(BRONX|BROOKLYN|MANHATTAN|QUEENS|STATEN)[A-Z /]*[(]') and not contains(upper(responsibility_center), 'COUNCIL OF PRESIDENTS')" };
+const CENTER_RULE = { "the name of a borough office's manager got through": "regexp_matches(responsibility_center, '(?i)^(BRONX|BROOKLYN|MANHATTAN|QUEENS|STATEN ISLAND)\\b[A-Z /]*[(]') and not contains(upper(responsibility_center), 'COUNCIL OF PRESIDENTS')" };
 const day = (c) => `${text(c)}::date`;
 const usDay = (c) => `strptime(${text(c)}, '%m/%d/%Y')::date`;
 const money = (c) => `${text(c)}::decimal(18,2)`;

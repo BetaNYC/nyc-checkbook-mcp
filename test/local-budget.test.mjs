@@ -180,7 +180,7 @@ test("NYCHA: a borough office keeps its place and loses its manager's name, in a
   const [file, live] = [await import("../scripts/local-data/tables.mjs"), await import("../dist/requests.js")];
   assert.equal(live.CENTER_MANAGER, file.CENTER_MANAGER);
   const cases = [["QUEENS EAST (PAT ROE)", "QUEENS EAST"], ["Bronx (Pat Q. Roe-Doe)", "Bronx"], ["STATEN ISLAND(ROE, PAT)", "STATEN ISLAND"], ["BROOKLYN WEST (PAT ROE", "BROOKLYN WEST"],
-    ...["QUEENS EAST CCOP (CITY WIDE COUNCIL OF PRESIDENTS)", "BUSHWICK II (GROUPS A&C)", "BETANCES II (MANAGED BY MITCHEL)", "SOUTH BRONX AREA (SITE 402)", "QUEENS BOROUGH OFFICE", "SAMUEL, FREDERICK (CITY)"].map((c) => [c, c])];
+    ...["QUEENS EAST CCOP (CITY WIDE COUNCIL OF PRESIDENTS)", "BUSHWICK II (GROUPS A&C)", "BETANCES II (MANAGED BY MITCHEL)", "SOUTH BRONX AREA (SITE 402)", "MANHATTANVILLE REHAB (GROUP 2)", "QUEENS BOROUGH OFFICE", "SAMUEL, FREDERICK (CITY)"].map((c) => [c, c])];
   const want = cases.map((c) => c[1]).sort();
   const d = newDir();
   const rc = (i) => ({ "Responsibility Center": cases[i][0] });
