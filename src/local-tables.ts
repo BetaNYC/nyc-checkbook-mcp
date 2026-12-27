@@ -120,6 +120,7 @@ export const yearIn = (column: string, what = "fiscal_year", from = column): Fil
 };
 /** Days of a table made of whole years: a range that reaches outside them is refused, not cut short. */
 export const daysInYears = (column: string, what: string, years: string): Filter => (c, sql) => {
+  if (c.start !== undefined && c.end !== undefined && realDate(c.start) > realDate(c.end)) throw new BadFilterError(`${what}_from is after ${what}_to. Swap them.`);
   const known = sql.lookup(years).map((k) => k.name ?? "").sort();
   const [first, last] = [`${known[0]}-01-01`, `${known.at(-1)}-12-31`];
   if ((c.start !== undefined && (realDate(c.start) < first || realDate(c.start) > last)) || (c.end !== undefined && (realDate(c.end) < first || realDate(c.end) > last))) {
@@ -164,16 +165,16 @@ export const days = (column: string, what: string, past = false): Filter => (c, 
 export const amounts = (column: string): Filter => (c, { p }) => {
   const from = c.start === undefined ? undefined : amount(c.start);
   const to = c.end === undefined ? undefined : amount(c.end);
-  if (from !== undefined && to !== undefined && Number(from) > Number(to)) throw new BadFilterError("amount_min is more than amount_max. For checks, amount_min is 0 when it is left out.");
+  if (from !== undefined && to !== undefined && Number(from) > Number(to)) throw new BadFilterError("amount_min is more than amount_max. For the City's checks, amount_min is 0 when it is left out.");
   return [from !== undefined && `${column} >= ${p(from)}::decimal(18,2)`, to !== undefined && `${column} <= ${p(to)}::decimal(18,2)`].filter(Boolean).join(" and ") || "true";
 };
 /** The API's ranges always have both ends, so rangeCriterion fills in one left out, with a date or
  * amount the API takes for "no limit". The copy has records beyond some of those: open that end again. */
 export function openEnds(criteria: readonly Criteria[], input: Readonly<Record<string, unknown>>): Criteria[] {
   return criteria.map((c) => {
-    // Checks: with no amount_min the range starts at 0, in the City's copy and in the API too.
-    if (c.type !== "range" || c.name === "check_amount") return c;
-    const [from, to] = c.name === "current_amount" ? ["amount_min", "amount_max"] : [`${c.name}_from`, `${c.name}_to`];
+    // The City's checks do not come here: with no amount_min their range starts at 0, as in the API.
+    if (c.type !== "range") return c;
+    const [from, to] = c.name === "current_amount" || c.name === "check_amount" ? ["amount_min", "amount_max"] : [`${c.name}_from`, `${c.name}_to`];
     const given = (k: string) => input[k] !== undefined && input[k] !== "";
     return { ...c, start: given(from) ? c.start : undefined, end: given(to) ? c.end : undefined };
   });

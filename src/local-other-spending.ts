@@ -94,7 +94,7 @@ export const NYCHA_SPENDING: SimpleTable = {
   says: "newest first, then largest first",
   sums: ["amount_spent"],
   blank: "amount_spent is null",
-  adding: () => `Totals add up amount_spent. The payee "${NAME_LEFT_OUT}" is many different payees, not one; BetaNYC left those names out. "N/A" and "N/A(Privacy/Security)" are different: Checkbook NYC itself does not give those names. amount_min and amount_max look at amount_spent, the line's share, not the whole check. records counts lines, not checks. records_without_an_amount, where shown, counts lines whose share Checkbook NYC left blank: they add nothing to the total.`,
+  adding: () => `Totals add up amount_spent. The payee "${NAME_LEFT_OUT}" is many different payees, not one; BetaNYC left those names out. "N/A" and "N/A(Privacy/Security)" are different: Checkbook NYC itself does not give those names. amount_min and amount_max look at amount_spent, the line's share, not the whole check. records counts lines, not checks. Some lines are negative and lower the total, such as TENANT RENT lines in Section 8. records_without_an_amount, where shown, counts lines whose share Checkbook NYC left blank: they add nothing to the total.`,
 };
 
 export const OTHER_SPENDING_TABLES: readonly SimpleTable[] = [NYCEDC_SPENDING, NYCHA_SPENDING];

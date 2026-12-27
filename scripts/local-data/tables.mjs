@@ -116,14 +116,16 @@ const nameWords = `regexp_replace(regexp_replace(upper("Vendor"), ${q(BUSINESS_W
 /** A word that could be read aloud, so part of a name. */
 const WORD = "\\b([A-Z]+[AEIOUY]|[A-Z]*[AEIOUY][A-Z]+)\\b";
 const businessOnly = `(regexp_matches(upper("Vendor"), ${q("[0-9]|" + BUSINESS_WORD)}) and (regexp_matches("Vendor", '^ *[0-9]') or not regexp_matches(${nameWords}, ${q(`${WORD}.*${WORD}`)})))`;
-/** "AND" or "&" inside a public body's or a union's own name. After any other, there is a second payee. */
-const OWN_AND = "(\\bAND\\b|&) *(TUNNELS|COMMUNITY|DISABILITY|WELFARE|EMERGENCY|FINANCE|SECURITY|MENTAL|DEVELOPMENT|RECREATION|CONSUMER|PIPEFITTERS|ALLIED|GLAZIER)\\b";
+/** Words of a listed organization's own name that would read as a second payee or a person in any other. */
+const OWN_WORDS = "(\\bAND\\b|&) *(TUNNELS|COMMUNITY|DISABILITY|WELFARE|EMERGENCY|FINANCE|SECURITY|MENTAL|DEVELOPMENT|RECREATION|CONSUMER|PIPEFITTERS|ALLIED|GLAZIER)\\b|\\bTRUST FUND\\b|\\bSYSTEMS TRUST\\b|\\b(D/B/A|DBA) NATIONAL GRID\\b";
 const vendor = `upper("Vendor")`;
 const nychaNamed =
   `"Spending Category" = 'Contracts' or "Vendor" in ('N/A', 'N/A(Privacy/Security)') ` +
-  `or (${KNOWN_ORGANIZATIONS.map((n) => `starts_with(${vendor}, ${q(n)})`).join(" or ")}) and not regexp_matches(${vendor}, ${q("INFANT|GUARDIAN|ESTATE OF|ATTORNEY|/N/G|C/O|MARSHAL|SHERIFF|\\bAS\\b")}) and not regexp_matches(regexp_replace(${vendor}, ${q(OWN_AND)}, ' ', 'g'), '\\bAND\\b|&') ` +
+  `or (${KNOWN_ORGANIZATIONS.map((n) => `starts_with(${vendor}, ${q(n)})`).join(" or ")}) and not regexp_matches(regexp_replace(${vendor}, ${q(OWN_WORDS)}, ' ', 'g'), ${q(`${PERSON}|SHERIFF|\\bAND\\b|&`)}) ` +
+  // Of the payments that go to people, only a public body's own.
+  `and (not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}) or regexp_matches(${vendor}, '^(NEW YORK CITY|NYC|NEW YORK STATE|NYS|BRIDGES AND TUNNELS)( |$)')) ` +
   `or not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}) and regexp_matches(${vendor}, ${q(ORGANIZATION_ENDING)}) and not regexp_matches(${vendor}, ${q(PERSON)}) ` +
-  `and ("Spending Category" <> 'Section 8' or ${businessOnly})`;
+  `and ("Spending Category" <> 'Section 8' and "Section 8" <> 'Y' or ${businessOnly})`;
 /** A voided check is in the file as its own lines and again as VOIDED ones, sometimes in another category. */
 const NYCHA_VOID = `"Check Status" = 'VOIDED' or (coalesce("Document ID", '') not in ('', '-', 'N/A') and bool_or("Check Status" = 'VOIDED') over (partition by "Document ID"))`;
 
@@ -510,7 +512,7 @@ export const TABLES = {
     input: {
       "a check is dated in another year than its file's": `year("Issue Date"::date) <> "Year"::integer`,
       "another column repeats a name that is left out": `not coalesce(${nychaNamed}, false) and length("Vendor") > 4 and contains(upper(concat_ws('|', "Contract ID", "Industry", "Funding Source", "Responsibility Center", "Expense Category", "Program", "Project", "Purchase Order Type")), ${vendor})`,
-      "a payroll line has only its check's amount": `"Spending Category" = 'Payroll' and "Amount Spent" <> '-'`,
+      "a payroll line has only its check's amount": `"Spending Category" = 'Payroll' and coalesce("Amount Spent", '-') not in ('-', '')`,
       "every line but payroll's has its check's number": `"Spending Category" <> 'Payroll' and coalesce("Document ID", '') in ('', '-', 'N/A')`,
     },
     rules: {

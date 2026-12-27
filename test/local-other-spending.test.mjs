@@ -27,7 +27,7 @@ test("NYCEDC: totals, groups and records, and a warning that the City's spending
     assert.match(one.showing, /^Showing 1 of 2 groups, largest first\. For more, raise limit/);
     for (const [args, n] of [
       [{ payee_name: "skanska" }, 3], [{ payee_name: "skanska usa", payee_match: "exact" }, 2], [{ spending_category: "c" }, 1], [{ spending_category: "cc" }, 2], [{ keyword: "pier" }, 1], [{ expense_category: "2200" }, 2], [{ expense_category: "equipment" }, 3],
-      [{ contract_id: "CTA180120250000001", fiscal_year: "2024" }, 1], [{ amount_max: 200 }, 2], [{ amount_min: -10, amount_max: 0 }, 1],
+      [{ contract_id: "CTA180120250000001", fiscal_year: "2024" }, 1], [{ amount_max: 200 }, 3], [{ amount_max: 0 }, 1], [{ amount_min: 0 }, 2], [{ amount_min: -10, amount_max: 0 }, 1],
     ]) assert.equal((await ask("search_spending", { entity: "nycedc", ...args })).json.total_records, n, JSON.stringify(args));
     for (const [args, says] of [
       [{ issue_date_from: "2025-01-01" }, /no dates in this file\. Use fiscal_year/], [{ agency_code: "801" }, /cannot filter by agency_code/], [{ spending_category: "s8" }, /no spending category "s8" here/], [{ live: true }, /entity="nycedc" works only with BetaNYC's copy/],
@@ -40,11 +40,11 @@ test("NYCEDC: totals, groups and records, and a warning that the City's spending
 test("NYCHA: each line's own share is added up, once, and voided checks are left out", async () => {
   await withCopies(dir, async ({ ask, calls }) => {
     const all = (await ask("sum_spending", { entity: "nycha" })).json;
-    assert.deepEqual(all.totals, { records: 34, amount_spent: "145.00" }); // 10 + 20 + 70 + 27 people + 3 + 4 + 5 + 6
-    assert.deepEqual((await ask("sum_spending", { entity: "nycha", group_by: "spending_category" })).json.groups.map((g) => [g.spending_category, g.amount_spent]), [["Payroll", "70.00"], ["Contracts", "36.00"], ["Section 8", "25.00"], ["Other", "14.00"]]);
+    assert.deepEqual(all.totals, { records: 36, amount_spent: "147.00" }); // 10 + 20 + 70 + 29 people + 3 + 4 + 5 + 6
+    assert.deepEqual((await ask("sum_spending", { entity: "nycha", group_by: "spending_category" })).json.groups.map((g) => [g.spending_category, g.amount_spent]), [["Payroll", "70.00"], ["Contracts", "36.00"], ["Section 8", "25.00"], ["Other", "16.00"]]);
     assert.deepEqual((await ask("sum_spending", { entity: "nycha", group_by: "issue_month" })).json.groups.map((g) => g.issue_month), ["2024-01", "2025-03"]);
     for (const [args, n] of [
-      [{ fiscal_year: "2025" }, 33], [{ issue_date_to: "2024-12-31" }, 1], [{ spending_category: "s8" }, 18], [{ spending_category: "p" }, 1], [{ payee_name: "edison" }, 1], [{ contract_id: "PO1000002" }, 3], [{ keyword: "red hook", amount_min: 20 }, 2], [{ issue_date_from: "2025-01-01" }, 33],
+      [{ fiscal_year: "2025" }, 35], [{ issue_date_to: "2024-12-31" }, 1], [{ spending_category: "s8" }, 18], [{ spending_category: "p" }, 1], [{ payee_name: "edison" }, 1], [{ contract_id: "PO1000002" }, 3], [{ keyword: "red hook", amount_min: 20 }, 2], [{ issue_date_from: "2025-01-01" }, 35],
     ]) assert.equal((await ask("search_spending", { entity: "nycha", ...args })).json.total_records, n, JSON.stringify(args));
     assert.equal(calls.length, 0);
   });
@@ -54,12 +54,12 @@ test("NYCHA: every total, group and amount filter uses the line's share, never t
   const d = newDir();
   try {
     build(d);
-    // One check of $1,000 in two lines, and a voided check of $500.
+    // One check of $1,000 in three lines, one of them negative, and a voided check of $500.
     const line = (n, spent, o) => nychaCheck({ "Line Number": n, "Check Amount": "1000.00", "Amount Spent": spent, ...o });
-    buildTable(d, "spending-nycha", [line("1", "999.00"), line("2", "1.00"), line("1", "500.00", { "Document ID": "V", "Check Amount": "500.00", "Check Status": "VOIDED" })]);
+    buildTable(d, "spending-nycha", [line("1", "1009.00"), line("2", "1.00"), line("3", "-10.00"), line("1", "500.00", { "Document ID": "V", "Check Amount": "500.00", "Check Status": "VOIDED" })]);
     await withCopies(d, async ({ ask }) => {
       const sum = async (args) => (await ask("sum_spending", { entity: "nycha", ...args })).json;
-      const all = { records: 2, amount_spent: "1000.00" };
+      const all = { records: 3, amount_spent: "1000.00" };
       const bys = Object.keys(NYCHA_SPENDING.groups);
       assert.ok(bys.length > 5);
       for (const group_by of bys) {
@@ -68,8 +68,9 @@ test("NYCHA: every total, group and amount filter uses the line's share, never t
         assert.deepEqual(r.groups.map(({ [group_by]: _, ...rest }) => rest), [all], group_by);
       }
       assert.deepEqual((await ask("search_spending", { entity: "nycha" })).json.totals, all);
-      assert.deepEqual((await sum({ amount_min: 1000 })).totals, { records: 0, amount_spent: "0.00" }, "no line has a share of $1,000, though the check does");
-      assert.deepEqual((await sum({ amount_max: 1 })).totals, { records: 1, amount_spent: "1.00" });
+      assert.deepEqual((await sum({ amount_min: 1000, amount_max: 1000 })).totals, { records: 0, amount_spent: "0.00" }, "no line has a share of $1,000, though the check does");
+      assert.deepEqual((await sum({ amount_max: 1 })).totals, { records: 2, amount_spent: "-9.00" }, "amount_max alone keeps the negative lines");
+      assert.deepEqual((await sum({ amount_max: 5000 })).totals, all);
       assert.match((await sum({ amount_min: 1 })).note, /amount_min and amount_max look at amount_spent, the line's share, not the whole check/);
     });
   } finally {
@@ -84,6 +85,7 @@ test("NYCHA: dates outside the years in the file are refused, never answered wit
       assert.equal(r.error, true, JSON.stringify(args));
       assert.match(r.text, /2024/);
     }
+    assert.match((await ask("sum_spending", { entity: "nycha", issue_date_from: "2020-01-01", issue_date_to: "2019-01-01" })).text, /issue_date_from is after issue_date_to\. Swap them/);
     assert.equal(calls.length, 0);
   });
 });

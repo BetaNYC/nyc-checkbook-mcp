@@ -147,8 +147,9 @@ export const spendingFilters = {
 export const copyFilters = {
   ...spendingFilters,
   payee_name: z.string().optional().describe("Payee (vendor) name, or part of it"),
+  expense_category: z.string().optional().describe("Expense category code (nycedc and nycha: or its name)"),
   amount_min: z.number().optional().describe("Minimum check amount (nycha: the invoice line's share, amount_spent)"),
-  amount_max: z.number().optional().describe("Maximum check amount (nycha: the invoice line's share, amount_spent). Without amount_min, the range starts at 0: negative checks (corrections) are left out"),
+  amount_max: z.number().optional().describe("Maximum check amount (nycha: the invoice line's share, amount_spent). For the City, without amount_min the range starts at 0, so negative checks (corrections) are left out"),
 };
 export type SpendingFilters = { [K in keyof typeof spendingFilters]?: z.infer<(typeof spendingFilters)[K]> };
 
