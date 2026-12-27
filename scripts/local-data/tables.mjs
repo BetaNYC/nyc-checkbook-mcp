@@ -100,11 +100,18 @@ const PERSON =
   "\\b(AS|AND|OR|MBR|MEMBER|MGR|MANAGER|OWNER|TRUSTEE|TRUST|PRES|PRESIDENT|AGENT|SOLE|PROP|PROPRIETOR|HUSBAND|WIFE|DBA|PTR|PTRS|ET AL|FAMILY|MARSHAL|SHERIFF)\\b|D/B/A|&.*\\b(LLP|PLLC|P[.]?C)\\b";
 /** Kinds of payment that go to people: no payee of these is named, whatever the name says. */
 const TO_PEOPLE = "^(ACCRUED CONTINGENCY LIABILITY|TEMPORARY STAFF|FAM(ILY)? SELF SUFF|LOCAL CARFARE)";
+/** Section 8 pays many small landlords whose company is their own name with LLC or INC after it. So one of
+ * their companies is named only when its name also has a number or one of these words. */
+const BUSINESS_WORD =
+  "[0-9]|\\b(REAL|REALTY|RLTY|REIT|PROPERTY|PROPERTIES|PROP|PROPCO|HOLDINGS?|MANAGEMENT|MGMT|MGT|ASSOCIATES|ASSOCIATION|ASSOCS?|EQUITY|EQUITIES|HOUSING|HSG|HOUSES?|HOMES?|APARTMENTS?|APTS?|DEVELOPMENTS?|DEVELOPERS?|AVE|AVENUE|STREET|ESTATES?|TOWERS?|TERRACE|PLAZA|COURT|GARDENS?|" +
+  "VENTURES?|PARTNERS|PARTNERSHIP|GROUP|ENTERPRISES?|INVESTMENTS?|INVESTORS?|INVESTING|CAPITAL|OWNERS?|RENTALS?|BUILDINGS?|BUILDERS?|LEASING|ASSETS?|MANOR|VILLAGE|HEIGHTS|RESIDENCES?|RESIDENTIAL|CONSTRUCTION|SERVICES|CENTER|BROOKLYN|BRONX|QUEENS|HARLEM|NY|NYC|YORK|CONCOURSE|PARKWAY|BLVD|BOULEVARD|ROAD|" +
+  "SOLUTIONS|ACQUISITIONS?|HOTEL|PORTFOLIO|TENANTS?|LESSEE|HTC|LIHTC|PACT|RAD|PRESERVATION|INCOME|AFFORDABLE|COMMUNITY|COMMUNITIES|RIVERBAY|HDFC|AUTHORITY|FOUNDATION|CONGREGATION|YESHIVA|CHURCH)\\b";
 const vendor = `upper("Vendor")`;
 const nychaNamed =
   `"Spending Category" = 'Contracts' or "Vendor" in ('N/A', 'N/A(Privacy/Security)') ` +
   `or (${KNOWN_ORGANIZATIONS.map((n) => `starts_with(${vendor}, ${q(n)})`).join(" or ")}) and not regexp_matches(${vendor}, ${q("INFANT|GUARDIAN|ESTATE OF|ATTORNEY|/N/G|C/O|MARSHAL|SHERIFF|\\bAS\\b")}) ` +
-  `or not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}) and regexp_matches(${vendor}, ${q(ORGANIZATION_ENDING)}) and not regexp_matches(${vendor}, ${q(PERSON)})`;
+  `or not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}) and regexp_matches(${vendor}, ${q(ORGANIZATION_ENDING)}) and not regexp_matches(${vendor}, ${q(PERSON)}) ` +
+  `and ("Spending Category" <> 'Section 8' or regexp_matches(${vendor}, ${q(BUSINESS_WORD)}))`;
 /** A voided check is in the file as its own lines and again as VOIDED ones, sometimes in another category. */
 const NYCHA_VOID = `"Check Status" = 'VOIDED' or (coalesce("Document ID", '') not in ('', '-', 'N/A') and bool_or("Check Status" = 'VOIDED') over (partition by "Document ID"))`;
 
