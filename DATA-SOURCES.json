@@ -872,7 +872,7 @@
         "geography": "New York City Economic Development Corporation",
         "known_gaps": [
           "Registered expense contracts only.",
-          "NYCEDC spending is not available through this server."
+          "These are contracts, not payments. NYCEDC spending comes only from BetaNYC's copy (nycedc-spending-copy), on servers that have one."
         ]
       },
       "terms": {
@@ -984,7 +984,7 @@
         "end": null,
         "geography": "New York City Housing Authority",
         "known_gaps": [
-          "NYCHA spending and payroll are not available through this server.",
+          "These are contracts, not payments. NYCHA spending comes only from BetaNYC's copy (nycha-spending-copy), on servers that have one. NYCHA payroll is not available through this server.",
           "Results carry a year only when you filter by fiscal year."
         ]
       },

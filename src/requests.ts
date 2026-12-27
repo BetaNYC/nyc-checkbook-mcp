@@ -53,7 +53,8 @@ export async function runSearch(
   page: number,
   page_size: number,
   extra?: Record<string, unknown>,
-  canceled?: AbortSignal
+  canceled?: AbortSignal,
+  edit?: (record: Record<string, unknown>) => Record<string, unknown>
 ): Promise<CallToolResult> {
   // The API accepts up to 20,000 records per call (confirmed by the
   // Comptroller's office, 2026-07-28). We previously clamped to 1,000, which
@@ -79,7 +80,7 @@ export async function runSearch(
     page_size: pageSize,
     has_more: result.total_records > page * pageSize,
     showing: showing(result.total_records, page, pageSize, result.records.length),
-    records: result.records,
+    records: edit ? result.records.map(edit) : result.records,
   });
 }
 
@@ -292,6 +293,21 @@ export const NYCHA_TOO_BROAD_MESSAGE =
 export const FISCAL_YEAR_AMOUNTS_NOTE =
   "With fiscal_year, each contract's amount and version are the ones in that fiscal year, which can be an older version. " +
   "Spent to date is not limited to that year, so it can be more than the amount shown. For the latest amount, use get_contract.";
+
+/** NYCHA's notes on purchase orders can name a tenant. The copy's file leaves them out, and the email addresses, phone
+ * numbers and people in the titles of agreements (nychaPurpose in scripts/local-data/tables.mjs): the same rule here. */
+export function withoutPrivateNotes(record: Record<string, unknown>): Record<string, unknown> {
+  if (!record.purpose) return record;
+  const purpose = String(record.purpose);
+  const title = /^(BLANKET|PLANNED) AGREEMENT$/i.test(String(record.purchase_order_type ?? "")) && !/RELOCATION SERVICES DEP|\bATTN\b|\bM(R|S|RS)[.] /i.test(purpose);
+  return {
+    ...record,
+    purpose: title
+      ? purpose.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+[.][A-Za-z0-9.-]+/g, "[email left out]").replace(/[(][0-9]{3}[)][-. ]*[0-9]{3}[-. ]?[0-9]{4}|\b[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}\b/g, "[phone left out]")
+      : "",
+  };
+}
+export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people.";
 
 /** Response columns for a NYCHA contracts search, given the criteria it sends. */
 export function nychaContractsColumns(criteria: Criteria[]): string[] {

@@ -187,12 +187,15 @@ export function cityGroupMeasures(records: CityRecords, category: Category, pend
   };
 }
 
+/** The counts of lines a sum leaves out, without the ones that are 0. */
+export const leftOut = (r: LocalRow): Record<string, number> => Object.fromEntries(Object.entries(r).filter(([k, v]) => k.startsWith("lines_left_out") && Number(v ?? 0) > 0).map(([k, v]) => [k, Number(v)]));
+
 /** The counts of one answer: the kinds asked for, and the others that match, never added together. */
 export function countsOf(counts: readonly LocalRow[], asked: readonly string[]): { total: number; matching: Record<string, unknown>[]; others: Record<string, unknown>[] } {
   const named = (r: LocalRow) => {
-    const { kind, n, contracts, without_invoiced_amount: without, with_both_dates, registered_after_start, median_days_from_start_to_registration: median, ...sums } = r;
+    const { kind, n, contracts, without_invoiced_amount: without, lines_left_out_of_current_amount: a, lines_left_out_of_invoiced_amount: b, with_both_dates, registered_after_start, median_days_from_start_to_registration: median, ...sums } = r;
     // Pending: `contracts` is how many contracts the records are versions of.
-    const count = { kind: KIND_NAMES[String(kind)] ?? String(kind), count: Number(contracts ?? n), ...(contracts === undefined ? {} : { pending_versions: Number(n) }), ...sums, ...(Number(without) > 0 ? { without_invoiced_amount: Number(without) } : {}) };
+    const count = { kind: KIND_NAMES[String(kind)] ?? String(kind), count: Number(contracts ?? n), ...(contracts === undefined ? {} : { pending_versions: Number(n) }), ...sums, ...(Number(without) > 0 ? { without_invoiced_amount: Number(without) } : {}), ...leftOut({ lines_left_out_of_current_amount: a, lines_left_out_of_invoiced_amount: b }) };
     return Number(with_both_dates) > 0 && ["contract", "order", "master", "revenue"].includes(String(kind))
       ? { ...count, with_start_and_registration_dates: Number(with_both_dates), registered_after_start: Number(registered_after_start), median_days_from_start_to_registration: median }
       : count;
@@ -314,7 +317,7 @@ export const NYCHA_CONTRACTS: CopyTable = {
       ...each(DEC, "current_amount", "original_amount", "invoiced_amount"),
       ...each("DATE", "start_date", "end_date", "approved_date"),
       number_of_releases: "INTEGER",
-      is_repeat: "BOOLEAN",
+      ...each("BOOLEAN", "is_repeat", "amount_adds_up", "invoiced_adds_up"),
     },
     facts: lookupFacts({ purchase_order_type: null, contract_type: null, award_method: null, industry: null, responsibility_center: null }, NYCHA_YEAR),
   },
@@ -351,6 +354,12 @@ export type NychaRecords = keyof typeof NYCHA_RECORDS;
  * says how many records it leaves out. */
 export const NYCHA_MEASURES =
   `${SUM("current_amount")} as current_amount, coalesce(sum(invoiced_amount)::decimal(38,2)::varchar, '') as invoiced_amount, count(*) filter (invoiced_amount is null) as without_invoiced_amount`;
+/** For lines: only those of an order whose lines add up to it. Some orders have a line two times, each with the whole
+ * amount. The sums leave those orders out, and say how many lines that is. "" when none are left. */
+const LINE_SUM = (column: string, adds: string) => `coalesce((sum(${column}) filter (${adds}))::decimal(38,2)::varchar, '')`;
+export const NYCHA_LINE_MEASURES =
+  `${LINE_SUM("current_amount", "amount_adds_up")} as current_amount, ${LINE_SUM("invoiced_amount", "invoiced_adds_up")} as invoiced_amount, count(*) filter (invoiced_amount is null) as without_invoiced_amount, ` +
+  "count(*) filter (not amount_adds_up) as lines_left_out_of_current_amount, count(*) filter (not invoiced_adds_up) as lines_left_out_of_invoiced_amount";
 const nychaAmounts = (level: string) => [TEXT("current_amount", `${level}_current_amount`), TEXT("original_amount", `${level}_original_amount`), TEXT("invoiced_amount", `${level}_invoiced_amount`)];
 const NYCHA_ALL = [TEXT("contract_id"), TEXT("purchase_order_type"), TEXT("vendor"), TEXT("purpose")];
 const NYCHA_DAYS = [TEXT("start_date"), TEXT("end_date"), TEXT("approved_date"), TEXT("contract_type"), TEXT("award_method"), TEXT("industry"), TEXT("pin")];
@@ -359,6 +368,7 @@ export const NYCHA_COLUMNS: Record<NychaRecords, string> = {
   releases: [...NYCHA_ALL, TEXT("release_number"), ...nychaAmounts("release"), ...NYCHA_DAYS].join(", "),
   lines: [
     ...NYCHA_ALL, TEXT("release_number"), TEXT("line_number"), TEXT("shipment_number"), TEXT("item_category"), TEXT("item_description"), TEXT("quantity_ordered"), ...nychaAmounts("line"),
+    "case when amount_adds_up and invoiced_adds_up then 'Yes' else 'No' end as adds_up_to_its_order",
     ...NYCHA_DAYS, TEXT("responsibility_center"), TEXT("location"), TEXT("grant_name"), TEXT("expenditure_type"), TEXT("funding_source"), TEXT("program"), TEXT("project"),
   ].join(", "),
 };

@@ -78,12 +78,12 @@ export interface CopyTable {
 }
 
 /** The spec's facts for `lookups`: each column's names, with their codes where the file has them.
- * `year` is the SQL of a year worked out from a date: its last one is kept, for yearFrom. */
+ * `year` is the SQL of a year worked out from a date: its first and last are kept, for yearFrom. */
 export const lookupFacts = (lookups: Readonly<Record<string, string | null>>, year?: string): LocalQuery[] => [
   {
     sql: [
       ...Object.entries(lookups).map(([column, code]) => `select distinct '${column}' k, ${column}::varchar n, ${code ?? "null::varchar"} c from t`),
-      ...(year ? [`select 'last year' k, max(${year})::varchar n, null::varchar c from t`] : []),
+      ...(year ? [`select 'first year' k, min(${year})::varchar n, null::varchar c from t`, `select 'last year' k, max(${year})::varchar n, null::varchar c from t`] : []),
     ].join(" union all "),
   },
 ];
@@ -179,12 +179,26 @@ export function openEnds(criteria: readonly Criteria[], input: Readonly<Record<s
     return { ...c, start: given(from) ? c.start : undefined, end: given(to) ? c.end : undefined };
   });
 }
+/** Refuses values that are wrong for any side, whether or not a copy can be opened: they are never sent on. */
+export function checkValues(input: Readonly<Record<string, unknown>>): void {
+  const given = (k: string) => (input[k] === undefined || input[k] === "" ? undefined : String(input[k]));
+  for (const k of ["fiscal_year", "budget_fiscal_year"]) if (given(k) !== undefined && !/^\d{4}$/.test(given(k)!)) throw new BadFilterError(`${k} must be a 4-digit year, for example "2025".`);
+  for (const from of Object.keys(input).filter((k) => /_(from|to)$/.test(k) && given(k) !== undefined)) realDate(given(from)!);
+  for (const from of Object.keys(input).filter((k) => k.endsWith("_from"))) {
+    const [a, b, to] = [given(from), given(from.replace(/from$/, "to")), from.replace(/from$/, "to")];
+    if (a !== undefined && b !== undefined && a > b) throw new BadFilterError(`${from} is after ${to}. Swap them.`);
+  }
+  const [min, max] = [given("amount_min"), given("amount_max")];
+  for (const v of [min, max]) if (v !== undefined) amount(v);
+  if (min !== undefined && max !== undefined && Number(min) > Number(max)) throw new BadFilterError("amount_min is more than amount_max. Swap them.");
+}
 /** A year the file does not have, worked out by BetaNYC from a date: `sql` is that year. The table's
- * lookups have its last one. */
+ * lookups have its first and last ones. */
 export const yearFrom = (sql: string): Filter => (c, { p, table, lookup }) => {
   const v = c.value ?? "";
   if (!/^\d{4}$/.test(v)) throw new BadFilterError('fiscal_year must be a 4-digit year, for example "2025".');
   if (Number(v) > Number(lookup("last year")[0]?.name)) throw new NotInCopyError(`BetaNYC's copy, downloaded on ${table.dataDate}, has nothing for year ${v}: its last is ${lookup("last year")[0]?.name}`, "Ask about an earlier year.");
+  if (Number(v) < Number(lookup("first year")[0]?.name)) throw new NotInCopyError(`BetaNYC's copy has nothing for year ${v}: its first is ${lookup("first year")[0]?.name}`, "Ask about a later year.");
   return `${sql} = ${p(v)}::integer`;
 };
 
@@ -231,7 +245,7 @@ export interface NamesMet {
   total: number;
   /** Whether the text asked for is itself one of them, whole. */
   whole: boolean;
-  top: { name: string; count: number }[];
+  top: { name: string; count: number; apart?: number }[];
 }
 /** A filter by name, for the question which names it met. */
 export interface NameAsked {
@@ -239,6 +253,8 @@ export interface NameAsked {
   value: string;
   /** What to count for each name. */
   count: string;
+  /** A second kind to count, never added to the first: its name in the answer, and the SQL. */
+  apart?: { name: string; count: string };
 }
 /** Most names listed. */
 const NAMES_LISTED = 10;
@@ -254,16 +270,16 @@ export function namesSql({ where, values: others }: { where: string; values: str
   const v = `$${values.push(asked.value)}`;
   return {
     sql:
-      `select max(${asked.column}) as name, ${asked.count} as n, count(*) over () as total, bool_or(upper(max(${asked.column})) = upper(${v})) over () as whole from t where ${where} and ${only} and contains(upper(${asked.column}), upper(${v})) ` +
-      `group by upper(${asked.column}) order by n desc, name limit ${NAMES_LISTED + 1}`,
+      `select max(${asked.column}) as name, ${asked.count} as n, ${asked.apart?.count ?? "null"} as apart, count(*) over () as total, bool_or(upper(max(${asked.column})) = upper(${v})) over () as whole from t where ${where} and ${only} and contains(upper(${asked.column}), upper(${v})) ` +
+      `group by upper(${asked.column}) order by n desc, apart desc nulls last, name limit ${NAMES_LISTED + 1}`,
     values,
   };
 }
-export const namesMet = (rows: readonly LocalRow[]): NamesMet => ({ total: Number(rows[0]?.total ?? 0), whole: rows[0]?.whole === true, top: rows.map((x) => ({ name: String(x.name), count: Number(x.n) })) });
+export const namesMet = (rows: readonly LocalRow[]): NamesMet => ({ total: Number(rows[0]?.total ?? 0), whole: rows[0]?.whole === true, top: rows.map((x) => ({ name: String(x.name), count: Number(x.n), ...(x.apart === null || x.apart === undefined ? {} : { apart: Number(x.apart) }) })) });
 /** What an answer says of the names it met. Undefined when there is only the one asked for. */
-export function aboutNames(met: NamesMet | undefined, asked: { value: string; exact: boolean; what: string; counted: string }): Record<string, unknown> | undefined {
+export function aboutNames(met: NamesMet | undefined, asked: { value: string; exact: boolean; what: string; counted: string; apart?: string }): Record<string, unknown> | undefined {
   if (!met) return undefined;
-  const list = (names: NamesMet["top"]) => names.map((x) => ({ name: x.name, [asked.counted]: x.count }));
+  const list = (names: NamesMet["top"]) => names.map((x) => ({ name: x.name, [asked.counted]: x.count, ...(asked.apart ? { [asked.apart]: x.apart ?? 0 } : {}) }));
   const same = (name: string) => name.toUpperCase() === asked.value.toUpperCase();
   if (asked.exact) {
     const others = met.top.filter((x) => !same(x.name)).slice(0, NAMES_LISTED);

@@ -28,7 +28,7 @@ import { readOnlyAnnotations, type ToolAnnotations } from "./betanyc-tools.js";
 import { textResult, showing, GuidanceError, guard } from "./answers.js";
 import {
   valueCriteria, rangeCriterion, GET_CONTRACT_MAX, runSearch, REVENUE_FISCAL_YEAR_UNSUPPORTED_MESSAGE, isRegisteredRevenueFiscalYear, VENDOR_NAME_UNSUPPORTED_MESSAGE,
-  contractsColumns, sendsFiscalYear, nychaTooBroad, NYCHA_TOO_BROAD_RULE, NYCHA_TOO_BROAD_MESSAGE, FISCAL_YEAR_AMOUNTS_NOTE, nychaContractsColumns,
+  contractsColumns, sendsFiscalYear, nychaTooBroad, NYCHA_TOO_BROAD_RULE, NYCHA_TOO_BROAD_MESSAGE, FISCAL_YEAR_AMOUNTS_NOTE, nychaContractsColumns, NYCHA_PURPOSE_NOTE, withoutPrivateNotes,
   nycedcContractsColumns, contractsCriteria, nycedcContractsCriteria, nychaContractsCriteria,
 } from "./requests.js";
 import {
@@ -397,8 +397,8 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
       },
       async ({ contract_id, status, category: asked, live }, { signal }) =>
         guard(() => {
-          const inferred = categoryOf(contract_id, false);
-          const category = asked ?? inferred;
+          // A pending revenue contract's number does not always say so: with no category given, ask for all of them.
+          const category = asked ?? categoryOf(contract_id, !!contracts && status === "pending");
           return copyOrLive(
           contracts,
           status === "pending" ? CITY_PENDING : CITY_CONTRACTS,
@@ -762,7 +762,10 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           const criteria = nychaContractsCriteria(input);
           return copyOrLive(contracts, NYCHA_CONTRACTS, input, usedCopyOnly(input, ["vendor_match", "records", "group_by"]), signal, (store) => nychaFromCopy(store, input, criteria, signal), async (note) => {
             if (nychaTooBroad(criteria)) throw new GuidanceError(NYCHA_TOO_BROAD_MESSAGE);
-            return runSearch("search_nycha_contracts", "Contracts_NYCHA", nychaContractsColumns(criteria), criteria, input.page, input.page_size, note, contracts && signal);
+            const found = (more?: Record<string, unknown>, edit?: (r: Record<string, unknown>) => Record<string, unknown>) =>
+              runSearch("search_nycha_contracts", "Contracts_NYCHA", nychaContractsColumns(criteria), criteria, input.page, input.page_size, { ...note, ...more }, contracts && signal, edit);
+            // The copy leaves these notes out, so an answer from the API instead of the copy does too.
+            return contracts ? found({ purpose_note: NYCHA_PURPOSE_NOTE }, withoutPrivateNotes) : found();
           });
         })
     ),

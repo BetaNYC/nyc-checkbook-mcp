@@ -294,7 +294,7 @@ Search NYCHA (New York City Housing Authority) contracts (Checkbook domain `Cont
 
 **Results carry a `year` field only when you filter by `fiscal_year`.** The API lists the `year` response column as valid with `fiscal_year` and rejected it on a search without (#40), so it is requested only then. Without `fiscal_year`, results carry no year or fiscal-year field. When the year matters, filter by `fiscal_year`, one call per year, together with another filter. Each record still has its own `start_date`, `end_date`, and `approved_date`.
 
-**Give at least one filter besides `fiscal_year`.** With no filter, or `fiscal_year` alone, Checkbook NYC matches over a million NYCHA records (1,754,779 for FY2025) and sends none of them back, whatever columns are asked for (live, 2026-12-23). The tool refuses those calls with guidance and sends no request. A broad filter, such as a common vendor name, can still hit Checkbook NYC's database time limit, which the server reports as such.
+**When the live API answers, give at least one filter besides `fiscal_year`** (BetaNYC's local copy needs none). With no filter, or `fiscal_year` alone, Checkbook NYC matches over a million NYCHA records (1,754,779 for FY2025) and sends none of them back, whatever columns are asked for (live, 2026-12-23). The tool refuses those calls with guidance and sends no request. A broad filter, such as a common vendor name, can still hit Checkbook NYC's database time limit, which the server reports as such.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|

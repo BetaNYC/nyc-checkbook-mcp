@@ -83,18 +83,9 @@ const bySub = (sub, prime) => `case when "Vendor Record Type" = 'Sub Vendor' the
  */
 const ORGANIZATION_ENDING =
   "\\b(INC|INCORPORATED|LLC|L[.]L[.]C|L L C|CORP|CORPORATION|LTD|LIMITED|LLP|L[.]?P|COMPANY|HDFC|ASSOCIATION|AUTHORITY|FOUNDATION)[., ]*$";
-/** Whole names or how they start: read one by one in the 2023 to 2026 files. Add one only after reading it. */
-const KNOWN_ORGANIZATIONS = [
-  // Governments and public bodies
-  "OFFICE OF LABOR RELATIONS", "OFFICE OF PAYROLL ADMINISTRATION", "NEW YORK CITY ", "NYC ", "NEW YORK STATE ", "NYS ", "N.Y.S. UNEMPLOYMENT INSURANCE", "U.S. POSTAL SERVICE", "BRIDGES AND TUNNELS",
-  "DEPARTMENT OF ", "COUNTY OF ", "CITY OF ", "TOWN OF ", "VILLAGE OF ", "HOUSING AUTHORITY OF ", "HSG. AUTHY.OF ", "HSG. AUTHY. OF ", "HSG.AUTH.OF ", "H.A. OF ", "H.A.COUNTY OF ", "LAKEWOOD TWSP. RENTAL ASSISTANCE",
-  "ORANGE CO. BD. OF COMMISSIONERS", "JACKSONVILLE HOUSING ASSIS. DIV.",
-  // Unions and their funds
-  "TEAMSTERS ", "INTL BHD OF PAINTERS", "N Y C MUNICIPAL PLUMBERS", "ORGANIZATION OF STAFF ANALYST", "I B E W ELECTRICAL INDUSTRY", "SSEU LOCAL 371", "SOCIAL SERVICE EMPLOYEE UNION", "SOCIAL SERVICE EMPLOYEES UNION",
-  "DISTRICT COUNCIL 37", "D.C. 37 ", "DC 37 ", "LOCAL 3, GROUP #21", "N Y C DISTRICT COUNCIL OF CARPENTERS", "PAINTERS & GLAZIER UNION", "CIVIL SERVICE FORUM", "ANNUITY COMMITTEE JOINT INDUSTRY BOARD", "MANAGEMENT BENEFITS FUND", "MUNICIPAL MANAGEMENT SOCIETY",
-  // Companies whose name goes on after its ending, or has none
-  "JP MORGAN CHASE BANK", "FORDHAM RENAISSANCE ASSOC", "PARCEL B WEST MODERATE INCOME", "CONSOLIDATED EDISON CO OF NY", "NRG BUSINESS MARKETING LLC", "THE BROOKLYN UNION GAS COMPANY", "KEYSPAN GAS EAST CORP", "NATIONAL GRID USA", "EDGEWOOD PARTNERS INSURANCE CENTER", "CMRS/PITNEY BOWES", "PITNEY BOWES", "VERIZON",
-];
+/** Governments, unions and companies whose name has no such ending, or a word that would hide it: whole names, read one by one in the 2023 to 2026
+ * files. Never how a name starts: a person's name could come after it. Add one only after reading it. */
+const KNOWN_ORGANIZATIONS = JSON.parse(readFileSync(new URL("./nycha-organizations.json", import.meta.url), "utf8"));
 /** Signs of a person, or of a payment to more than one payee. */
 const PERSON =
   "[A-Z]/N/G|\\bN/G\\b|INFANT|\\bINF\\b|\\bMINOR\\b|J/W/O|GUARDIAN|BENEFIT OF|ESTATE OF|DECEASED|ADMINISTRAT(OR|RIX)|EXECUT(OR|RIX)|INDIVIDUALLY|C/O|F/?B/?O|A/K/A|ATTORNEY|ATTYS?\\b|\\bESQ|\\b(MR|MRS|MS|MISS|DR)[. ]|" +
@@ -116,16 +107,23 @@ const nameWords = `regexp_replace(regexp_replace(upper("Vendor"), ${q(BUSINESS_W
 /** A word that could be read aloud, so part of a name. */
 const WORD = "\\b([A-Z]+[AEIOUY]|[A-Z]*[AEIOUY][A-Z]+)\\b";
 const businessOnly = `(regexp_matches(upper("Vendor"), ${q("[0-9]|" + BUSINESS_WORD)}) and (regexp_matches("Vendor", '^ *[0-9]') or not regexp_matches(${nameWords}, ${q(`${WORD}.*${WORD}`)})))`;
-/** Words of a listed organization's own name that would read as a second payee or a person in any other. */
-const OWN_WORDS = "(\\bAND\\b|&) *(TUNNELS|COMMUNITY|DISABILITY|WELFARE|EMERGENCY|FINANCE|SECURITY|MENTAL|DEVELOPMENT|RECREATION|CONSUMER|PIPEFITTERS|ALLIED|GLAZIER)\\b|\\bTRUST FUND\\b|\\bSYSTEMS TRUST\\b|\\b(D/B/A|DBA) NATIONAL GRID\\b";
 const vendor = `upper("Vendor")`;
 const nychaNamed =
   `"Spending Category" = 'Contracts' or "Vendor" in ('N/A', 'N/A(Privacy/Security)') ` +
-  `or (${KNOWN_ORGANIZATIONS.map((n) => `starts_with(${vendor}, ${q(n)})`).join(" or ")}) and not regexp_matches(regexp_replace(${vendor}, ${q(OWN_WORDS)}, ' ', 'g'), ${q(`${PERSON}|SHERIFF|\\bAND\\b|&`)}) ` +
+  `or trim(${vendor}) in (${KNOWN_ORGANIZATIONS.map(q).join(", ")}) ` +
   // Of the payments that go to people, only a public body's own.
   `and (not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}) or regexp_matches(${vendor}, '^(NEW YORK CITY|NYC|NEW YORK STATE|NYS|BRIDGES AND TUNNELS)( |$)')) ` +
   `or not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}) and regexp_matches(${vendor}, ${q(ORGANIZATION_ENDING)}) and not regexp_matches(${vendor}, ${q(PERSON)}) ` +
   `and ("Spending Category" <> 'Section 8' and "Section 8" <> 'Y' or ${businessOnly})`;
+/** For a NYCHA line: whether its order's lines add up to the order's own amount, give or take a dollar of rounding.
+ * Some orders have one line two times, each with the whole amount, so a sum of their lines is too high. An order is a
+ * release, or a purchase order. A blank counts as 0. */
+const linesAddUp = (amount) => {
+  const order = `(partition by "Contract ID", ${text("Release Number")})`;
+  const [line, release, contract] = [amount, `Release ${amount}`, `Contract ${amount}`].map((c, i) => money(i ? c : `Line ${c}`));
+  return `case when "Record Type" = 'Line' then abs(coalesce(sum(case when "Record Type" = 'Line' then ${line} end) over ${order}, 0) - ` +
+    `coalesce(max(case when "Record Type" = 'Release' then ${release} when "Record Type" = 'Agreement' and "Purchase Order Type" = 'PURCHASE ORDER' then ${contract} end) over ${order}, 0)) <= 1 end`;
+};
 /** A voided check is in the file as its own lines and again as VOIDED ones, sometimes in another category. */
 const NYCHA_VOID = `"Check Status" = 'VOIDED' or (coalesce("Document ID", '') not in ('', '-', 'N/A') and bool_or("Check Status" = 'VOIDED') over (partition by "Document ID"))`;
 
@@ -333,6 +331,8 @@ export const TABLES = {
       funding_source: text("Funding Source"),
       program: text("Program"),
       project: text("Project"),
+      amount_adds_up: linesAddUp("Current Amount"),
+      invoiced_adds_up: linesAddUp("Invoiced Amount"),
       // One purchase order is in the download twice, word for word.
       is_repeat: `"Record Type" = 'Agreement' and row_number() over (partition by "Contract ID", "Record Type") > 1`,
     },
