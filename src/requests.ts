@@ -326,10 +326,14 @@ export function privateNychaVendor(vendor: unknown): boolean {
   const v = String(vendor ?? "").toUpperCase().replace(/[ _]+/g, " ").trim();
   return !ORGANIZATIONS_LIKE_IT.includes(v) && (LEGAL_RE.test(v) || (OR_RE.test(v) && !ENDING_RE.test(v)));
 }
+/** The name of a borough office's manager, in brackets after the office: the same as in scripts/local-data/tables.mjs. */
+export const CENTER_MANAGER = "^((?:BRONX|BROOKLYN|MANHATTAN|QUEENS|STATEN ISLAND)(?: (?:NORTH|SOUTH|EAST|WEST))?) *[(][^0-9()]*[)]?";
+const CENTER_RE = new RegExp(CENTER_MANAGER, "i");
 /** NYCHA's notes on purchase orders can name a tenant. The copy's file leaves them out, and the email addresses, phone
  * numbers and people in the titles of agreements (nychaPurpose in scripts/local-data/tables.mjs): the same rule here. */
 export function withoutPrivateNotes(record: Record<string, unknown>): Record<string, unknown> {
   if (record.contract_type) record = { ...record, contract_type: String(record.contract_type).replace(/[ ?]*created at the request of .*$/i, "") };
+  if (record.responsibility_center) record = { ...record, responsibility_center: String(record.responsibility_center).replace(CENTER_RE, "$1") };
   // The title can have the name too.
   if (privateNychaVendor(record.vendor)) return { ...record, vendor: NAME_LEFT_OUT, purpose: "" };
   if (!record.purpose) return record;
@@ -343,7 +347,7 @@ export function withoutPrivateNotes(record: Record<string, unknown>): Record<str
       : "",
   };
 }
-export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too. A vendor that is a child, a guardian, an estate or a joint payee is left out; every other vendor is named here as Checkbook NYC publishes it, also people whose name BetaNYC's own copy leaves out.";
+export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too, and the names of borough managers in responsibility centers. A vendor that is a child, a guardian, an estate or a joint payee is left out; every other vendor is named here as Checkbook NYC publishes it, also people whose name BetaNYC's own copy leaves out.";
 
 /** Response columns for a NYCHA contracts search, given the criteria it sends. */
 export function nychaContractsColumns(criteria: Criteria[]): string[] {

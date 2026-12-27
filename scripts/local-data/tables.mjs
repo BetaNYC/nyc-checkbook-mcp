@@ -23,6 +23,12 @@ export const PATTERNS = {
 
 /** Blank and "-" both mean the download has no value. */
 const text = (c) => `nullif(nullif("${c}", ''), '-')`;
+/** NYCHA's borough offices have their manager's name in brackets: "QUEENS EAST (PAT ROE)" is QUEENS EAST here. src/requests.ts has the same for live
+ * answers; a test compares them. */
+export const CENTER_MANAGER = "^((?:BRONX|BROOKLYN|MANHATTAN|QUEENS|STATEN ISLAND)(?: (?:NORTH|SOUTH|EAST|WEST))?) *[(][^0-9()]*[)]?";
+const center = `regexp_replace(${text("Responsibility Center")}, ${"'(?i)" + CENTER_MANAGER + "'"}, '\\1')`;
+/** Another way than the one that took the names out: a borough and brackets, but the councils of tenant presidents. */
+const CENTER_RULE = { "the name of a borough office's manager got through": "regexp_matches(responsibility_center, '(?i)^(BRONX|BROOKLYN|MANHATTAN|QUEENS|STATEN)[A-Z /]*[(]') and not contains(upper(responsibility_center), 'COUNCIL OF PRESIDENTS')" };
 const day = (c) => `${text(c)}::date`;
 const usDay = (c) => `strptime(${text(c)}, '%m/%d/%Y')::date`;
 const money = (c) => `${text(c)}::decimal(18,2)`;
@@ -425,7 +431,7 @@ export const TABLES = {
       start_date: usDay("Start Date"),
       end_date: usDay("End Date"),
       approved_date: usDay("Approved Date"),
-      responsibility_center: text("Responsibility Center"),
+      responsibility_center: center,
       location: text("Location"),
       contract_type: nychaType("Contract Type"),
       award_method: text("Award Method"),
@@ -446,6 +452,7 @@ export const TABLES = {
     repeats: [{ where: `"Record Type" = 'Agreement'`, by: ["Contract ID"], mayDiffer: [] }],
     unique: [{ where: `"Record Type" = 'Release'`, by: ["Contract ID", "Release Number"] }],
     rules: {
+      ...CENTER_RULE,
       "a vendor whose name is left out, or a child, a guardian, an estate or a joint payee, got through": `vendor is not null and (name_left_out or ${shapeOnContract("vendor")})`,
       "no note of a purchase order, email address or phone number got through": "purpose is not null and (purchase_order_type = 'PURCHASE ORDER' or contains(purpose, '@') and regexp_matches(purpose, '@[A-Za-z]+[.]') or regexp_matches(purpose, '(^|[^0-9])[0-9]{3}[^0-9A-Za-z]{1,3}[0-9]{3}[^0-9A-Za-z]?[0-9]{4}([^0-9]|$)'))",
       // Another way than the one that took the names out.
@@ -495,7 +502,7 @@ export const TABLES = {
       expense_category: text("Expense Category"),
       expense_category_code: text("Expense Category Code"),
       funding_source: text("Funding Source"),
-      responsibility_center: text("Responsibility Center"),
+      responsibility_center: center,
       program: text("Program"),
       project: text("Project"),
       adopted: money("Adopted"),
@@ -507,6 +514,7 @@ export const TABLES = {
     },
     money: ["adopted", "modified", "encumbered", "actual_amount", "committed", "remaining"],
     order: "fiscal_year, responsibility_center, budget_name, expense_category_code",
+    rules: CENTER_RULE,
   },
 
   revenue: {
@@ -545,7 +553,7 @@ export const TABLES = {
       budget_type: text("Budget Type"),
       budget_name: text("Budget Name"),
       funding_source: text("Funding Source"),
-      responsibility_center: text("Responsibility Center"),
+      responsibility_center: center,
       program: text("Program"),
       project: text("Project"),
       closing_classification: text("Closing Classification Name"),
@@ -556,6 +564,7 @@ export const TABLES = {
     },
     money: ["adopted", "modified", "recognized", "remaining"],
     order: "budget_fiscal_year, revenue_category, revenue_class, responsibility_center",
+    rules: CENTER_RULE,
   },
 
   "spending-nycedc": {
@@ -608,7 +617,7 @@ export const TABLES = {
       release_number: text("Release Number"),
       industry: `trim(${text("Industry")})`,
       funding_source: text("Funding Source"),
-      responsibility_center: text("Responsibility Center"),
+      responsibility_center: center,
       expense_category: text("Expense Category"),
       expense_category_code: text("Expense Category Code"),
       program: text("Program"),
@@ -630,6 +639,7 @@ export const TABLES = {
       "every line but payroll's has its check's number": `"Spending Category" <> 'Payroll' and coalesce("Document ID", '') in ('', '-', 'N/A')`,
     },
     rules: {
+      ...CENTER_RULE,
       // Another way than the one that chose the names.
       "no name of a person got through":
         "payee_name is not null and name_left_out or spending_category = 'Contracts' and " + shapeOnContract("payee_name") + " or " +

@@ -140,7 +140,7 @@ const budget = (o = {}) => ({
   "Accrued Expense": "0.00", Adopted: "100.00", Agency: "Police Department", "Budget Code": "0020", "Budget Name": "PATROL", "Cash Expense": "80.10", Committed: "90.00", Department: "OPERATIONS", Encumbered: "9.90",
   "Expense Category": "OVERTIME", "Expense Category Code": "021", Modified: "120.00", "Post Adjustments": "0.00", "Pre-Encumbered": "0.00", Year: "2025", ...o,
 });
-const nychaBudget = (o = {}) => ({
+export const nychaBudget = (o = {}) => ({
   Year: "2023", Adopted: "50.00", Modified: "50.00", "Budget Type": "O.T.P.S.", "Budget Name": "EQUIPMENT", Encumbered: "1.00", "Actual Amount": "40.00", Committed: "41.00", Remaining: "9.00", "Expense Category Code": "54766",
   "Expense Category": "EQUIP - SAFETY", "Funding Source": "GENERAL FUND [GF01]", "Responsibility Center": "CLINTON", Program: "No Program Assigned", Project: "No Project Assigned", ...o,
 });
@@ -148,7 +148,7 @@ const revenue = (o = {}) => ({
   Adopted: "1000.00", Agency: "Department of Finance", "Budget Fiscal Year": "2024", "Closing Classification Name": "Collected Revenue", "Fiscal Year": "2024", "Fund Class": "General Fund", "Funding Class": "CITY FUNDS",
   Modified: "1100.00", Recognized: "10.00", "Revenue Category": "TAXES", "Revenue Class": "INCOME TAXES", "Revenue Source": "PERSONAL INCOME TAX", ...o,
 });
-const nychaRevenue = (o = {}) => ({
+export const nychaRevenue = (o = {}) => ({
   "Budget Fiscal Year": "2025", Adopted: "70.00", "Revenue Expense Category": "SUBSIDY", Remaining: "5.00", Modified: "70.00", Recognized: "65.00", "Budget Type": "OTHER REVENUES", "Budget Name": "FEDERAL SUBSIDIES",
   "Funding Source": "SECTION 8", "Responsibility Center": "LEASED HOUSING", Program: "P", Project: "No Project Assigned", "Closing Classification Name": "COLLECTED REVENUE", "Revenue Category": "FEDERAL SEC8", "Revenue Class": "Federal Fund Sec 8", ...o,
 });

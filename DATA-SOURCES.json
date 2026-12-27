@@ -224,7 +224,7 @@
           "filtered",
           "counted"
         ],
-        "detail": "BetaNYC joined the yearly files; left out invoice numbers; marked the checks that were voided, which no answer lists or adds up; left out the note on what each purchase was for, because some name a person; and left out payee names that may be a person's, such as a tenant in a savings program, a child in a court settlement, a paid worker or a small landlord. A payee is named only when its name ends the way only an organization's does, or when it is one of the governments, unions and companies BetaNYC read and listed. People paid on a contract under their own name are left out too, such as workers hired by the hour, but also some who run a business. A Section 8 landlord's company is not named when its name could be its owner's: it needs a number or a word such as REALTY, and no more than one other word. Outside a contract, nobody paid from a tenant's savings, a stipend or a settlement is named, but for a public body paid in a settlement. This leaves out some organizations too. The money and the number of lines without a name are kept. No amounts were changed: every check that was not voided equals the sum of its lines. The server adds up each line's own share of its check."
+        "detail": "BetaNYC joined the yearly files; left out invoice numbers; marked the checks that were voided, which no answer lists or adds up; left out the note on what each purchase was for, because some name a person; and left out payee names that may be a person's, such as a tenant in a savings program, a child in a court settlement, a paid worker or a small landlord. A payee is named only when its name ends the way only an organization's does, or when it is one of the governments, unions and companies BetaNYC read and listed. People paid on a contract under their own name are left out too, such as workers hired by the hour, but also some who run a business. A Section 8 landlord's company is not named when its name could be its owner's: it needs a number or a word such as REALTY, and no more than one other word. Outside a contract, nobody paid from a tenant's savings, a stipend or a settlement is named, but for a public body paid in a settlement. This leaves out some organizations too. The money and the number of lines without a name are kept. No amounts were changed: every check that was not voided equals the sum of its lines. The server adds up each line's own share of its check. Two responsibility centers had a borough manager's name after the office: BetaNYC kept the office and left out the name."
       },
       "verify_at": "https://www.checkbooknyc.com/",
       "freshness": {
@@ -582,7 +582,7 @@
           "reshaped",
           "counted"
         ],
-        "detail": "BetaNYC joined the yearly files. No amounts were changed. The server adds up records."
+        "detail": "BetaNYC joined the yearly files. No amounts were changed. The server adds up records. Two responsibility centers had a borough manager's name after the office: BetaNYC kept the office and left out the name."
       },
       "verify_at": "https://www.checkbooknyc.com/",
       "freshness": {
@@ -1034,7 +1034,7 @@
           "filtered",
           "counted"
         ],
-        "detail": "BetaNYC marked what kind of record each row is and put each kind's amounts under one name in the file. One purchase order is in the download twice, and is used once. BetaNYC left out the free-text notes on purchase orders, because some name a tenant or a worker, and email addresses, phone numbers and most names of NYCHA staff in the titles of agreements and in one contract type. It also left out vendor names that may be a person's, by the same rule as in its copy of NYCHA's spending, and a title or description that has such a vendor's own name: a vendor is named only when its name ends the way only an organization's does, or when it is an organization BetaNYC read and listed. People paid on a contract under their own name are left out too, and so are some businesses. The contracts and their money are kept. No amounts were changed. The server counts and adds up records of one kind at a time."
+        "detail": "BetaNYC marked what kind of record each row is and put each kind's amounts under one name in the file. One purchase order is in the download twice, and is used once. BetaNYC left out the free-text notes on purchase orders, because some name a tenant or a worker, and email addresses, phone numbers and most names of NYCHA staff in the titles of agreements and in one contract type. It also left out vendor names that may be a person's, by the same rule as in its copy of NYCHA's spending, and a title or description that has such a vendor's own name: a vendor is named only when its name ends the way only an organization's does, or when it is an organization BetaNYC read and listed. People paid on a contract under their own name are left out too, and so are some businesses. The contracts and their money are kept. No amounts were changed. The server counts and adds up records of one kind at a time. Two responsibility centers had a borough manager's name after the office: BetaNYC kept the office and left out the name."
       },
       "verify_at": "https://www.checkbooknyc.com/",
       "freshness": {

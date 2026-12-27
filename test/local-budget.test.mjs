@@ -2,7 +2,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { newDir, removeDir } from "./helpers/local-data.mjs";
-import { buildBudgets, buildTable, withCopies } from "./helpers/local-tables.mjs";
+import { buildBudgets, buildTable, nycha, nychaBudget, nychaCheck, nychaRevenue, withCopies } from "./helpers/local-tables.mjs";
 
 let dir;
 before(() => buildBudgets((dir = newDir())));
@@ -174,4 +174,37 @@ test("the first question after a start: a short name is still not sent as a code
     assert.match((await ask("search_budget", { department_code: "RENT", fiscal_year: "2010" })).text, /takes department_code only as a code/);
     assert.equal(calls.length, 0);
   });
+});
+
+test("NYCHA: a borough office keeps its place and loses its manager's name, in all four tables and from the API", async () => {
+  const [file, live] = [await import("../scripts/local-data/tables.mjs"), await import("../dist/requests.js")];
+  assert.equal(live.CENTER_MANAGER, file.CENTER_MANAGER);
+  const cases = [["QUEENS EAST (PAT ROE)", "QUEENS EAST"], ["Bronx (Pat Q. Roe-Doe)", "Bronx"], ["STATEN ISLAND(ROE, PAT)", "STATEN ISLAND"], ["BROOKLYN WEST (PAT ROE", "BROOKLYN WEST"],
+    ...["QUEENS EAST CCOP (CITY WIDE COUNCIL OF PRESIDENTS)", "BUSHWICK II (GROUPS A&C)", "BETANCES II (MANAGED BY MITCHEL)", "SOUTH BRONX AREA (SITE 402)", "QUEENS BOROUGH OFFICE", "SAMUEL, FREDERICK (CITY)"].map((c) => [c, c])];
+  const want = cases.map((c) => c[1]).sort();
+  const d = newDir();
+  const rc = (i) => ({ "Responsibility Center": cases[i][0] });
+  try {
+    buildTable(d, "budget-nycha", cases.map((_, i) => nychaBudget(rc(i))));
+    buildTable(d, "revenue-nycha", cases.map((_, i) => nychaRevenue(rc(i))));
+    buildTable(d, "spending-nycha", cases.map((_, i) => nychaCheck({ "Document ID": `C${i}`, "Check Amount": "10.00", ...rc(i) })));
+    buildTable(d, "contracts-nycha", [nycha("Agreement"), nycha("Release"), ...cases.map((_, i) => nycha("Line", { "Line Number": String(i + 1), ...rc(i) }))]);
+    await withCopies(d, async ({ ask }) => {
+      for (const [tool, args] of [["search_budget", {}], ["search_revenue", {}], ["search_spending", {}], ["search_nycha_contracts", { records: "lines" }]]) {
+        const all = tool === "search_nycha_contracts" ? args : { entity: "nycha", ...args };
+        const grouped = await ask(tool === "search_spending" ? "sum_spending" : tool, { ...all, group_by: "responsibility_center" });
+        assert.deepEqual(grouped.json.groups.map((g) => g.responsibility_center).sort(), want, tool);
+        const r = await ask(tool, { ...all, page_size: 50 });
+        assert.equal(r.json.total_records, cases.length, tool);
+        assert.doesNotMatch(r.text + grouped.text, /\broe\b|\bpat\b/i, tool);
+        const search = await ask(tool, { ...all, ...(tool === "search_nycha_contracts" ? { responsibility_center: "roe" } : { keyword: "pat roe" }) });
+        assert.equal(search.json?.total_records ?? 0, 0, tool);
+      }
+    });
+    // A file with such a name is refused, if the rule that takes it out ever misses it.
+    assert.throws(() => buildTable(d, "budget-nycha", [nychaBudget({ "Responsibility Center": "QUEENS OFFICE (PAT ROE)" })]), (e) => /borough office's manager got through/.test(String(e.stderr)));
+  } finally {
+    removeDir(d);
+  }
+  assert.deepEqual(cases.map(([c]) => live.withoutPrivateNotes({ responsibility_center: c }).responsibility_center).sort(), want);
 });
