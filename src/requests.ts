@@ -422,6 +422,7 @@ export const ORGANIZATION_ENDING = "\\b(INC|INCORPORATED|LLC|L[.]L[.]C|L L C|COR
 export const ORGANIZATIONS_LIKE_IT = ["F.N.G. REALTY CORP.", "BISK EDUCATION, INC. F.B.O VILLANOVA UNIVERSITY", "H.V.W INC DBA FLOOR GUARDIAN", "SGK CORP. D/B/A AAA BEST CHAIR OR ATLAS PARTY RENTALS"];
 const [LEGAL_RE, OR_RE, ENDING_RE] = [LEGAL_PERSON, TWO_BY_OR, ORGANIZATION_ENDING].map((r) => new RegExp(r));
 export function privateNychaVendor(vendor: unknown): boolean {
+  if (vendor && typeof vendor === "object") return true; // not a plain text: no rule here can read it
   const v = String(vendor ?? "").toUpperCase().replace(/[ _]+/g, " ").trim();
   return !ORGANIZATIONS_LIKE_IT.includes(v) && (LEGAL_RE.test(v) || (OR_RE.test(v) && !ENDING_RE.test(v)));
 }
@@ -431,6 +432,9 @@ const CENTER_RE = new RegExp(CENTER_MANAGER, "i");
 /** NYCHA's notes on purchase orders can name a tenant. The copy's file leaves them out, and the email addresses, phone
  * numbers and people in the titles of agreements (nychaPurpose in scripts/local-data/tables.mjs): the same rule here. */
 export function withoutPrivateNotes(record: Record<string, unknown>): Record<string, unknown> {
+  // A field that came as more than a plain text (XML with attributes) cannot be read by these rules, so it is left out.
+  if (record.vendor && typeof record.vendor === "object") record = { ...record, vendor: NAME_LEFT_OUT, purpose: "", item_description: "" };
+  record = Object.fromEntries(Object.entries(record).map(([k, v]) => [k, v && typeof v === "object" ? "" : v]));
   if (record.contract_type) record = { ...record, contract_type: String(record.contract_type).replace(/[ ?]*created at the request of .*$/i, "") };
   if (record.responsibility_center) record = { ...record, responsibility_center: String(record.responsibility_center).replace(CENTER_RE, "$1") };
   // The title and the item can have the name too.
@@ -454,7 +458,7 @@ export function onlyInWhatIsLeftOut(record: Record<string, unknown>, words: stri
   const shown = plain(withoutPrivateNotes(record).purpose);
   return (!shown || shown !== plain(record.purpose)) && !shown.split(/\[(?:name|email|phone) left out\]/).some((part) => part.includes(plain(words)));
 }
-export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too, and the names of borough managers in responsibility centers. A vendor that is a child, a guardian, an estate or a joint payee is left out, and no search by name or title finds one, so no match does not mean that there is none; a search by title does not find purchase orders, or words that were left out, and looks at the first 60,000 matches only, so add a contract_id or a vendor_name to very common words; every other vendor is named here as Checkbook NYC publishes it, also people whose name BetaNYC's own copy leaves out.";
+export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too, and the names of borough managers in responsibility centers. A vendor that is a child, a guardian, an estate or a joint payee is left out, and no search by name or title finds one, so no match does not mean that there is none; a search by title does not find purchase orders, or words that were left out, and looks no further when the first 60,000 matches have none to list, so add a contract_id or a vendor_name to very common words; every other vendor is named here as Checkbook NYC publishes it, also people whose name BetaNYC's own copy leaves out.";
 
 /** Response columns for a NYCHA contracts search, given the criteria it sends. */
 export function nychaContractsColumns(criteria: Criteria[]): string[] {

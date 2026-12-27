@@ -784,10 +784,16 @@ test("a NYCHA vendor's name that is left out of its spending is not in its contr
       // One name in very many lines: the same answer too, and every answer says how far a search looks.
       const over = await lines(60001, 5, "roe");
       assert.deepEqual([same(over), over.calls], [none, 4]);
-      assert.match(over.text, /looks at the first 60,000 matches only/);
+      assert.match(over.text, /looks no further when the first 60,000 matches have none to list/);
       // A record that came without its title, in a search by title.
       globalThis.fetch = async () => new Response(`<response><status><result>success</result></status><result_records><record_count>1</record_count><t><transaction><purchase_order_type>PURCHASE ORDER</purchase_order_type><vendor>ACME INC</vendor></transaction></t></result_records></response>`, { status: 200 });
       assert.deepEqual(same(await ask("search_nycha_contracts", { purpose: "move", live: true, page_size: 1 })), none);
+      // Nor one whose title or vendor came as more than a plain text.
+      for (const [field, xml, words] of [["purpose", '<purpose xml:lang="en">MOVE site.xyz@example.com</purpose><vendor>ACME INC</vendor>', "site.xyz"], ["purpose", '<purpose xsi:nil="true"/><vendor>ACME INC</vendor>', "move"], ["vendor_name", `<purpose>MOVE</purpose><vendor xml:lang="en">${never[0]}</vendor>`, never[0]]]) {
+        globalThis.fetch = async () => new Response(`<response><status><result>success</result></status><result_records><record_count>1</record_count><t><transaction><purchase_order_type>BLANKET AGREEMENT</purchase_order_type>${xml}</transaction></t></result_records></response>`, { status: 200 });
+        assert.deepEqual(same(await ask("search_nycha_contracts", { [field]: words, live: true, page_size: 1 })), none);
+        assert.doesNotMatch((await ask("search_nycha_contracts", { contract_id: "BA1", live: true })).text, /object Object|site[.]xyz|ROE|#text/);
+      }
       // A reply without all its records says no number, which could be the number of those left out.
       for (const [count, sent] of [[1, 0], [2, 1], [1203, 0], [1203, 7]]) {
         globalThis.fetch = async () => new Response(`<response><status><result>success</result></status><result_records><record_count>${count}</record_count>${sent ? `<t>${row(never[0]).repeat(sent)}</t>` : ""}</result_records></response>`, { status: 200 });
