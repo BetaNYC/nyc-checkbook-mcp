@@ -35,7 +35,8 @@ export const SPENDING_TABLE: LocalTableSpec = {
     { sql: "select distinct agency_code c from t where agency_code is not null" },
     { sql: "select distinct mwbe_category_code c from t where mwbe_category_code is not null" },
     { sql: "select distinct expense_category_code c from t where expense_category_code is not null" },
-    { sql: "select fiscal_year c, count(*) n from t group by 1" },
+    { sql: "select fiscal_year c, count(*) n from t group by 1 order by 1" },
+    { sql: "select strftime(issue_date, '%Y-%m') c, count(*) n, max(issue_date)::varchar d from t group by 1 order by 1" },
   ],
 };
 
@@ -91,68 +92,104 @@ function amount(s: string): string {
   return s;
 }
 
-/** What the copy has. A code or year it lacks goes to the live API, never to "no records". */
+/** What the copy has. A code or time it lacks goes to the live API, never to "no records". */
 export interface Known {
   agency: ReadonlySet<string>;
   mwbe: ReadonlySet<string>;
   expense: ReadonlySet<string>;
-  /** Every fiscal year with a record, and how many records. */
-  years: ReadonlyMap<number, number>;
+  /** The fiscal years the copy covers, in order, and the years of the few stray records. */
+  years: number[];
+  strayYears: number[];
+  /** The months (YYYY-MM) of issue the copy covers, in order. */
+  months: string[];
+  /** The last day of issue in those months. It can be after dataDate: some checks are dated ahead. */
+  lastDay: string;
   dataDate: string;
 }
+/** A mistyped year is a record or two; a real year or month has far more than a thousandth of the
+ * largest one's records, or is `now`, the one the download fell in, which can have just begun. */
+function real(rows: readonly LocalRow[], now: string): LocalRow[] {
+  const most = Math.max(...rows.map((r) => Number(r.n)));
+  return rows.filter((r) => Number(r.n) >= most / 1000 || String(r.c) === now);
+}
 export function knownIn(table: LocalTable): Known {
-  const [agency, mwbe, expense, years] = table.facts;
+  const [agency, mwbe, expense, years, months] = table.facts;
   const set = (rows: LocalRow[]) => new Set(rows.map((r) => String(r.c)));
-  return { agency: set(agency), mwbe: set(mwbe), expense: set(expense), years: new Map(years.map((r) => [Number(r.c), Number(r.n)])), dataDate: table.dataDate };
+  const covered = real(years, String(fiscalYearOf(table.dataDate))).map((r) => Number(r.c));
+  const realMonths = real(months, table.dataDate.slice(0, 7));
+  return {
+    agency: set(agency),
+    mwbe: set(mwbe),
+    expense: set(expense),
+    years: covered,
+    strayYears: years.map((r) => Number(r.c)).filter((y) => !covered.includes(y)),
+    months: realMonths.map((r) => String(r.c)),
+    lastDay: String(realMonths.at(-1)?.d),
+    dataDate: table.dataDate,
+  };
 }
 
-/** The City's fiscal year of a day: July 2024 is in fiscal year 2025. */
+/** The City's fiscal year of a day or month: July 2024 is in fiscal year 2025. */
 const fiscalYearOf = (day: string) => Number(day.slice(0, 4)) + (Number(day.slice(5, 7)) >= 7 ? 1 : 0);
-const OTHER_YEAR = "Ask about a year the copy has, or use search_spending to list the checks.";
+const monthName = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+const OTHER_TIME = "Ask about a time the copy covers, or use search_spending to list the checks.";
 
-/** The fiscal years the copy covers, in words, and the few stray ones (a mistyped year is a record
- * or two; a real one is millions). */
-export function yearsIn(table: LocalTable): { text: string; first: number; unfinished?: number; stray: number[] } {
-  const { years } = knownIn(table);
-  const most = Math.max(...years.values());
-  const all = [...years.keys()].sort((x, y) => x - y);
-  const real = all.filter((y) => years.get(y)! >= most / 1000);
+/** What the copy covers, in words: "fiscal years 2010 to 2027, with checks dated January 2010 to December 2026". */
+function covers({ years, months }: Known): string {
   const runs: [number, number][] = [];
-  for (const y of real) {
+  for (const y of years) {
     const last = runs.at(-1);
     if (last && y === last[1] + 1) last[1] = y;
     else runs.push([y, y]);
   }
-  const text = `fiscal year${real.length > 1 ? "s" : ""} ${runs.map(([x, y]) => (x === y ? `${x}` : `${x} to ${y}`)).join(", ")}`;
-  // The year the download fell in: its later checks were not there yet.
-  const now = fiscalYearOf(table.dataDate);
-  return { text, first: real[0], ...(real.includes(now) ? { unfinished: now } : {}), stray: all.filter((y) => !real.includes(y)) };
+  const [first, last] = [monthName(months[0]), monthName(months.at(-1)!)];
+  return `fiscal year${years.length > 1 ? "s" : ""} ${runs.map(([x, y]) => (x === y ? `${x}` : `${x} to ${y}`)).join(", ")}, with checks dated ${first === last ? first : `${first} to ${last}`}`;
 }
 
-/** The where clause for a set of API criteria. Every value is a parameter. */
-export function whereClause(criteria: readonly Criteria[], known: Known): { where: string; values: string[] } {
+/** The same with what is partial or odd, for a sum. */
+export function coverage(table: LocalTable): string {
+  const k = knownIn(table);
+  const now = fiscalYearOf(table.dataDate);
+  const first = k.months[0];
+  return [
+    `This copy has ${covers(k)}.`,
+    // A fiscal year starts in July.
+    first.endsWith("-07") ? "" : `Fiscal year ${fiscalYearOf(first)} is not complete: it starts in ${monthName(first)}.`,
+    k.years.includes(now) ? `Fiscal year ${now} was not over when it was downloaded.` : "",
+    k.strayYears.length ? `A few records carry other years, probably mistyped: ${k.strayYears.join(", ")}.` : "",
+  ].filter(Boolean).join(" ");
+}
+
+/** The where clause for a set of API criteria. Every value is a parameter. A value that is wrong
+ * everywhere is refused before one that only this copy lacks, so it is never sent on. */
+export function whereClause(criteria: readonly Criteria[], known: Known, forSum = false): { where: string; values: string[] } {
   const parts: string[] = [];
   const values: string[] = [];
+  let lacks: NotInCopyError | undefined;
+  const notInCopy = (message: string, advice?: string) => void (lacks ??= new NotInCopyError(message, advice));
   const p = (v: string) => `$${values.push(v)}`;
   for (const c of criteria) {
     const v = c.value ?? "";
     switch (c.name) {
       case "fiscal_year":
         if (!/^\d{4}$/.test(v)) throw new BadFilterError('fiscal_year must be a 4-digit year, for example "2025".');
-        if (!known.years.has(Number(v))) throw new NotInCopyError(`BetaNYC's copy has no checks for fiscal year ${v}`, OTHER_YEAR);
+        if (!known.years.includes(Number(v))) notInCopy(`BetaNYC's copy does not cover fiscal year ${v}`, OTHER_TIME);
         parts.push(`fiscal_year = ${p(v)}::smallint`);
         break;
       case "agency_code":
-        if (!known.agency.has(v)) throw new NotInCopyError(`BetaNYC's copy cannot look up agency code ${v.slice(0, 20)}`, 'Leave agency_code out and use group_by="agency": the agency is listed there by name.');
+        if (!known.agency.has(v)) notInCopy(`BetaNYC's copy cannot look up agency code ${v.slice(0, 20)}`, 'Leave agency_code out and use group_by="agency": the agency is listed there by name.');
         parts.push(`agency_code = ${p(v)}`);
         break;
       case "mwbe_category":
-        if (!known.mwbe.has(v)) throw new NotInCopyError(`BetaNYC's copy cannot look up M/WBE category code ${v.slice(0, 20)}`);
+        if (!known.mwbe.has(v)) notInCopy(`BetaNYC's copy cannot look up M/WBE category code ${v.slice(0, 20)}`, 'Leave mwbe_category out and use group_by="mwbe_category": the categories are listed there by name.');
         parts.push(`mwbe_category_code = ${p(v)}`);
         break;
       case "spending_category": {
         const name = Object.hasOwn(SPENDING_CATEGORY_NAMES, v) ? SPENDING_CATEGORY_NAMES[v] : undefined;
-        if (!name) throw new NotInCopyError(`BetaNYC's copy cannot look up spending category ${v.slice(0, 20)}`);
+        if (!name) {
+          notInCopy(`BetaNYC's copy cannot look up spending category ${v.slice(0, 20)}`);
+          break;
+        }
         parts.push(`spending_category = ${p(name)}`);
         break;
       }
@@ -163,30 +200,33 @@ export function whereClause(criteria: readonly Criteria[], known: Known): { wher
         parts.push(`contract_id = ${p(v)}`);
         break;
       case "expense_category":
-        if (!known.expense.has(v)) throw new NotInCopyError(`BetaNYC's copy has no expense category code ${v.slice(0, 20)}`);
+        if (!known.expense.has(v)) notInCopy(`BetaNYC's copy has no expense category code ${v.slice(0, 20)}`);
         parts.push(`expense_category_code = ${p(v)}`);
         break;
       case "issue_date": {
         const [from, to] = [realDate(c.start ?? ""), realDate(c.end ?? "")];
         if (from > to) throw new BadFilterError("issue_date_from is after issue_date_to. Swap them.");
-        if (from > known.dataDate) throw new NotInCopyError(`BetaNYC's copy ends on ${known.dataDate}`, OTHER_YEAR);
-        if (![...known.years.keys()].some((y) => y >= fiscalYearOf(from) && y <= fiscalYearOf(to))) {
-          throw new NotInCopyError(`BetaNYC's copy has no checks for the fiscal years from ${from} to ${to}`, OTHER_YEAR);
+        if (from > known.lastDay) notInCopy(`BetaNYC's copy has no checks dated after ${known.lastDay}`, OTHER_TIME);
+        // Some checks are dated ahead. The copy can add those up, but the live API's list is fuller.
+        else if (from > known.dataDate && !forSum) notInCopy(`BetaNYC's copy was downloaded on ${known.dataDate}, before those dates`);
+        else if (!known.months.some((m) => m >= from.slice(0, 7) && m <= to.slice(0, 7))) {
+          notInCopy(`BetaNYC's copy does not cover ${from} to ${to}`, OTHER_TIME);
         }
         parts.push(`issue_date between ${p(from)}::date and ${p(to)}::date`);
         break;
       }
       case "check_amount": {
         const [min, max] = [amount(c.start ?? ""), amount(c.end ?? "")];
-        if (Number(min) > Number(max)) throw new BadFilterError("amount_min is more than amount_max. When amount_min is left out, it is 0.");
+        if (Number(min) > Number(max)) throw new BadFilterError("amount_min is more than amount_max. When left out, amount_min is 0 and amount_max is 99,999,999,999.");
         parts.push(`check_amount between ${p(min)}::decimal(18,2) and ${p(max)}::decimal(18,2)`);
         break;
       }
       default:
         // Never drop a filter without saying so (#19).
-        throw new NotInCopyError(`BetaNYC's copy cannot filter by ${c.name}`);
+        notInCopy(`BetaNYC's copy cannot filter by ${c.name}`);
     }
   }
+  if (lacks) throw lacks;
   return { where: parts.length ? parts.join(" and ") : "true", values };
 }
 
@@ -273,7 +313,7 @@ export class LocalSpending {
 
   /** The total of the matching checks, sub-vendor rows left out, and its largest groups. */
   async sum(criteria: readonly Criteria[], groupBy: SumGroup | undefined, limit: number, signal?: AbortSignal): Promise<LocalSum> {
-    const { table, results } = await this.store.ask(SPENDING_TABLE.name, (t) => sumQueries(whereClause(criteria, knownIn(t)), groupBy, limit), signal);
+    const { table, results } = await this.store.ask(SPENDING_TABLE.name, (t) => sumQueries(whereClause(criteria, knownIn(t), true), groupBy, limit), signal);
     const [[t], groups] = results;
     const total = String(t.a);
     const out: LocalSum = { table, total, checks: Number(t.n), subVendor: { amount: String(t.sa), checks: Number(t.sn) } };
@@ -295,8 +335,8 @@ export function copyAgeDays(table: LocalTable, now: Date = new Date()): number {
 export function aboutCopy(table: LocalTable, live: string, now: Date = new Date()): string {
   const days = copyAgeDays(table, now);
   return days > LOCAL_OLD_AFTER_DAYS
-    ? `This copy is old: BetaNYC downloaded it from Checkbook NYC on ${table.dataDate}, ${days} days ago, so newer checks are missing. It has ${yearsIn(table).text}. ${live}`
-    : `From BetaNYC's copy of Checkbook NYC spending, downloaded ${table.dataDate}. It has ${yearsIn(table).text}. Checks added since then are not in it. ${live}`;
+    ? `This copy is old: BetaNYC downloaded it from Checkbook NYC on ${table.dataDate}, ${days} days ago, so newer checks are missing. It has ${covers(knownIn(table))}. ${live}`
+    : `From BetaNYC's copy of Checkbook NYC spending, downloaded ${table.dataDate}. It has ${covers(knownIn(table))}. Checks added since then are not in it. ${live}`;
 }
 
 /** The local spending copy named by CHECKBOOK_LOCAL_DATA_DIR, or undefined when that is not set. */

@@ -1,7 +1,7 @@
 // #32: the local data store: which files it accepts, how it changes files, and its limits. No network.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, copyFileSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LocalStore, LocalStoreError, parseCurrent } from "../dist/local-store.js";
 import { SPENDING_TABLE } from "../dist/local-spending.js";
@@ -331,4 +331,44 @@ test("the build repairs a damaged file of the same name before it points at it",
     build(dir, { rows: [row()], date: "2026-12-25" });
     assert.deepEqual(build(dir), first);
     assert.equal(await count(store, await store.table("spending")), ROWS.length);
+  }));
+
+test("second review of #75: a data folder that is a link stays the folder it was at the start, for the check and the read", async () => {
+  const [a, b, holder] = [newDir(), newDir(), newDir()];
+  const link = join(holder, "data");
+  build(a);
+  symlinkSync(a, link);
+  const store = new LocalStore(link, [SPENDING_TABLE], { log: () => {} });
+  try {
+    const t = await store.table("spending");
+    build(b, { rows: [row({ "Check Amount": "550.00" })] });
+    unlinkSync(link);
+    symlinkSync(b, link);
+    assert.equal(await count(store, t), ROWS.length);
+    store.slots.get("spending").checkedAt = undefined;
+    await store.table("spending");
+    await store.slots.get("spending").checking;
+    assert.equal(await count(store, store.peek("spending")), ROWS.length);
+  } finally {
+    await store.close();
+    [a, b, holder].forEach(removeDir);
+  }
+});
+
+test("second review of #75: a file that was only touched is checked again and answers the same question", () =>
+  withStore({}, async ({ store, dir }) => {
+    const t = await store.table("spending");
+    chmodSync(join(dir, "spending", t.file), 0o444);
+    const { results } = await store.ask("spending", () => [{ sql: "select count(*) n from t" }]);
+    assert.equal(Number(results[0][0].n), ROWS.length);
+  }));
+
+test("Neon's review of #75: an error of the engine's own never shows a file path in the answer", () =>
+  withStore({}, async ({ store, dir, log }) => {
+    const t = await store.table("spending");
+    await assert.rejects(store.read(t, [{ sql: `select "${dir}/x.parquet" from t` }]), (e) => {
+      assert.doesNotMatch(e.message, /parquet|ck-local/);
+      return true;
+    });
+    assert.match(log.at(-1), /a question failed: Binder Error/);
   }));

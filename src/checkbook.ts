@@ -401,6 +401,9 @@ export interface RetryDeps {
   /** NOT a test seam: which upstream path this is. When set, a 2xx or 3xx reply's body is read
    * (from a copy) before the turn ends, and the bot-challenge page locks the process (#51). */
   botCheckOn: UpstreamPath;
+  /** NOT a test seam: the app canceled the question. Nothing more is sent for it; a request
+   * already sent is still read, so a refusal locks the process as always. */
+  canceled: AbortSignal;
 }
 
 function defaultSleep(ms: number): Promise<void> {
@@ -517,6 +520,7 @@ export async function fetchWithRetry(
     let pastDeadline = false;
     try {
       if (lock) throw lockedError(); // an injected pacer does not check the lock
+      deps.canceled?.throwIfAborted();
       // An attempt that waited in the queue past the call's budget is not sent (#51; bench
       // 2026-12-23: the first attempt too, since the caller has likely given up by then).
       const left = policy.deadlineMs - (now() - start);
@@ -771,7 +775,7 @@ function networkError(err: unknown): CheckbookApiError {
  * `{ total_records: 0, records: [] }`; only errors throw, so "no matches" and
  * "unreachable" are no longer conflated.
  */
-export async function callCheckbookApi(req: ApiRequest): Promise<ApiSuccess> {
+export async function callCheckbookApi(req: ApiRequest, canceled?: AbortSignal): Promise<ApiSuccess> {
   const body = buildRequestXml(req);
 
   let response: Response;
@@ -780,7 +784,7 @@ export async function callCheckbookApi(req: ApiRequest): Promise<ApiSuccess> {
       method: "POST",
       headers: { "Content-Type": "application/xml", "User-Agent": USER_AGENT },
       body,
-    }, DEFAULT_RETRY_POLICY, { botCheckOn: "api" });
+    }, DEFAULT_RETRY_POLICY, { botCheckOn: "api", canceled });
   } catch (err) {
     if (err instanceof CheckbookApiError) throw err; // locked (#51) or out of time (timeoutError)
     throw networkError(err);

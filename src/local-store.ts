@@ -157,6 +157,7 @@ export class LocalStore {
   private readonly waiting: { start: () => void }[] = [];
   /** The identity of each checked file, as it was when it was hashed. */
   private readonly checked = new WeakMap<LocalTable, string>();
+  private realDir?: string;
 
   constructor(
     private readonly dir: string,
@@ -210,7 +211,14 @@ export class LocalStore {
     const from = performance.now();
     const table = await this.table(name, signal);
     const queries = make(table);
-    return { table, results: await this.read(table, queries, signal, performance.now() - from) };
+    try {
+      return { table, results: await this.read(table, queries, signal, performance.now() - from) };
+    } catch (e) {
+      if (!(e instanceof LocalStoreError) || e.problem !== "unavailable") throw e;
+      // The file was touched or replaced: check what is there now, and ask once more.
+      const again = await this.table(name, signal);
+      return { table: again, results: await this.read(again, make(again), signal, performance.now() - from) };
+    }
   }
 
   /** Runs the queries one after another on one file of the table, as one question in the line. */
@@ -243,12 +251,18 @@ export class LocalStore {
     return slot;
   }
 
+  /** The data folder's real path, found once. Everything, the engine too, reads by this path: if
+   * the setting is a link and the link moves, this server stays with the folder it started with. */
+  private async root(): Promise<string> {
+    return (this.realDir ??= await realpath(this.dir));
+  }
+
   // ─── Checking a file ───────────────────────────────────────────────────────
 
   private async check(slot: Slot): Promise<void> {
     const name = slot.spec.name;
     try {
-      const next = parseCurrent(await readFile(join(this.dir, name, "current.json"), "utf8"), name);
+      const next = parseCurrent(await readFile(join(await this.root(), name, "current.json"), "utf8"), name);
       const now = slot.table;
       // The file name holds the date and the hash.
       const same = now && next.file === now.file && next.sha256 === now.sha256 && next.rows === now.rows && next.downloads === now.downloads;
@@ -272,7 +286,7 @@ export class LocalStore {
   /** The whole file by its hash, then its row count and columns as the engine reads them. */
   private async verify(spec: LocalTableSpec, table: LocalTable): Promise<LocalTable> {
     const hash = createHash("sha256");
-    const file = await open(join(this.dir, table.name, table.file));
+    const file = await open(join(await this.root(), table.name, table.file));
     let id: string;
     try {
       id = identity(await file.stat({ bigint: true }));
@@ -305,7 +319,7 @@ export class LocalStore {
   private start(): Promise<{ db: DuckDBInstance; dir: string }> {
     this.engine ??= (async () => {
       const { DuckDBInstance } = await import("@duckdb/node-api");
-      const dir = await realpath(this.dir);
+      const dir = await this.root();
       const db = await DuckDBInstance.create(":memory:", {
         memory_limit: this.limits.memory,
         threads: String(this.limits.threads),
@@ -334,13 +348,14 @@ export class LocalStore {
     // The engine opens the file by its name, so make sure, before and after, that the name still
     // means the file that was checked.
     const sameFile = async () => {
-      const id = await stat(join(this.dir, table.name, table.file), { bigint: true }).then(identity, () => undefined);
+      const id = await stat(join(await this.root(), table.name, table.file), { bigint: true }).then(identity, () => undefined);
       if (id === undefined || id !== this.checked.get(table)) {
         const cause = new Error(id === undefined ? "the file is gone" : "the file changed after it was checked");
         throw new LocalStoreError("unavailable", "the copy could not be read", { cause });
       }
     };
     try {
+      run.check();
       await sameFile();
       const { db, dir } = await this.start();
       c = await db.connect();
@@ -366,7 +381,9 @@ export class LocalStore {
       if (/^(IO|Invalid Input|Invalid|HTTP|Permission|Serialization) Error|snappy|zstd|No files found|Cannot find (package|module)/i.test(firstLine(e))) {
         throw new LocalStoreError("unavailable", "the copy could not be read", { cause: e });
       }
-      throw e; // a bug in this server
+      // A bug in this server. The engine's words can hold a file path, so they go to stderr only.
+      this.log(`Local ${table.name} data: a question failed: ${firstLine(e)}`);
+      throw new Error(`the question to BetaNYC's ${table.name} copy failed`, { cause: e });
     } finally {
       run.onStop(undefined);
       c?.closeSync();
@@ -408,6 +425,7 @@ export class LocalStore {
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
+      run.onStop(undefined);
       const next = this.waiting.shift();
       if (next) next.start();
       else this.running--;

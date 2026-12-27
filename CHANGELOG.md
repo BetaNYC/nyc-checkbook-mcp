@@ -22,7 +22,8 @@ Moves to BetaNYC's shared module 1.6.0.
   take `live=true` for the live API; `sum_spending` adds up checks, sub-vendor records left out. A
   missing or damaged file, or a code the copy lacks, sends the search to the live API, and the
   answer says so. A new file is checked and taken without a restart. Without the setting, the
-  tools, their parameters and the requests are as before.
+  Checkbook tools, their parameters and the requests are as before; `about_data` lists the copy as
+  not available on this server.
 - `src/local-store.ts`, which opens a table by name and knows nothing about spending, so other
   tables can follow. DuckDB (`@duckdb/node-api`) is an optional peer dependency, not installed
   by default.

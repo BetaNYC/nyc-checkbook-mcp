@@ -32,7 +32,7 @@ import {
   localSpendingFromEnv,
   NotInCopyError,
   SUM_GROUPS,
-  yearsIn,
+  coverage,
   type LocalSpending,
   type SumGroup,
 } from "./local-spending.js";
@@ -254,7 +254,8 @@ export async function runSearch(
   criteria: Criteria[],
   page: number,
   page_size: number,
-  extra?: Record<string, unknown>
+  extra?: Record<string, unknown>,
+  canceled?: AbortSignal
 ): Promise<CallToolResult> {
   // The API accepts up to 20,000 records per call (confirmed by the
   // Comptroller's office, 2026-07-28). We previously clamped to 1,000, which
@@ -267,7 +268,7 @@ export async function runSearch(
     max_records: pageSize,
     criteria,
     response_columns: columns,
-  });
+  }, canceled);
 
   // No `error` field here: callCheckbookApi THROWS on any upstream failure
   // (issue #21), which guard() turns into an isError result. So total_records is
@@ -326,7 +327,7 @@ async function spendingPage(
 ): Promise<CallToolResult> {
   const { page, page_size } = input;
   const live = (note?: Record<string, unknown>) =>
-    runSearch(tool, "Spending", DEFAULT_COLUMNS["Spending"], criteria, page, page_size, { ...extra, ...note });
+    runSearch(tool, "Spending", DEFAULT_COLUMNS["Spending"], criteria, page, page_size, { ...extra, ...note }, local && signal);
   if (!local || input.live) return live();
   let found;
   try {
@@ -386,7 +387,6 @@ async function spendingSum(
     throw err;
   }
   const { table, groups } = sum;
-  const years = yearsIn(table);
   const n = (x: number) => x.toLocaleString("en-US");
   const hidden = groups ? groups.total - groups.rows.length : 0;
   return textResult(
@@ -400,11 +400,7 @@ async function spendingSum(
         amount: sum.subVendor.amount,
         why: "Their money is already in the checks to the prime vendor. Those checks can be outside this filter.",
       },
-      coverage:
-        `This copy has ${years.text}, up to ${table.dataDate}.` +
-        (years.first === 2010 ? " Fiscal year 2010 is only its second half." : "") +
-        (years.unfinished ? ` Fiscal year ${years.unfinished} was not over when it was downloaded.` : "") +
-        (years.stray.length ? ` A few records carry other years, probably mistyped: ${years.stray.join(", ")}.` : ""),
+      coverage: coverage(table),
       ...(groups && groupBy
         ? {
             group_by: groupBy,
@@ -493,6 +489,11 @@ const spendingFilters = {
       "cc Capital Contracts, c Contracts, p Payroll, o Others, ta Trust & Agency; omit for all"
     ),
   mwbe_category: z.string().optional().describe("M/WBE category code"),
+};
+/** The same where there is a copy, whose totals make this matter more. */
+const copyFilters = {
+  ...spendingFilters,
+  amount_max: z.number().optional().describe("Maximum check amount. Without amount_min, the range starts at 0: negative checks (corrections) are left out"),
 };
 type SpendingFilters = { [K in keyof typeof spendingFilters]?: z.infer<(typeof spendingFilters)[K]> };
 
@@ -1258,7 +1259,7 @@ function registerCheckbookTools(server: McpServer, local: LocalSpending | undefi
         "Either fiscal_year or issue_date_from is required." +
         (local ? ` ${COPY_TIP} For totals, use sum_spending.` : ""),
       inputSchema: strictSchema({
-        ...spendingFilters,
+        ...(local ? copyFilters : spendingFilters),
         page: pageSchema,
         page_size: pageSizeSchema,
         ...liveShape,
@@ -1411,7 +1412,8 @@ function registerCheckbookTools(server: McpServer, local: LocalSpending | undefi
       annotations: readOnlyAnnotations(true, "Agency spending for a year"),
       description:
         "Get all spending for a specific NYC agency in a fiscal year. " +
-        "A convenience wrapper around search_spending for agency-level financial overview.",
+        "A convenience wrapper around search_spending for agency-level financial overview." +
+        (local ? ` ${COPY_TIP}` : ""),
       inputSchema: strictSchema({
         agency_code: z
           .string()
@@ -1450,7 +1452,7 @@ function registerCheckbookTools(server: McpServer, local: LocalSpending | undefi
           "the totals by year, month, agency, payee, contract or category. Sub-vendor records are left out, so no money is counted twice. " +
           "Use this for any 'how much' or 'who got the most' question. From BetaNYC's copy of Checkbook NYC; each answer gives its date.",
         inputSchema: strictSchema({
-          ...spendingFilters,
+          ...copyFilters,
           group_by: z.enum(Object.keys(SUM_GROUPS) as [SumGroup, ...SumGroup[]]).optional().describe("Break the total down by this"),
           limit: z.number().int().min(1).max(SUM_LIMIT_MAX).optional().default(25).describe(`Groups to list (default: 25, max: ${SUM_LIMIT_MAX})`),
         }),

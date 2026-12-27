@@ -32,7 +32,7 @@ function fail(msg) {
 if (!o.input || !o.out || !o["data-date"] || !o.downloads) fail("--input, --out, --data-date and --downloads are needed");
 if (!/^[1-9]\d?$/.test(o.downloads)) fail("--downloads must be a number, 1 or more");
 const date = o["data-date"];
-if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) fail("--data-date must be a real date, YYYY-MM-DD");
+if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || new Date(`${date}T00:00:00Z`).toJSON()?.slice(0, 10) !== date) fail("--data-date must be a real date, YYYY-MM-DD");
 if (Date.parse(date) > Date.now() + 86_400_000) fail("--data-date is in the future");
 
 const q = (s) => `'${s.replaceAll("'", "''")}'`;

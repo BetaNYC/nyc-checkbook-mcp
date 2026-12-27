@@ -166,12 +166,13 @@ Search NYC spending records (checks issued to vendors).
 | `issue_date_from` | string | no* | — | YYYY-MM-DD |
 | `issue_date_to` | string | no | — | YYYY-MM-DD |
 | `amount_min` | number | no | — | Minimum check amount |
-| `amount_max` | number | no | — | Maximum check amount |
+| `amount_max` | number | no | — | Maximum check amount. Without `amount_min` the range starts at 0, so negative checks (corrections) are left out |
 | `expense_category` | string | no | — | Expense category code |
 | `spending_category` | string | no | — | `"cc"` Capital Contracts, `"c"` Contracts, `"p"` Payroll, `"o"` Others, `"ta"` Trust & Agency. Omit for total spending. Any other value is refused. |
 | `mwbe_category` | string | no | — | M/WBE category code |
 | `page` | number | no | `1` | Pagination |
-| `page_size` | number | no | `50` | Results per page (max 20000) |
+| `page_size` | number | no | `50` | Results per page (max 20000; 1000 from [BetaNYC's copy](#betanycs-copy-of-the-spending-data)) |
+| `live` | boolean | no | — | Only on a server with BetaNYC's copy: `true` asks the live API |
 
 *Either `fiscal_year` or `issue_date_from` is required (enforced).
 
@@ -434,7 +435,7 @@ The list is public: [BetaNYC/mcp-notices](https://github.com/BetaNYC/mcp-notices
 
 ## BetaNYC's copy of the spending data
 
-A server can answer spending questions from a file instead of the live API. This is **off** unless `CHECKBOOK_LOCAL_DATA_DIR` is set, and nothing in this package downloads the file. Contracts, budget, revenue and payroll always come from the live API.
+A server can answer spending questions from a file instead of the live API. This is **off** unless `CHECKBOOK_LOCAL_DATA_DIR` is set, and nothing in this package downloads the file. When it is off, the only difference is that `about_data` lists the copy as not available on this server. Contracts, budget, revenue and payroll always come from the live API.
 
 With the file, `search_spending` and `get_agency_spending` answer from it, and one more tool is listed:
 
@@ -444,11 +445,11 @@ With the file, `search_spending` and `get_agency_spending` answer from it, and o
 
 What to know about the answers:
 
-* **Each one gives the day the data was downloaded.** It also names the fiscal years the file has. After 14 days it says the copy is old. `search_spending` and `get_agency_spending` take `live=true` to ask Checkbook NYC's live API instead; `sum_spending` does not, because the API cannot add up checks.
+* **Each one gives the day the data was downloaded.** It also names the fiscal years and months the file covers. After 14 days it says the copy is old. `search_spending` and `get_agency_spending` take `live=true` to ask Checkbook NYC's live API instead; `sum_spending` does not, because the API cannot add up checks.
 * **The copy is not the official record.** BetaNYC reshaped the download and added agency codes. Each answer says so, and says how many downloads were joined to make the file. `about_data` with the topic `spending-copy` has the details.
 * **Sums leave out sub-vendor records**, because their money is already in the checks to the prime vendor. The answer shows how much was left out. `search_spending` lists them, marked `sub_vendor: "Yes"`.
 * **Pages hold at most 1,000 records**, newest first.
-* **Some codes and years are not in the copy**, for example agency `826`. A search with one of those goes to the live API, and the answer says so; a sum says what to do instead. If the file is missing or damaged, searches go to the live API too.
+* **Some codes and dates are not in the copy**, for example agency `826`, or days after the download. A search with one of those goes to the live API, and the answer says so; a sum says what to do instead. If the file is missing or damaged, searches go to the live API too.
 * **Amounts are in whole cents.** `amount_min=99.95` works; `amount_min=99.955` is refused, not rounded.
 * **When the server is busy, is still checking the file, or a question is too big, you get a plain error**, not a wrong or empty answer.
 
@@ -470,7 +471,7 @@ From a clone of this repository, after `npm install`:
 node scripts/local-data/build-spending.mjs --input spending.parquet --out DATA_DIR --data-date 2026-12-26 --downloads 1
 ```
 
-The input is Checkbook NYC's own [spending download](https://www.checkbooknyc.com/data-feeds), as CSV or Parquet. `--downloads` is how many downloads were joined to make it: 1 for a plain download. The script first checks every amount, date, year and category as Checkbook NYC wrote it, and stops at one it cannot read exactly. Then it checks the copy's records and dollars against the input, writes `DATA_DIR/spending/spending-<date>-<hash>.parquet`, and only then points `DATA_DIR/spending/current.json` at it. A running server notices within about five minutes of use, checks the new file in full, and switches without a restart. If the check fails it keeps the file it has. Never edit a data file in place: the server refuses a file that changed after it was checked. Leave the older file in place for a while, for questions still running.
+The input is Checkbook NYC's own [spending download](https://www.checkbooknyc.com/data-feeds), as CSV or Parquet. `--downloads` is how many downloads were joined to make it: 1 for a plain download. The script first checks every amount, date, year and category as Checkbook NYC wrote it, and stops at one it cannot read exactly. Then it checks the copy's records and dollars against the input, writes `DATA_DIR/spending/spending-<date>-<hash>.parquet`, and only then points `DATA_DIR/spending/current.json` at it. A running server notices within about five minutes of use, checks the new file in full, and switches without a restart. If the check fails it keeps the file it has. Point `CHECKBOOK_LOCAL_DATA_DIR` at the folder itself: if it is a link, moving the link has no effect until a restart. Never edit a data file in place: the server refuses a file that changed after it was checked. Leave the older file in place for a while, for questions still running.
 
 The script stops at an agency name it does not know. Add the name to `scripts/local-data/agency-codes.json`: under its code if you can confirm it, otherwise under `unresolved`.
 

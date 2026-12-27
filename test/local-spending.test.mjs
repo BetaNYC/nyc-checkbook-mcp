@@ -264,9 +264,9 @@ test("wrong input is refused with what to send: page size, year, dates, amounts"
 });
 
 test("past 14 days the answer says the copy is old and offers the live API", () => {
-  const t = { name: "spending", file: "x.parquet", rows: 1, dataDate: "2026-12-01", sha256: "", downloads: 2, facts: [[], [], [], [{ c: 2025, n: "3" }]] };
+  const t = { name: "spending", file: "x.parquet", rows: 1, dataDate: "2026-12-01", sha256: "", downloads: 2, facts: [[], [], [], [{ c: 2025, n: "3" }], [{ c: "2025-02", n: "3", d: "2025-02-03" }]] };
   assert.doesNotMatch(aboutCopy(t, "LIVE.", new Date("2026-12-15T23:00:00Z")), /old/);
-  assert.equal(aboutCopy(t, "LIVE.", new Date("2026-12-16T01:00:00Z")), "This copy is old: BetaNYC downloaded it from Checkbook NYC on 2026-12-01, 15 days ago, so newer checks are missing. It has fiscal year 2025. LIVE.");
+  assert.equal(aboutCopy(t, "LIVE.", new Date("2026-12-16T01:00:00Z")), "This copy is old: BetaNYC downloaded it from Checkbook NYC on 2026-12-01, 15 days ago, so newer checks are missing. It has fiscal year 2025, with checks dated February 2025. LIVE.");
 });
 
 test("about_data gives the copy's date, or says there is no copy on this server", async () => {
@@ -310,9 +310,9 @@ test("review of #75: an expense code or a year the copy lacks is asked live, nev
   await withTools(local(), async ({ ask, calls }) => {
     const cases = [
       [{ fiscal_year: "2025", expense_category: "999999" }, /no expense category code 999999/],
-      [{ fiscal_year: "1999" }, /no checks for fiscal year 1999/],
-      [{ issue_date_from: "2015-07-01", issue_date_to: "2016-06-30" }, /no checks for the fiscal years from 2015-07-01 to 2016-06-30/],
-      [{ issue_date_from: "2026-12-21" }, /ends on 2026-12-20/],
+      [{ fiscal_year: "1999" }, /does not cover fiscal year 1999/],
+      [{ issue_date_from: "2015-07-01", issue_date_to: "2016-06-30" }, /does not cover 2015-07-01 to 2016-06-30/],
+      [{ issue_date_from: "2026-12-21" }, /no checks dated after 2025-06-30/],
     ];
     for (const [i, [args, words]] of cases.entries()) {
       const r = await ask("search_spending", args);
@@ -333,15 +333,15 @@ test("review of #75: the answer says which years the copy has and how many downl
     build(d, { rows: [...Array.from({ length: 2000 }, () => row()), row({ "Fiscal year": "2110" })], downloads: "1" });
     await withTools(local(d), async ({ ask }) => {
       const r = await ask("sum_spending", {});
-      assert.equal(r.json.coverage, "This copy has fiscal year 2025, up to 2026-12-20. A few records carry other years, probably mistyped: 2110.");
-      assert.match(r.json.answered_by, /It has fiscal year 2025\./);
+      assert.equal(r.json.coverage, "This copy has fiscal year 2025, with checks dated August 2024. Fiscal year 2025 is not complete: it starts in August 2024. A few records carry other years, probably mistyped: 2110.");
+      assert.match(r.json.answered_by, /It has fiscal year 2025, with/);
       assert.match(r.text, /a file made from a Checkbook NYC download/);
       assert.match((await ask("search_spending", { fiscal_year: "2025" })).text, /BetaNYC modified this data: made a smaller file from a Checkbook NYC download/);
     });
   } finally {
     removeDir(d);
   }
-  await withTools(local(), async ({ ask }) => assert.match((await ask("sum_spending", {})).json.coverage, /^This copy has fiscal years 2012, 2024 to 2025, up to/));
+  await withTools(local(), async ({ ask }) => assert.match((await ask("sum_spending", {})).json.coverage, /^This copy has fiscal years 2012, 2024 to 2025, with checks dated January 2012 to June 2025\./));
   const e = newDir();
   try {
     build(e, { rows: [row(), row({ "Fiscal year": "2027", "Issue Date": "2026-08-01" })] });
@@ -371,4 +371,53 @@ test("review of #75: a canceled search, or one asked while the copy is checked, 
     assert.equal((await ask("search_spending", { fiscal_year: "2025" })).error, false);
     assert.equal(calls.length, 0);
   });
+});
+
+test("second review of #75: checks dated ahead, months before the copy starts, and a stray record's year", async () => {
+  const d = newDir();
+  try {
+    build(d, { date: "2026-12-20", rows: [
+      ...Array.from({ length: 1500 }, () => row({ "Fiscal year": "2027", "Issue Date": "2026-12-10" })),
+      row({ "Fiscal year": "2010", "Issue Date": "2009-12-31" }),
+      ...Array.from({ length: 1500 }, () => row({ "Fiscal year": "2010", "Issue Date": "2010-01-04" })),
+      row({ "Fiscal year": "2027", "Issue Date": "2026-12-31", "Check Amount": "9.00" }),
+      row({ "Fiscal year": "2028", "Issue Date": "2028-03-30", "Sub Vendor": "Yes" }),
+    ] });
+    await withTools(local(d), async ({ ask, calls }) => {
+      const ahead = await ask("sum_spending", { issue_date_from: "2026-12-31" });
+      assert.equal(ahead.json.total_amount, "9.00", "dated after the download, and in the copy");
+      assert.match(ahead.json.coverage, /dated January 2010 to December 2026\. Fiscal year 2010 is not complete: it starts in January 2010\. Fiscal year 2027 was not over/);
+      assert.match((await ask("search_spending", { issue_date_from: "2026-12-31" })).json.answered_by, /live API: BetaNYC's copy was downloaded on 2026-12-20, before those dates/);
+      for (const args of [{ issue_date_from: "2009-07-01", issue_date_to: "2009-11-30" }, { fiscal_year: "2028" }, { issue_date_from: "2028-01-01" }]) {
+        const s = await ask("sum_spending", args);
+        assert.equal(s.error, true, `${JSON.stringify(args)}: never a $0.00 sum`);
+        assert.match((await ask("search_spending", args)).json.answered_by, /live API/);
+      }
+      assert.equal(calls.length, 4);
+    });
+  } finally {
+    removeDir(d);
+  }
+});
+
+test("second review of #75: a value that is wrong everywhere is refused, even beside a code the copy lacks", async () => {
+  await withTools(local(), async ({ ask, calls }) => {
+    const r = await ask("search_spending", { fiscal_year: "2025", expense_category: "999999", amount_min: 10.005 });
+    assert.equal(r.error, true);
+    assert.match(r.text, /whole cents/);
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("Neon's review of #75: the fiscal year the download fell in counts as covered from its first day", async () => {
+  const d = newDir();
+  try {
+    build(d, { date: "2026-07-01", rows: [...Array.from({ length: 2500 }, () => row({ "Fiscal year": "2026", "Issue Date": "2026-06-10" })), row({ "Fiscal year": "2027", "Issue Date": "2026-07-01", "Check Amount": "3.00" })] });
+    await withTools(local(d), async ({ ask }) => {
+      assert.equal((await ask("sum_spending", { fiscal_year: "2027" })).json.total_amount, "3.00");
+      assert.equal((await ask("sum_spending", { issue_date_from: "2026-07-01" })).json.total_amount, "3.00");
+    });
+  } finally {
+    removeDir(d);
+  }
 });
