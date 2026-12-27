@@ -204,7 +204,62 @@ export const isKnownName = (table: LocalTable | undefined, column: string, value
 export const TEXT = (column: string, as = column) => `coalesce(${column}::varchar, '') as ${as}`;
 export const YES = (column: string, as: string) => `case when ${column} then 'Yes' when not ${column} then 'No' else '' end as ${as}`;
 
+/** The names a name filter met: every one that contains the text asked for, most records first. */
+export interface NamesMet {
+  /** How many such names there are, spellings that differ only in case counted once. */
+  total: number;
+  /** Whether the text asked for is itself one of them, whole. */
+  whole: boolean;
+  top: { name: string; count: number }[];
+}
+/** A filter by name, for the question which names it met. */
+export interface NameAsked {
+  column: string;
+  value: string;
+  /** What to count for each name. */
+  count: string;
+}
+/** Most names listed. */
+const NAMES_LISTED = 10;
+const NAME_FILTERS = ["vendor_name", "vendor_name_exact", "prime_vendor", "payee_name", "payee_name_exact"];
+/** One company can be in the records under several names ("X" and "X, INC."), so a sum over a name says which it met. */
+function namesQuery(def: CopyTable, table: LocalTable, criteria: readonly Criteria[], only: string, asked: NameAsked): LocalQuery {
+  const { where, values } = whereOf(def, table, criteria.filter((c) => !NAME_FILTERS.includes(c.name)));
+  const v = `$${values.push(asked.value)}`;
+  return {
+    sql:
+      `select max(${asked.column}) as name, ${asked.count} as n, count(*) over () as total, bool_or(upper(max(${asked.column})) = upper(${v})) over () as whole from t where ${where} and ${only} and contains(upper(${asked.column}), upper(${v})) ` +
+      `group by upper(${asked.column}) order by n desc, name limit ${NAMES_LISTED + 1}`,
+    values,
+  };
+}
+const namesMet = (rows: readonly LocalRow[]): NamesMet => ({ total: Number(rows[0]?.total ?? 0), whole: rows[0]?.whole === true, top: rows.map((x) => ({ name: String(x.name), count: Number(x.n) })) });
+/** What an answer says of the names it met. Undefined when there is only the one asked for. */
+export function aboutNames(met: NamesMet | undefined, asked: { value: string; exact: boolean; what: string }): Record<string, unknown> | undefined {
+  if (!met) return undefined;
+  const same = (name: string) => name.toUpperCase() === asked.value.toUpperCase();
+  if (asked.exact) {
+    const others = met.top.filter((x) => !same(x.name)).slice(0, NAMES_LISTED);
+    if (!others.length) return undefined;
+    const n = met.total - (met.whole ? 1 : 0);
+    return {
+      [`other_${asked.what}_names_not_counted`]: {
+        note: `Only the exact name "${asked.value}" is counted. ${n.toLocaleString("en-US")} other ${asked.what} name${n === 1 ? " contains" : "s contain"} it and may be the same organization; ${n === 1 ? "it is" : "they are"} NOT in the counts and sums here. To include ${n === 1 ? "it" : "them"}, leave out ${asked.what}_match.`,
+        names: others,
+      },
+    };
+  }
+  if (met.total < 2) return undefined;
+  return {
+    [`${asked.what}_names_counted`]: {
+      note: `The counts and sums join ${met.total.toLocaleString("en-US")} ${asked.what} names that contain "${asked.value}"${met.total > NAMES_LISTED ? `; the ${NAMES_LISTED} with the most records are listed` : ""}. They may not all be the same organization.`,
+      names: met.top.slice(0, NAMES_LISTED),
+    },
+  };
+}
+
 export interface CopyPage {
+  names?: NamesMet;
   table: LocalTable;
   /** One row per kind of record that matches the filters, the kinds asked for and the others. */
   counts: LocalRow[];
@@ -224,6 +279,8 @@ export interface PageRequest {
   /** Aggregates for `counts`, grouped by `kind`. */
   measures: string;
   kind: string;
+  /** Asks which names a filter by name met. */
+  names?: NameAsked;
   /** More questions about the listed page; `ids` is SQL for the page's contract IDs. */
   more?: (ids: string) => string[];
 }
@@ -247,14 +304,17 @@ export async function copyPage(store: LocalStore, def: CopyTable, r: PageRequest
         sql: `with page as materialized (${page}) select ${r.columns} from t where ${where} and row_no in (select row_no from page) order by ${r.order}, t.row_no`,
         values,
       },
+      ...(r.names ? [namesQuery(def, t, r.criteria, r.only, r.names)] : []),
       ...(r.more?.(`select contract_id from (${page})`) ?? []).map((sql) => ({ sql, values })),
     ];
   }, signal);
-  const [counts, records, ...more] = results;
-  return { table, counts, records, more };
+  const [counts, records, ...rest] = results;
+  const names = r.names && namesMet(rest.shift() ?? []);
+  return { table, counts, records, more: rest, ...(names ? { names } : {}) };
 }
 
 export interface CopyGroups {
+  names?: NamesMet;
   table: LocalTable;
   counts: LocalRow[];
   groups: LocalRow[];
@@ -265,7 +325,7 @@ export interface CopyGroups {
 export async function copyGroups(
   store: LocalStore,
   def: CopyTable,
-  r: Pick<PageRequest, "criteria" | "only" | "page" | "pageSize" | "measures" | "kind"> & { by: string; groupMeasures: string; largest: string },
+  r: Pick<PageRequest, "criteria" | "only" | "page" | "pageSize" | "measures" | "kind" | "names"> & { by: string; groupMeasures: string; largest: string },
   signal?: AbortSignal
 ): Promise<CopyGroups> {
   const offset = offsetOf(r.page, r.pageSize);
@@ -283,10 +343,11 @@ export async function copyGroups(
           `order by ${g.byTime ? "g nulls last" : `${r.largest}, g nulls last`} limit ${r.pageSize} offset ${offset}`,
         values,
       },
+      ...(r.names ? [namesQuery(def, t, r.criteria, r.only, r.names)] : []),
     ];
   }, signal);
-  const [counts, [count], groups] = results;
-  return { table, counts, groups, total: Number(count.k) };
+  const [counts, [count], groups, names] = results;
+  return { table, counts, groups, total: Number(count.k), ...(names ? { names: namesMet(names) } : {}) };
 }
 
 /** Whether the copy has a contract with this number, whatever the other filters are. `rows` narrows what counts as having it. */
