@@ -544,7 +544,7 @@ export async function nycedcFromCopy(store: LocalStore, input: EntityInput, crit
   const count = "count(distinct contract_id) filter (document_code <> 'MMA1') as contracts, count(distinct contract_id) filter (document_code = 'MMA1') as master_agreements, count(commodity_line) as lines";
   const base = {
     criteria: [...openEnds(criteria, { ...input }).filter((c) => !["status", "category", "prime_vendor"].includes(c.name)), ...vendorCriteria(input, "prime_vendor")],
-    only: "true", page, pageSize, measures: count, kind: "'line'", 
+    only: "true", page, pageSize, measures: count, kind: "'line'",
     ...vendorAsked(input, "count(distinct contract_id) filter (document_code <> 'MMA1')", [{ name: "master_agreements", count: "count(distinct contract_id) filter (document_code = 'MMA1')" }]),
   };
   const found = by

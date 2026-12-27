@@ -260,7 +260,7 @@
       "caveats": [
         "NYCHA's fiscal year is the calendar year.",
         "Each record is one line of an invoice and repeats the whole check's amount. Only amount_spent adds up.",
-        "Payroll records have a date, an amount and no name. The file has no employee names.",
+        "Payroll records have a date and an amount. Checkbook NYC's file has no employee names on them.",
         "Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission.",
         "Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com."
       ],

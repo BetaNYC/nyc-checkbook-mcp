@@ -735,7 +735,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
               "without fiscal_year they carry no year or fiscal-year field. " + NYCHA_TOO_BROAD_RULE + " ") +
           "start_date, end_date, and approved_date are per record.",
         inputSchema: strictSchema({
-          fiscal_year: contracts ? fiscalYearSchema.describe("Calendar year of approval, e.g. '2024'") : fiscalYearSchema,
+          fiscal_year: contracts ? fiscalYearSchema.describe("Calendar year of approval (of the start date for a record without one), e.g. '2024'") : fiscalYearSchema,
           vendor_name: z.string().optional().describe(`Vendor name (contains match). ${RESELLER_TIP}`),
           vendor_code: z.string().optional().describe("Vendor number / code"),
           contract_id: z.string().optional().describe("Contract ID"),
@@ -750,8 +750,8 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             .describe("NYCHA agency code"),
           purpose: z.string().optional().describe("Contract purpose (contains match)"),
           pin: z.string().optional().describe("PO header ID / PIN"),
-          amount_min: z.number().optional().describe("Minimum contract amount"),
-          amount_max: z.number().optional().describe("Maximum contract amount"),
+          amount_min: z.number().optional().describe(contracts ? "Minimum current amount of each record listed: the contract's, the release's or the line's own, as `records` says" : "Minimum contract amount"),
+          amount_max: z.number().optional().describe(contracts ? "Maximum current amount of each record listed" : "Maximum contract amount"),
           start_date_from: z.string().optional().describe("Start date range begin (YYYY-MM-DD)"),
           start_date_to: z.string().optional().describe("Start date range end (YYYY-MM-DD)"),
           end_date_from: z.string().optional().describe("End date range begin (YYYY-MM-DD)"),

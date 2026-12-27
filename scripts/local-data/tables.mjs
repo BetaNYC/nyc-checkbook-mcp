@@ -244,6 +244,8 @@ export const TABLES = {
   },
 
   "contracts-nycha": {
+    // 1 left out names and notes. The server refuses a file of another edition.
+    edition: 2,
     columns: [
       "Contract ID", "Purchase Order Type", "Record Type", "Number of Releases", "Release Number", "Line Number", "Item Category", "Item Description", "Quantity Ordered", "Shipment Number",
       "Responsibility Center", "Start Date", "End Date", "Approved Date", "Line Current Amount", "Line Original amount", "Line Invoiced Amount", "Release Current Amount",
@@ -332,6 +334,7 @@ export const TABLES = {
   },
 
   "budget-nycha": {
+    edition: 2,
     yearly: "Year",
     columns: ["Year", "Adopted", "Modified", "Budget Type", "Budget Name", "Encumbered", "Actual Amount", "Committed", "Remaining", "Expense Category Code", "Expense Category", "Funding Source", "Responsibility Center", "Program", "Project"],
     checks: { Year: "year", ...Object.fromEntries(["Adopted", "Modified", "Encumbered", "Actual Amount", "Committed"].map((c) => [c, "money"])), Remaining: "money or none" },
@@ -381,6 +384,7 @@ export const TABLES = {
   },
 
   "revenue-nycha": {
+    edition: 2,
     yearly: "Budget Fiscal Year",
     columns: ["Budget Fiscal Year", "Adopted", "Revenue Expense Category", "Remaining", "Modified", "Recognized", "Budget Type", "Budget Name", "Funding Source", "Responsibility Center", "Program", "Project", "Closing Classification Name", "Revenue Category", "Revenue Class"],
     checks: { "Budget Fiscal Year": "year", ...Object.fromEntries(["Adopted", "Modified", "Recognized", "Remaining"].map((c) => [c, "money"])) },
@@ -430,6 +434,7 @@ export const TABLES = {
   },
 
   "spending-nycha": {
+    edition: 2,
     columns: [
       "Year", "Issue Date", "Document ID", "Section 8", "Purchase Order Type", "Contract ID", "Release Number", "Invoice Number", "Line Number", "Distribution Line Number", "Check Status", "Check Amount", "Amount Spent", "Vendor", "Purpose",
       "Spending Category", "Industry", "Funding Source", "Responsibility Center", "Expense Category Code", "Expense Category", "Program", "Project",

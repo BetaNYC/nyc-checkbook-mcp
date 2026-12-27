@@ -72,6 +72,7 @@ export const CITY_BUDGET: SimpleTable = {
 export const NYCHA_BUDGET: SimpleTable = {
   spec: {
     name: "budget-nycha",
+    edition: 2, // 1 left out names and notes
     columns: {
       ...each("SMALLINT", "fiscal_year"),
       ...each("VARCHAR", "budget_type", "budget_name", "expense_category", "expense_category_code", "funding_source", "responsibility_center", "program", "project"),
@@ -153,6 +154,7 @@ const budgetYearOnly: Filter = () => {
 export const NYCHA_REVENUE: SimpleTable = {
   spec: {
     name: "revenue-nycha",
+    edition: 2, // 1 left out names and notes
     columns: {
       ...each("SMALLINT", "budget_fiscal_year"),
       ...each("VARCHAR", "revenue_category", "revenue_class", "revenue_expense_category", "budget_type", "budget_name", "funding_source", "responsibility_center", "program", "project", "closing_classification"),

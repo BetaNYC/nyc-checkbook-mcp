@@ -1,8 +1,10 @@
 // #77, #38, #8: contracts from BetaNYC's local copies, through the real tools. No network: fetch is stubbed.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { TABLES } from "../scripts/local-data/tables.mjs";
+import { OTHER_COPIES } from "../dist/tools.js";
 import { serverInstructions, SERVER_INSTRUCTIONS } from "../dist/betanyc.js";
 import { newDir, removeDir } from "./helpers/local-data.mjs";
 import { buildContracts, buildTable, CITY, city, edc, nycha, nychaCheck, pending, sub, withCopies } from "./helpers/local-tables.mjs";
@@ -567,6 +569,42 @@ test("NYCHA's contracts are as Checkbook NYC publishes them, in the file, its an
         assert.ok(!("purpose_note" in r.json));
         assert.doesNotMatch(r.text, /left out|may be a person/);
       }
+    }, d);
+  } finally {
+    removeDir(d);
+  }
+});
+
+test("a NYCHA file built by the rules that left out names and notes is refused", async () => {
+  for (const { spec } of OTHER_COPIES) assert.equal(TABLES[spec.name].edition, spec.edition, `${spec.name}: the script and the server agree`);
+  const d = newDir();
+  try {
+    const current = join(d, "contracts-nycha", "current.json");
+    buildTable(d, "contracts-nycha", [nycha("Agreement")]);
+    const built = JSON.parse(readFileSync(current, "utf8"));
+    assert.equal(built.edition, 2);
+    const answer = () => withTools(async ({ ask, calls }) => [(await ask("search_nycha_contracts", { contract_id: "BA1000001" })).json, calls.length], d);
+    assert.equal((await answer())[1], 0);
+    for (const edition of [undefined, 1, 3, "2"]) {
+      writeFileSync(current, JSON.stringify({ ...built, edition }));
+      const [json, sent] = await answer();
+      assert.ok(sent === 1 && json.records[0].agency === "LIVE", `edition ${edition}: asked live`);
+    }
+  } finally {
+    removeDir(d);
+  }
+});
+
+test("NYCHA: amount_min and amount_max look at the amount of the kind of record listed, and the tool says so", async () => {
+  const d = newDir();
+  try {
+    const id = { "Contract ID": "PO1000009" };
+    buildTable(d, "contracts-nycha", [nycha("Agreement", { ...id, "Contract Current Amount": "1500.00" }), nycha("Line", { ...id, "Line Current Amount": "900.00" }), nycha("Line", { ...id, "Line Number": "2", "Line Current Amount": "600.00" })]);
+    await withTools(async ({ ask, client }) => {
+      const found = async (args) => (await ask("search_nycha_contracts", args)).json.total_records;
+      assert.deepEqual([await found({ amount_min: 1000 }), await found({ records: "lines", amount_min: 1000 }), await found({ records: "lines", amount_min: 700 }), await found({ records: "lines", amount_max: 700 })], [1, 0, 1, 1]);
+      const { properties } = (await client.listTools()).tools.find((t) => t.name === "search_nycha_contracts").inputSchema;
+      for (const k of ["amount_min", "amount_max"]) assert.match(properties[k].description, /current amount of each record listed/);
     }, d);
   } finally {
     removeDir(d);

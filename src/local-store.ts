@@ -66,6 +66,9 @@ export interface LocalTableSpec {
   name: string;
   /** Column name → DuckDB type. A file that lacks one, or has another type, is refused. */
   columns: Readonly<Record<string, string>>;
+  /** Which edition of the table's build rules this server reads, 1 when left out. A file built by other
+   * rules is refused: it can have the same columns and other values in them. */
+  edition?: number;
   /** Read once, when a file is checked, and kept as LocalTable.facts: what the file covers. */
   facts?: readonly LocalQuery[];
 }
@@ -124,10 +127,11 @@ const firstLine = (e: unknown) => String(e instanceof Error ? e.message : e).spl
 const reason = (e: unknown) => firstLine(e instanceof Error && e.cause ? e.cause : e);
 
 /** current.json, checked. Throws with a plain reason. */
-export function parseCurrent(text: string, table: string, today: Date = new Date()): LocalTable {
+export function parseCurrent(text: string, table: string, today: Date = new Date(), edition = 1): LocalTable {
   const j = JSON.parse(text) as Record<string, unknown> | null;
   if (j === null || typeof j !== "object" || j.format !== LOCAL_TABLE_FORMAT) throw new Error(`current.json is not ${LOCAL_TABLE_FORMAT}`);
   if (j.table !== table) throw new Error("current.json is for another table");
+  if ((j.edition ?? 1) !== edition) throw new Error(`current.json is for edition ${String(j.edition ?? 1)} of the table, and this server reads edition ${edition}: build it again with this version's script`);
   if (!Number.isSafeInteger(j.rows) || (j.rows as number) <= 0) throw new Error("current.json has no usable row count");
   if (!isDate(j.data_date)) throw new Error("current.json has no usable data_date");
   // One day of room, for a server in another time zone.
@@ -292,7 +296,7 @@ export class LocalStore {
   private async check(slot: Slot): Promise<void> {
     const name = slot.spec.name;
     try {
-      const next = parseCurrent(await readFile(join(await this.root(), name, "current.json"), "utf8"), name);
+      const next = parseCurrent(await readFile(join(await this.root(), name, "current.json"), "utf8"), name, undefined, slot.spec.edition);
       const now = slot.table;
       // The file name holds the date and the hash.
       const same = now && next.file === now.file && next.sha256 === now.sha256 && next.rows === now.rows && next.downloads === now.downloads;

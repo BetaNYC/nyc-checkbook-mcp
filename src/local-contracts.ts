@@ -314,6 +314,7 @@ const nychaName = (column: string, what: string) => codeOrName(column, null, wha
 export const NYCHA_CONTRACTS: CopyTable = {
   spec: {
     name: "contracts-nycha",
+    edition: 2, // 1 left out names and notes
     columns: {
       ...text(
         "kind", "contract_id", "purchase_order_type", "release_number", "line_number", "shipment_number", "vendor", "purpose", "item_category", "item_description", "quantity_ordered",

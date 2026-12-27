@@ -55,6 +55,7 @@ export const NYCEDC_SPENDING: SimpleTable = {
 export const NYCHA_SPENDING: SimpleTable = {
   spec: {
     name: "spending-nycha",
+    edition: 2, // 1 left out names and notes
     columns: {
       ...each("SMALLINT", "fiscal_year"),
       ...each("DATE", "issue_date"),

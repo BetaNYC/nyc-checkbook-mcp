@@ -8,7 +8,7 @@
 // --table is a name in tables.mjs. --input is the CSV Checkbook NYC sent, every column, unzipped
 // (a glob works). --expect-rows is the count the site gave for that download. --data-date is the day it was downloaded. It writes
 //   DATA_DIR/<table>/<table>-<data date>-<first 8 of sha256>.parquet
-//   DATA_DIR/<table>/current.json   {format, table, file, rows, data_date, sha256, downloads}
+//   DATA_DIR/<table>/current.json   {format, table, edition (when the table has one), file, rows, data_date, sha256, downloads}
 // First it checks every amount, date, number and category as Checkbook NYC wrote it: one it cannot
 // read exactly stops the build. The new file is written under a temporary name, then its rows and
 // the sum of every money column, in all and by kind of row, must equal the download's. current.json is replaced last. If any
@@ -126,7 +126,7 @@ try {
   const file = `${o.table}-${date}-${sha256.slice(0, 8)}.parquet`;
   // Same input, same file: keep the one that is there, unless it was damaged since.
   if (!existsSync(join(dir, file)) || (await hashOf(join(dir, file))) !== sha256) renameSync(tmp, join(dir, file));
-  const current = { format: "betanyc-local-table/1", table: o.table, file, rows, data_date: date, sha256, downloads: Number(o.downloads) };
+  const current = { format: "betanyc-local-table/1", table: o.table, ...(def.edition && { edition: def.edition }), file, rows, data_date: date, sha256, downloads: Number(o.downloads) };
   writeFileSync(join(work, "current.json"), `${JSON.stringify(current, null, 2)}\n`);
   renameSync(join(work, "current.json"), join(dir, "current.json"));
   console.log(JSON.stringify({ ...current, megabytes: Math.round(statSync(join(dir, file)).size / 1e6), totals: b.map((r) => ({ kind: r.k, rows: Number(r.n), ...Object.fromEntries(sums.map((s) => [s.output, r[`s${s.i}`]])) })) }, null, 2));
