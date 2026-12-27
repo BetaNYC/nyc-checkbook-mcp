@@ -570,6 +570,7 @@ const TITLES = [
   ["Var BK/ Mov #ABCDEF012345-Boiler Welding & Repairs", "Var BK/ Mov #ABCDEF012345-Boiler Welding & Repairs"],
   ["Floor tiles (ABCDEF012345_SP) (RITM0236730)  General Services", "Floor tiles (ABCDEF012345_SP) (RITM0236730)  General Services"],
   ["Roof (ABCDEF012345 - Jane Boiler) (ABCDEF012346 - SP Roe)", "Roof (ABCDEF012345 - [name left out]) (ABCDEF012346 - [name left out])"],
+  ["MOVE (ABCDEF012345 - ATTN) PAT TENANT", ""], ["MOVE (ABCDEF012345 - MR. ROE) PAT TENANT", ""], ["Move (ABCDEF012345 - Ms. Roe) Pat Tenant", ""], ["MOVE ABCDEF012345 MRS. ROE, PAT TENANT", ""],
   ["W. Brighton Plaza, M. Garvey CC, L.E.S. Rehab, Queens & S.I. Developments, U.S. Communities #16154", "W. Brighton Plaza, M. Garvey CC, L.E.S. Rehab, Queens & S.I. Developments, U.S. Communities #16154"],
 ];
 test("names of NYCHA's staff are left out of titles and contract types, the same in the copy and from the API", async () => {

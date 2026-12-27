@@ -317,8 +317,9 @@ export const TITLE_NAMES: readonly (readonly [string, string])[] = [
 export function withoutPrivateNotes(record: Record<string, unknown>): Record<string, unknown> {
   if (record.contract_type) record = { ...record, contract_type: String(record.contract_type).replace(/[ ?]*created at the request of .*$/i, "") };
   if (!record.purpose) return record;
+  // On the title as it came, as in the build: the names rule can take out the very word that says to blank it.
+  const title = /^(BLANKET|PLANNED) AGREEMENT$/i.test(String(record.purchase_order_type ?? "")) && !/RELOCATION SERVICES DEP|\bATTN\b|\bM(R|S|RS)[.] /i.test(String(record.purpose));
   const purpose = TITLE_NAMES.reduce((t, [from, to]) => t.replace(new RegExp(from, "g"), to), String(record.purpose));
-  const title = /^(BLANKET|PLANNED) AGREEMENT$/i.test(String(record.purchase_order_type ?? "")) && !/RELOCATION SERVICES DEP|\bATTN\b|\bM(R|S|RS)[.] /i.test(purpose);
   return {
     ...record,
     purpose: title
