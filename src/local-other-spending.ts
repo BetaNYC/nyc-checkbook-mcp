@@ -71,7 +71,7 @@ export const NYCHA_SPENDING: SimpleTable = {
   years: "fiscal_year",
   note:
     "It has years {years}; NYCHA's fiscal year is the calendar year. One record is one line of an invoice: check_amount is the whole check, repeated on each of its lines, and amount_spent is the line's own share. " +
-    "Checks later voided are left out. BetaNYC left out payee names that may be a person's, and what each purchase was for, a note that can name people.",
+    "Checks later voided are left out. BetaNYC left out payee names that may be a person's, also of people paid on a contract, and what each purchase was for, a note that can name people.",
   changes: "joined one Checkbook NYC download per year into one file; left out voided checks, invoice numbers, notes on purchases, and payee names that may be a person's; no amounts changed",
   leaveOut: "is_void",
   filters: {
@@ -95,8 +95,9 @@ export const NYCHA_SPENDING: SimpleTable = {
   says: "newest first, then largest first",
   sums: ["amount_spent"],
   blank: "amount_spent is null",
-  // The file has 6 voided checks in 2018 and a steady number of them only from July 2019 on.
-  adding: (table) => `${(table.facts[0] ?? []).some((r) => r.k === "fiscal_year" && Number(r.n) < 2020) ? "Checkbook NYC's file marks almost no check as voided before July 2019, so sums for earlier dates can include checks that were voided. " : ""}Totals add up amount_spent. The payee "${NAME_LEFT_OUT}" is many different payees, not one; BetaNYC left those names out. "N/A" and "N/A(Privacy/Security)" are different: Checkbook NYC itself does not give those names. amount_min and amount_max look at amount_spent, the line's share, not the whole check. records counts lines, not checks. Some lines are negative and lower the total, such as TENANT RENT lines in Section 8. records_without_an_amount, where shown, counts lines whose share Checkbook NYC left blank: they add nothing to the total.`,
+  // The file has at most 6 voided checks in each year of 2010 to 2018, and a steady number of them only from July 2019 on. The status RECONCILED UNACCOUNTED
+  // is in 2010 to 2012 only, on most checks.
+  adding: (table) => `${(table.facts[0] ?? []).some((r) => r.k === "fiscal_year" && Number(r.n) < 2020) ? "Checkbook NYC's file marks almost no check as voided before July 2019, so sums for earlier dates can include checks that were voided. " : ""}${(table.facts[0] ?? []).some((r) => r.k === "fiscal_year" && Number(r.n) < 2013) ? "The check_status RECONCILED UNACCOUNTED is on most checks of 2010 to 2012 and on none later; Checkbook NYC's file does not say what it means, and they are counted. " : ""}Totals add up amount_spent. The payee "${NAME_LEFT_OUT}" is many different payees, not one; BetaNYC left those names out. "N/A" and "N/A(Privacy/Security)" are different: Checkbook NYC itself does not give those names. amount_min and amount_max look at amount_spent, the line's share, not the whole check. records counts lines, not checks. Some lines are negative and lower the total, such as TENANT RENT lines in Section 8. records_without_an_amount, where shown, counts lines whose share Checkbook NYC left blank: they add nothing to the total.`,
 };
 
 export const OTHER_SPENDING_TABLES: readonly SimpleTable[] = [NYCEDC_SPENDING, NYCHA_SPENDING];

@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { build, newDir, removeDir } from "./helpers/local-data.mjs";
 import { NYCHA_SPENDING } from "../dist/local-other-spending.js";
+import { LEAVE_OUT_PEOPLE_ON_CONTRACTS } from "../scripts/local-data/tables.mjs";
 import { buildContracts, buildOtherSpending, buildTable, nycedcCheck, nychaCheck, PEOPLE, withCopies } from "./helpers/local-tables.mjs";
 
 let dir;
@@ -101,15 +102,16 @@ test("NYCHA: no person's name is in the file or an answer", async () => {
   await withCopies(dir, async ({ ask }) => {
     for (const payee_name of ["robin", "doe", "roe", "landlord", "NYC", "may be a person"]) assert.equal((await ask("search_spending", { entity: "nycha", payee_name })).json.total_records, 0, payee_name);
     const r = await ask("search_spending", { entity: "nycha", page_size: 1000 });
-    assert.equal(r.json.records.filter((x) => x.payee_name === "Name left out by BetaNYC: may be a person").length, PEOPLE.length);
+    assert.equal(r.json.records.filter((x) => x.payee_name === "Name left out by BetaNYC: may be a person").length, PEOPLE.length + (LEAVE_OUT_PEOPLE_ON_CONTRACTS ? 3 : 0));
     assert.doesNotMatch(r.text, words);
     assert.match(r.json.answered_by, /left out payee names that may be a person's/);
     assert.match(r.json.note, /many different payees, not one; BetaNYC left those names out\. "N\/A" and "N\/A\(Privacy\/Security\)" are different: Checkbook NYC itself does not give those names/);
     const g = (await ask("sum_spending", { entity: "nycha", group_by: "payee_name", spending_category: "s8" })).json.groups;
     assert.deepEqual(g.map((x) => [x.payee_name, x.records]), [["Name left out by BetaNYC: may be a person", landlords], ["TWSP HOUSING AUTHORITY", 1], ["N/A(Privacy/Security)", 1]]);
-    // A payee on a contract is named: that is a vendor.
-    assert.equal((await ask("search_spending", { entity: "nycha", payee_name: "pat smith" })).json.total_records, 2);
-    assert.equal((await ask("search_spending", { entity: "nycha", payee_name: "roofco" })).json.total_records, 1);
+    // Two lines of a person on a contract, and one of a company whose name has no ending and is not on the list.
+    assert.equal((await ask("search_spending", { entity: "nycha", payee_name: "pat smith" })).json.total_records, LEAVE_OUT_PEOPLE_ON_CONTRACTS ? 0 : 2);
+    assert.equal((await ask("search_spending", { entity: "nycha", payee_name: "roofco" })).json.total_records, LEAVE_OUT_PEOPLE_ON_CONTRACTS ? 0 : 1);
+    if (LEAVE_OUT_PEOPLE_ON_CONTRACTS) assert.match(r.json.answered_by, /may be a person's, also of people paid on a contract/);
   });
   const current = JSON.parse(readFileSync(join(dir, "spending-nycha", "current.json"), "utf8"));
   const db = await DuckDBInstance.create(":memory:");
@@ -122,10 +124,17 @@ test("NYCHA: no person's name is in the file or an answer", async () => {
   db.closeSync();
 });
 
-test("NYCHA: a payee on a contract is named, but a guardian ad litem and two people joined by OR", async () => {
+test("NYCHA: on a contract, organizations are named, a child, a guardian or a joint payee never, and people by one choice", async () => {
   const d = newDir();
-  const hidden = ["GUARDIAN AD LITEM GAL PAT ROE", "Pat Roe, Guardian ad Litem", "PAT ROE GUARDIAN-AD-LITEM INC", "PAT T ROE OR KIM DOE", "Pat Roe or Kim Doe", "PAT OR KIM ROE", "PAT ROE AND/OR KIM ROE"];
-  const named = ["GUARDIAN GATE CO. INC.", "GUARDIAN ALARM", "PAT ROE", "PAT ROE AND KIM ROE", "ORDER OR ELSE INC", "PAT ROE OR KIM ROE LLC", "PAINT OR PAPER SERVICES", "THIS OR THAT", "DOOR WORKS", "ACME AD AGENCY", "24 OR MORE LOCKS"];
+  const never = [
+    "GUARDIAN AD LITEM GAL PAT ROE", "Pat Roe, Guardian ad Litem", "PAT ROE GUARDIAN-AD-LITEM INC", "PAT T ROE OR KIM DOE", "Pat Roe or Kim Doe", "PAT OR KIM ROE", "PAT ROE AND/OR KIM ROE",
+    "PAT ROE M/N/G OF KIM ROE J/W /O ACME BANK", "PAT ROE F/N/G KIM ROE", "KIM ROE, INFANT", "PAT ROE J.W.O. ACME BANK CORP", "PAT ROE AS GUARDIAN OF KIM ROE", "ESTATE OF PAT ROE", "PAT ROE C/O KIM ROE", "PAT ROE EXECUTOR", "KIM ROE A MINOR",
+  ];
+  const people = ["PAT ROE", "ROE, PAT", "PAT ROE AND KIM ROE", "PAT ROE DBA ACME WORKS INC", "ACME INC D/B/A PAT ROE", "PAT ROE/ACME INC", "PAT ROE, COURT REPORTER", "DR. PAT ROE", "MARSHAL PAT ROE", "PAT ROE CATERING", "PAT ROE TRUSTEE CORP"];
+  const unread = ["GUARDIAN ALARM", "PAINT OR PAPER SERVICES", "THIS OR THAT", "DOOR WORKS", "24 OR MORE LOCKS"]; // Maybe companies: nobody read them yet.
+  const organizations = ["GUARDIAN GATE CO. INC.", "ACME WORKS LLC", "Acme Works, Inc.", "CON EDISON", "Verizon Wireless", "AT&T"];
+  const hidden = LEAVE_OUT_PEOPLE_ON_CONTRACTS ? [...never, ...people, ...unread] : never;
+  const named = LEAVE_OUT_PEOPLE_ON_CONTRACTS ? organizations : [...organizations, ...people, ...unread];
   try {
     buildTable(d, "spending-nycha", [...hidden, ...named].map((Vendor, i) => nychaCheck({ "Document ID": `C${i}`, Vendor, "Check Amount": "10.00" })));
     await withCopies(d, async ({ ask }) => {
@@ -247,7 +256,7 @@ test("the same records in another order make the same file, and a new range of y
   const d = newDir();
   try {
     // Alike in every column the file is sorted by first.
-    const rows = ["1", "2", "3", "4"].map((n) => nychaCheck({ Year: "2010", "Issue Date": "2010-05-06", "Amount Spent": `${n}.00`, "Check Amount": "10.00", "Expense Category": `CATEGORY ${n}` }));
+    const rows = ["1", "2", "3", "4"].map((n) => nychaCheck({ Year: "2010", "Issue Date": "2010-05-06", "Check Status": "RECONCILED UNACCOUNTED", "Amount Spent": `${n}.00`, "Check Amount": "10.00", "Expense Category": `CATEGORY ${n}` }));
     const next = nychaCheck({ "Document ID": "D9", Year: "2011", "Issue Date": "2011-05-06", "Amount Spent": "30.00" });
     const hash = (list) => (buildTable(d, "spending-nycha", list), JSON.parse(readFileSync(join(d, "spending-nycha", "current.json"), "utf8")).sha256);
     assert.equal(hash([...rows, next]), hash([next, ...[...rows].reverse()]));
@@ -255,9 +264,9 @@ test("the same records in another order make the same file, and a new range of y
       const r = (await ask("sum_spending", { entity: "nycha" })).json;
       assert.deepEqual(r.totals, { records: 5, amount_spent: "40.00" });
       assert.match(r.answered_by, /2010 to 2011/);
-      assert.match(r.note, /marks almost no check as voided before July 2019/);
+      assert.match(r.note, /marks almost no check as voided before July 2019.*RECONCILED UNACCOUNTED is on most checks of 2010 to 2012/);
     });
-    await withCopies(dir, async ({ ask }) => assert.doesNotMatch((await ask("sum_spending", { entity: "nycha" })).json.note, /July 2019/));
+    await withCopies(dir, async ({ ask }) => assert.doesNotMatch((await ask("sum_spending", { entity: "nycha" })).json.note, /July 2019|UNACCOUNTED/));
     // One check number on two payments of two amounts, each the sum of its lines.
     const two = [["1", "4.00", "4.00"], ["1", "6.00", "9.00"], ["2", "3.00", "9.00"]].map(([line, spent, check]) => nychaCheck({ "Line Number": line, "Amount Spent": spent, "Check Amount": check }));
     buildTable(d, "spending-nycha", two);
