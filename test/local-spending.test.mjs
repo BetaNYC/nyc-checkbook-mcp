@@ -1,7 +1,7 @@
 // #32: spending answers from BetaNYC's local copy, through the real tools. No network: fetch is stubbed.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { registerTools } from "../dist/tools.js";
@@ -24,7 +24,7 @@ async function withTools(local, fn) {
   const calls = [];
   const original = globalThis.fetch;
   globalThis.fetch = async (_url, init) => (calls.push(String(init?.body)), new Response(REPLY, { status: 200 }));
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
   registerTools(server, local);
   const client = new Client({ name: "local-spending-test", version: "0" });
   const [ct, st] = InMemoryTransport.createLinkedPair();
@@ -466,4 +466,30 @@ test("final review of #75: the coverage does not deny the few records dated outs
   } finally {
     removeDir(d);
   }
+});
+
+test("#76: the app's cancel reaches the copy, on each tool that can answer from it", async () => {
+  const l = local();
+  await l.store.table("spending");
+  let started;
+  let stopped;
+  l.store.ask = (_name, _make, signal) =>
+    new Promise((_, reject) => {
+      signal.addEventListener("abort", () => (stopped(), reject(new LocalStoreError("canceled", "canceled"))));
+      started();
+    });
+  await withTools(l, async ({ client, calls }) => {
+    for (const name of ["search_spending", "get_agency_spending", "sum_spending"]) {
+      const running = new Promise((r) => (started = r));
+      const reached = new Promise((r) => (stopped = r));
+      const stop = new AbortController();
+      const args = { fiscal_year: "2025", ...(name === "get_agency_spending" ? { agency_code: "056" } : {}) };
+      const gone = assert.rejects(client.callTool({ name, arguments: args }, undefined, { signal: stop.signal }));
+      await running;
+      stop.abort();
+      await gone;
+      await Promise.race([reached, new Promise((_, no) => setTimeout(no, 2000, new Error(`${name}: the cancel did not arrive`)).unref())]);
+    }
+    assert.equal(calls.length, 0);
+  });
 });

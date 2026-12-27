@@ -1,7 +1,7 @@
 /**
  * Single source of truth for the package version (issue #22).
  *
- * The McpServer name/version (src/index.ts) and the outbound User-Agent
+ * The server name/version (src/index.ts) and the outbound User-Agent
  * (src/checkbook.ts) both derive the version from HERE, which reads it straight
  * from package.json. Before this, the three had drifted to 1.0.0 / 1.0.1 /
  * 1.5.0 respectively — and the User-Agent is sent on every request, so the drift

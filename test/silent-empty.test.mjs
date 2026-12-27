@@ -24,7 +24,7 @@ const NO_REAL_CURL = {
   NO_PROXY: "",
   no_proxy: "",
 };
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
@@ -106,7 +106,7 @@ test("callCheckbookApi rejects the real silent-empty reply instead of returning 
 });
 
 test("search_contracts and get_contract surface a silent empty as isError, naming the count", async () => {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "1.0.0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "1.0.0" });
   registerTools(server);
   const client = new Client({ name: "test-client", version: "0.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -170,7 +170,7 @@ test("#42 isRegisteredRevenueFiscalYear matches only registered + revenue + a se
 });
 
 test("#42 search_contracts refuses registered revenue + fiscal_year with guidance and sends NO request", async () => {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "1.0.0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "1.0.0" });
   registerTools(server);
   const client = new Client({ name: "test-client", version: "0.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

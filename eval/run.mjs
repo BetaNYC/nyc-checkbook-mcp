@@ -6,7 +6,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { registerTools } from "../dist/tools.js";
@@ -33,7 +33,7 @@ export async function ask(q) {
     sent.push(String(init?.body ?? ""));
     return new Response(replyBody(q), { status: 200 });
   };
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
   registerTools(server);
   const client = new Client({ name: "eval", version: "0" });
   const [ct, st] = InMemoryTransport.createLinkedPair();

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
@@ -69,7 +69,7 @@ const EXPECTED_TOOLS = [
 ];
 
 test("tools/list exposes the expected tool names", async () => {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "1.0.0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "1.0.0" });
   registerTools(server);
 
   const client = new Client({ name: "test-client", version: "0.0.0" });
@@ -217,7 +217,7 @@ test("request XML for a contracts search carries no prime_vendor criterion and n
 });
 
 test("search_contracts with vendor_name returns actionable guidance, not an opaque API error (#16)", async () => {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "1.0.0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "1.0.0" });
   registerTools(server);
   const client = new Client({ name: "test-client", version: "0.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -390,7 +390,7 @@ test("search_contracts and get_contract send the (status, category) columns on t
     bodies.push(String(init?.body ?? ""));
     return new Response(emptyOk, { status: 200 });
   };
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "1.0.0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "1.0.0" });
   registerTools(server);
   const client = new Client({ name: "test-client", version: "0.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -496,7 +496,7 @@ test("search_nycha_contracts / search_nycedc_contracts send the shape's columns 
     bodies.push(String(init?.body ?? ""));
     return new Response(emptyOk, { status: 200 });
   };
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "1.0.0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "1.0.0" });
   registerTools(server);
   const client = new Client({ name: "test-client", version: "0.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -656,7 +656,7 @@ test("Contracts response columns still exclude 'year' AND the deliberately-exclu
 test("vendor_name still fails fast (#17)", async () => {
   // The contracts domain has no vendor-name request parameter; a name lookup must
   // stop with guidance rather than silently returning unrelated contracts.
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "1.0.0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "1.0.0" });
   registerTools(server);
   const client = new Client({ name: "test-client", version: "0.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -693,11 +693,11 @@ const CONTRACT_FILTER_KEYS = [
 // this pins the seam between them.
 
 test("every contract filter is declared in the advertised strict schema (#19 × #6/#8/#10)", async () => {
-  const server = new McpServer({ name: "test", version: "0.0.0" });
+  const server = new Server({ name: "test", version: "0.0.0" });
   registerTools(server);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test-client", version: "0.0.0" });
-  await Promise.all([server.server.connect(serverTransport), client.connect(clientTransport)]);
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
 
   const { tools } = await client.listTools();
   const searchContracts = tools.find((t) => t.name === "search_contracts");
@@ -740,11 +740,11 @@ test("every contract filter is declared in the advertised strict schema (#19 × 
 // — an invisible failure, which is exactly why it is bounded here instead.
 
 test("search_contracts rejects out-of-range paging and sub-vendor flag values", async () => {
-  const server = new McpServer({ name: "test", version: "0.0.0" });
+  const server = new Server({ name: "test", version: "0.0.0" });
   registerTools(server);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test-client", version: "0.0.0" });
-  await Promise.all([server.server.connect(serverTransport), client.connect(clientTransport)]);
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
 
   const bad = [
     { page_size: 0 },

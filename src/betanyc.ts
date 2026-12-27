@@ -4,17 +4,16 @@
  * platform/system/about-data-standard.md § 3).
  *
  * betanyc-tools.ts is a copy of the workspace's canonical file: never edit it here. It defines
- * the tools in plain JSON Schema. McpServer.registerTool takes zod schemas, so this file
- * registers them through that documented API with zod input schemas equivalent to the
+ * the tools in plain JSON Schema. This server checks every tool's arguments with zod, in one
+ * handler (registerTools in src/tools.ts), so this file has zod input schemas equivalent to the
  * module's (same names, types, optional fields, pattern and limits; `tag` is any string,
  * because the module accepts it in any case; `topic` is any string, because the module checks
  * it against this server's topics), and the handlers return the module's answers (text plus
  * structuredContent) unchanged. test/betanyc-tools.test.mjs compares the advertised schemas
  * with the module's field by field, so a change on either side fails.
  *
- * No outputSchema is registered: registerTool would need the module's nested output schemas
- * rewritten in zod, a second hand-kept copy of them. structuredContent is still returned, and
- * the tests validate it against the module's own outputSchema.
+ * No outputSchema is listed, as before (#76 changed no answer). structuredContent is still
+ * returned, and the tests validate it against the module's own outputSchema.
  *
  * WHATS-CHANGED.md, DATA-SOURCES.json and data.json ship in the npm package (package.json
  * `files`), one level above dist/. The tools read them locally; only the notes (#73) touch the network, in the background.
@@ -24,8 +23,6 @@
  * unavailableSources).
  */
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   ABOUT_BETANYC_TOOL,
   ABOUT_DATA_TOOL,
@@ -138,22 +135,3 @@ export const BETANYC_INPUT_SCHEMAS = {
   // refuses a long one without echoing it.
   about_data: z.object({ topic: z.string().optional().describe(topicProperty.description) }).strict(),
 };
-
-/** Register the three tools on an McpServer, through registerTool. The titles, descriptions
- * (about_data's lists this server's topics) and annotations are the module's own. */
-export function registerBetanycTools(server: McpServer, opts: BetanycToolsOptions): void {
-  const shared = betanycTools(opts);
-  for (const def of shared.tools) {
-    const name = def.name as keyof typeof BETANYC_INPUT_SCHEMAS;
-    server.registerTool(
-      name,
-      {
-        title: def.title,
-        description: def.description,
-        inputSchema: BETANYC_INPUT_SCHEMAS[name],
-        annotations: def.annotations,
-      },
-      async (args: unknown) => shared.call(name, args) as CallToolResult
-    );
-  }
-}

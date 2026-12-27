@@ -3,14 +3,14 @@
 // tools/list a client sees, so a tool registered without annotations fails here.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { registerTools } from "../dist/tools.js";
 import { assertEveryToolAnnotated, BETANYC_TOOL_NAMES } from "../dist/betanyc-tools.js";
 
 async function listTools() {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
   registerTools(server);
   const client = new Client({ name: "annotations-test", version: "0" });
   const [ct, st] = InMemoryTransport.createLinkedPair();

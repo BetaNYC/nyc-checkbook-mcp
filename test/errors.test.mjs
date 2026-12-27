@@ -2,7 +2,7 @@
 // to try, no stack trace, and at most 500 characters of the API's own words.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { registerTools, failure, VENDOR_NAME_UNSUPPORTED_MESSAGE } from "../dist/tools.js";
@@ -26,7 +26,7 @@ const CASES = [
 ];
 
 async function connect() {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
   registerTools(server);
   const client = new Client({ name: "errors-test", version: "0" });
   const [ct, st] = InMemoryTransport.createLinkedPair();

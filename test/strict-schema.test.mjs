@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { registerTools, VENDOR_NAME_UNSUPPORTED_MESSAGE } from "../dist/tools.js";
@@ -25,7 +25,7 @@ const CONTRACTS_XML = readFileSync(join(fixtures, "contracts-response.xml"), "ut
 
 /** Connect a client to a server with the real tools registered. */
 async function connect() {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "1.0.0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "1.0.0" });
   registerTools(server);
   const client = new Client({ name: "test-client", version: "0.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

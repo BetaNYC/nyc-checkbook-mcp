@@ -16,7 +16,7 @@
  */
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { fetchWithRetry, DEFAULT_RETRY_POLICY, CheckbookApiError } from "../dist/checkbook.js";
@@ -33,7 +33,7 @@ beforeEach(() => {
 });
 
 async function connect() {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
   registerTools(server);
   const client = new Client({ name: "bench-test", version: "0" });
   const [ct, st] = InMemoryTransport.createLinkedPair();

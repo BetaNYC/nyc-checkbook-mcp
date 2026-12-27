@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
@@ -23,7 +23,7 @@ const LIST = {
 const URGENT = "- Checkbook NYC is down.";
 
 async function connect({ notes }) {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "0" }, { instructions: "own words" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "0" }, { instructions: "own words" });
   registerTools(server);
   const [ct, st] = InMemoryTransport.createLinkedPair();
   const notices = createNotices({

@@ -29,6 +29,16 @@ Moves to BetaNYC's shared module 1.6.0.
   by default.
 - `scripts/local-data/build-spending.mjs` builds and checks the file from Checkbook NYC's download.
 
+### Changed
+
+- Every tool call now goes through one low-level `CallToolRequestSchema` handler (`registerTools` in
+  `src/tools.ts`), the shape BetaNYC's other servers use, instead of `McpServer.registerTool` (#76).
+  `test/wire.test.mjs` compares the tool list, answers, errors and requests, byte for byte, with a
+  recording made before the change. One thing depended on the version of the MCP SDK installed and
+  no longer does: a call that leaves `arguments` out is taken as `{}`. The newer SDKs that npx
+  installs did that already; 1.29.0, the one in this repo's lockfile, refused it. The SDK must now
+  be 1.29.0 or newer.
+
 ## [1.9.0] - 2026-12-23
 
 Fixes from the MCP test bench of 2026-12-23. Still on BetaNYC's shared module 1.5.2.

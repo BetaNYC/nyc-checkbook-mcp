@@ -2,7 +2,8 @@
  * Tool registration for the NYC Checkbook MCP server.
  *
  * Zod schemas here are the single source of truth for each tool's input
- * schema — the SDK's McpServer converts them to JSON Schema for tools/list.
+ * schema: tools/list gives them as JSON Schema, and the one tools/call handler
+ * (registerTools) parses the arguments with them (#76).
  *
  * The domain contracts (criteria names, response columns, required-field
  * rules, and the smart_search availability handling) match the live
@@ -13,8 +14,16 @@
  */
 
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { getParseErrorMessage } from "@modelcontextprotocol/sdk/server/zod-compat.js";
+import { toJsonSchemaCompat } from "@modelcontextprotocol/sdk/server/zod-json-schema-compat.js";
+import {
+  CallToolRequestSchema,
+  ErrorCode,
+  ListToolsRequestSchema,
+  McpError,
+  type CallToolResult,
+} from "@modelcontextprotocol/sdk/types.js";
 import {
   callCheckbookApi,
   CheckbookApiError,
@@ -23,7 +32,7 @@ import {
   type Criteria,
   type DataDomain,
 } from "./checkbook.js";
-import { registerBetanycTools, SPENDING_COPY_SOURCE } from "./betanyc.js";
+import { BETANYC_INPUT_SCHEMAS, betanycTools, SPENDING_COPY_SOURCE } from "./betanyc.js";
 import {
   aboutCopy,
   BadFilterError,
@@ -38,7 +47,7 @@ import {
   type SumGroup,
 } from "./local-spending.js";
 import type { LocalTable } from "./local-store.js";
-import { errorSummary, officialKind, parseDataSources, provenance, readOnlyAnnotations, toolError } from "./betanyc-tools.js";
+import { errorSummary, officialKind, parseDataSources, provenance, readOnlyAnnotations, toolError, type ToolAnnotations } from "./betanyc-tools.js";
 import { readFileSync } from "node:fs";
 
 // ─── Disclaimer ──────────────────────────────────────────────────────────────
@@ -583,9 +592,7 @@ const VENDOR_ALIAS_HINT =
  * zod strips unknown keys by default, so an invented parameter vanished silently
  * and the tool answered a different question with real, correctly formatted data
  * — undetectable by the calling model. `.strict()` makes it a parse error, which
- * the SDK raises before the handler runs. Passing a full ZodObject (rather than a
- * raw shape) is supported: the SDK's getZodSchemaObject returns a schema instance
- * unchanged and only wraps bare raw shapes.
+ * parseArgs raises before the tool's own code runs.
  *
  * `aliases` maps a guess we have actually observed to guidance naming the real
  * parameter, so the caller lands on the fix rather than a bare unrecognized-key error.
@@ -973,20 +980,93 @@ export function nychaContractsCriteria(input: NychaContractsInput): Criteria[] {
   return criteria;
 }
 
-// ─── Tool registration ───────────────────────────────────────────────────────
+// ─── The tools, and the one handler that answers them (#76) ──────────────────
+
+/** One tool: what tools/list says about it, and how it answers. `inputSchema` is the only
+ * description of its arguments: tools/list gives it as JSON Schema, and the handler parses with it. */
+interface Tool {
+  name: string;
+  title?: string;
+  description: string;
+  inputSchema: z.AnyZodObject;
+  annotations: ToolAnnotations;
+  answer: (input: unknown, signal: AbortSignal) => CallToolResult | Promise<CallToolResult>;
+}
+
+/** A Tool whose `answer` takes the arguments as its own schema parses them. */
+function defineTool<S extends z.AnyZodObject>(
+  name: string,
+  about: Pick<Tool, "description" | "annotations"> & { inputSchema: S },
+  answer: (input: z.infer<S>, extra: { signal: AbortSignal }) => Promise<CallToolResult>
+): Tool {
+  return { name, ...about, answer: (input, signal) => answer(input as z.infer<S>, { signal }) };
+}
+
+/** The arguments, checked and with defaults filled in, or an error naming each bad one, in the words
+ * of the SDK that is installed. A call may leave `arguments` out: that is the same as `{}`. McpServer
+ * took it that way in newer SDKs, the ones npx installs, and refused it in 1.29.0. */
+async function parseArgs(tool: Tool, args: unknown): Promise<unknown> {
+  const parsed = await tool.inputSchema.safeParseAsync(args ?? {});
+  if (parsed.success) return parsed.data;
+  throw new McpError(ErrorCode.InvalidParams, `Input validation error: Invalid arguments for tool ${tool.name}: ${getParseErrorMessage(parsed.error)}`);
+}
 
 /**
- * Register every tool: this server's Checkbook tools, then whats_changed, about_betanyc and
+ * Give the server its tools: this server's Checkbook tools, then whats_changed, about_betanyc and
  * about_data, the three tools BetaNYC adds to each of its MCP servers (src/betanyc.ts).
  * about_data is told whether smart_search is on, so it does not describe an off tool's
  * source as "fetched when you ask".
+ *
+ * Every call to every tool goes through the one CallToolRequestSchema handler below, as on
+ * BetaNYC's other servers, so a change for all tools has one place to go. The words of its errors
+ * are the ones the SDK's McpServer used before (test/wire.test.mjs compares them byte for byte).
  */
-export function registerTools(server: McpServer, local: LocalSpending | undefined = localSpendingFromEnv()): void {
-  registerCheckbookTools(server, local);
-  registerBetanycTools(server, {
+export function registerTools(server: Server, local: LocalSpending | undefined = localSpendingFromEnv()): void {
+  const shared = betanycTools({
     smartSearch: smartSearchEnabled(),
     ...(local ? { spendingCopyDate: () => local.store.peek("spending")?.dataDate ?? null } : {}),
   });
+  const tools: Tool[] = [
+    ...checkbookTools(local),
+    ...shared.tools.map(({ name, title, description, annotations }) => ({
+      name,
+      title,
+      description,
+      annotations,
+      inputSchema: BETANYC_INPUT_SCHEMAS[name as keyof typeof BETANYC_INPUT_SCHEMAS],
+      answer: (input: unknown) => shared.call(name, input) as CallToolResult,
+    })),
+  ];
+  const byName = new Map(tools.map((t) => [t.name, t]));
+  const list = tools.map(({ name, title, description, inputSchema, annotations }) => ({
+    name,
+    title,
+    description,
+    inputSchema: toJsonSchemaCompat(inputSchema, { strictUnions: true, pipeStrategy: "input" }) as { type: "object" },
+    annotations,
+    execution: { taskSupport: "forbidden" as const },
+  }));
+
+  server.registerCapabilities({ tools: { listChanged: true } });
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: list }));
+  server.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
+    const { name, arguments: args } = request.params;
+    try {
+      const tool = byName.get(name);
+      if (!tool) throw new McpError(ErrorCode.InvalidParams, `Tool ${name} not found`);
+      const result = await tool.answer(await parseArgs(tool, args), signal);
+      // Two turns of the promise queue, as many as McpServer took here. They let a
+      // refusal of a call sent just before this one go out first. That order decides which answer
+      // carries BetaNYC's news, which goes out once (withNotices in betanyc-tools.ts).
+      await null;
+      await null;
+      return result;
+    } catch (err) {
+      // An answer that says it is an error, never a protocol error, so the model can read it.
+      return { content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }], isError: true };
+    }
+  });
+
   // Check the file now, so the first question does not wait for it. Problems go to stderr, and
   // the questions then go to the live API.
   local?.store.table("spending").catch(() => undefined);
@@ -995,590 +1075,592 @@ export function registerTools(server: McpServer, local: LocalSpending | undefine
 // Every Checkbook tool only reads, and calls the live Checkbook NYC API, so each one is
 // readOnlyHint: true, openWorldHint: true (#50). smart_search too: when it is turned on, it
 // calls the checkbooknyc.com website. test/annotations.test.mjs fails on a tool without them.
-function registerCheckbookTools(server: McpServer, local: LocalSpending | undefined): void {
+function checkbookTools(local: LocalSpending | undefined): Tool[] {
   // `live` is a parameter only where there is a copy to choose against; elsewhere every answer is live.
   const liveShape = (local ? { live: liveSchema } : {}) as { live: typeof liveSchema };
-  server.registerTool(
-    "smart_search",
-    {
-      annotations: readOnlyAnnotations(true, "Smart search (off by default)"),
-      description:
-        "DISABLED BY DEFAULT (opt in with CHECKBOOK_ENABLE_SMART_SEARCH=1). The " +
-        "checkbooknyc.com /smart_search endpoint is not a supported Checkbook NYC API " +
-        "endpoint — it is a WAF-fronted, JavaScript-rendered web page — so this server " +
-        "does not call it by default. Prefer the structured tools: search_spending" +
-        "(payee_name=…) to find checks paid to a named vendor, search_contracts for " +
-        "contract filters. When disabled (or when opted-in but WAF-blocked) this returns " +
-        "structured fallback guidance rather than data.",
-      inputSchema: strictSchema({
-        query: z
-          .string()
-          .describe("Search term — product name, vendor name, keyword, or phrase"),
-        limit: z
-          .number()
-          .int()
-          .min(1)
-          .max(100)
-          .optional()
-          .describe("Max results to return (default 25, max 100)"),
-      }),
-    },
-    async ({ query, limit }) =>
-      guard(async () => {
-        // Hard-gate (issue #25): do not touch the unsupported endpoint unless the
-        // operator has explicitly opted in. Fail fast BEFORE any network call.
-        if (!smartSearchEnabled()) {
-          throw new GuidanceError(SMART_SEARCH_DISABLED_MESSAGE);
-        }
-        const result = await smartSearch(query, limit ?? 25);
-        if (!result.available) {
-          throw new GuidanceError(`Smart search is not available: ${result.reason?.replace(/\.$/, "")}. ${result.fallback ?? ""}`.trim());
-        }
-        return textResult("smart_search", {
-          query,
-          total_results: result.total,
-          returned: result.results.length,
-          showing: showing(result.total, 1, limit ?? 25, result.results.length),
-          results: result.results,
-        });
-      })
-  );
-
-  server.registerTool(
-    "search_contracts",
-    {
-      annotations: readOnlyAnnotations(true, "Search contracts"),
-      description:
-        "Search NYC registered and pending contracts with structured filters. " +
-        "Filter by agency, vendor_code, contract ID, date range, amount range, industry, MWBE category, and more. " +
-        "No vendor-name filter (vendor_code only). " + VENDOR_NAME_TIP + " " +
-        "KNOWN API LIMITATION: registered revenue contracts (category 'revenue') with fiscal_year return no rows " +
-        "from Checkbook NYC (a match count, no records), so the tool refuses that combination without sending a request; omit fiscal_year and filter by dates instead.",
-      inputSchema: strictSchema({
-        status: z
-          .enum(["registered", "pending"])
-          .optional()
-          .default("registered")
-          .describe("Contract status (default: registered)"),
-        category: z
-          .enum(["expense", "revenue", "all"])
-          .optional()
-          .default("expense")
-          .describe(
-            "Contract category (default: expense). " + CONTRACT_FIELDS
-          ),
-        fiscal_year: fiscalYearSchema,
-        agency_code: z
-          .string()
-          .optional()
-          .describe(AGENCY_CODE),
-        vendor_name: z
-          .string()
-          .optional()
-          .describe(
-            "NOT SUPPORTED: no vendor-name filter. Use vendor_code. " + VENDOR_NAME_TIP
-          ),
-        vendor_code: z.string().optional().describe("Vendor identification code (the only vendor filter for contracts)"),
-        contract_id: z
-          .string()
-          .optional()
-          .describe("Contract number, e.g. 'CT185820201424467'"),
-        amount_min: z.number().optional().describe("Minimum current contract amount"),
-        amount_max: z.number().optional().describe("Maximum current contract amount"),
-        start_date_from: z
-          .string()
-          .optional()
-          .describe("Contract start date range begin (YYYY-MM-DD)"),
-        start_date_to: z
-          .string()
-          .optional()
-          .describe("Contract start date range end (YYYY-MM-DD)"),
-        end_date_from: z
-          .string()
-          .optional()
-          .describe("Contract end date range begin (YYYY-MM-DD)"),
-        end_date_to: z
-          .string()
-          .optional()
-          .describe("Contract end date range end (YYYY-MM-DD)"),
-        award_method: z.string().optional().describe("Award method code"),
-        mwbe_category: z.string().optional().describe("M/WBE category code"),
-        industry: z.string().optional().describe("Industry code"),
-        contract_type: z.string().optional().describe("Contract type code"),
-        purpose: z
-          .string()
-          .optional()
-          .describe(
-            "Contract purpose keyword (server-side 'contains' match). " +
-              "Live-verified 2026-07-28. purpose='software' returned 168 of 19,139 registered/expense FY2025."
-          ),
-        pin: z
-          .string()
-          .optional()
-          .describe(
-            "Contract PIN / tracking number. Live-verified 2026-07-28. An exact PIN returned exactly 1 record."
-          ),
-        registration_date_from: z
-          .string()
-          .optional()
-          .describe(
-            "Registration date range begin (YYYY-MM-DD). Registered contracts only. " +
-              "Live-verified 2026-07-28."
-          ),
-        registration_date_to: z
-          .string()
-          .optional()
-          .describe(
-            "Registration date range end (YYYY-MM-DD). Registered contracts only. " +
-              "Live-verified 2026-07-28. A 6-month range returned 9,599 of 19,139."
-          ),
-        received_date_from: z
-          .string()
-          .optional()
-          .describe(
-            "Received date range begin (YYYY-MM-DD). Pending contracts only (registered " +
-              "use registration_date). Live-verified 2026-07-28. An open-ended range returned the full pending set."
-          ),
-        received_date_to: z
-          .string()
-          .optional()
-          .describe(
-            "Received date range end (YYYY-MM-DD). Pending contracts only. Live-verified 2026-07-28."
-          ),
-        contract_includes_sub_vendors: z
-          .number()
-          .int()
-          .min(0)
-          .max(99)
-          .optional()
-          .describe(
-            "Sub-vendor flag: 1 = contracts that include sub-vendors. Registered contracts " +
-              "only. Live-verified 2026-07-28. 1 returned 3,246 of 19,139 registered/expense FY2025; 0 returned 0. " +
-              "This is an INTEGER, not a status code — the API rejects a non-numeric value " +
-              "with \"is not of data type integer\", and it does so as HTTP 200 with a " +
-              "plain-text (non-XML) body, which parses as an empty response. Note the " +
-              "response column of the same name reports 'N/A', so an observed column value " +
-              "cannot be fed back in as a filter value."
-          ),
-        include_sub_vendors: z
-          .boolean()
-          .optional()
-          .default(false)
-          .describe(
-            "Include sub-vendor / subcontractor detail columns (sub_vendor, " +
-              "sub_vendor_mwbe_category, sub_contract_current_amount, etc.) in the response. " +
-              "Applies to registered expense/all contracts only; ignored for status='pending' " +
-              "and for category='revenue', whose domains list no sub-vendor columns."
-          ),
-        page: pageSchema,
-        page_size: pageSizeSchema,
-      }, { vendor: VENDOR_ALIAS_HINT }),
-    },
-    async (input) =>
-      guard(() => {
-        if (input.vendor_name) {
-          throw new GuidanceError(VENDOR_NAME_UNSUPPORTED_MESSAGE);
-        }
-        const criteria = contractsCriteria(input);
-        if (isRegisteredRevenueFiscalYear(criteria)) {
-          // Fail fast, no network call (#42 upstream limitation).
-          throw new GuidanceError(REVENUE_FISCAL_YEAR_UNSUPPORTED_MESSAGE);
-        }
-        return runSearch(
-          "search_contracts",
-          "Contracts",
-          contractsColumns(criteria, input.include_sub_vendors),
-          criteria,
-          input.page,
-          input.page_size,
-          input.status === "registered" && sendsFiscalYear(criteria) ? { note: FISCAL_YEAR_AMOUNTS_NOTE } : undefined
-        );
-      })
-  );
-
-  server.registerTool(
-    "get_contract",
-    {
-      annotations: readOnlyAnnotations(true, "Get one contract"),
-      description:
-        "Look up a single NYC contract by its contract ID. Returns full contract details. " +
-        "Use this after finding a contract ID via search_contracts or search_spending. " +
-        CONTRACT_FIELDS,
-      inputSchema: strictSchema({
-        contract_id: z
-          .string()
-          .describe("Contract ID, e.g. 'CT185820201424467' or 'DO185820252009241'"),
-        status: z
-          .enum(["registered", "pending"])
-          .optional()
-          .default("registered")
-          .describe("Contract status (default: registered)"),
-        category: z
-          .enum(["expense", "revenue"])
-          .optional()
-          .default("expense")
-          .describe("Contract category (default: expense)"),
-      }),
-    },
-    async ({ contract_id, status, category }) =>
-      guard(async () => {
-        const criteria: Criteria[] = [
-          { name: "status", type: "value", value: status },
-          { name: "category", type: "value", value: category },
-          { name: "contract_id", type: "value", value: contract_id },
-        ];
-        const result = await callCheckbookApi({
-          type_of_data: "Contracts",
-          records_from: 1,
-          max_records: GET_CONTRACT_MAX,
-          criteria,
-          // Per (status, category), as search_contracts does (#42). Sending the
-          // expense list for category=revenue failed every revenue lookup.
-          response_columns: contractsColumns(criteria),
-        });
-        // No `error` field: an upstream failure throws (issue #21) and is
-        // surfaced by guard(), so `records` is only ever a genuine result set.
-        // Up to GET_CONTRACT_MAX rows (one per version or line), with the count, so a
-        // contract with more is never cut off silently (#54).
-        return textResult("get_contract", {
-          contract_id,
-          total_records: result.total_records,
-          showing:
-            result.total_records > result.records.length
-              ? `Showing the first ${result.records.length} of ${result.total_records} records for this contract. ` +
-                `For all of them, use search_contracts with contract_id="${contract_id}" and page/page_size.`
-              : showing(result.total_records, 1, GET_CONTRACT_MAX, result.records.length),
-          records: result.records,
-        });
-      })
-  );
-
-  server.registerTool(
-    "search_spending",
-    {
-      annotations: readOnlyAnnotations(true, "Search spending"),
-      description:
-        "Search NYC spending (check) records. Filter by agency, payee, contract, date range, amount, or expense category. " +
-        "Either fiscal_year or issue_date_from is required." +
-        (local ? ` ${COPY_TIP} For totals, use sum_spending.` : ""),
-      inputSchema: strictSchema({
-        ...(local ? copyFilters : spendingFilters),
-        page: pageSchema,
-        page_size: pageSizeSchema,
-        ...liveShape,
-      }),
-    },
-    async (input, { signal }) =>
-      guard(() => {
-        if (!input.fiscal_year && !input.issue_date_from) {
-          throw new GuidanceError("Either fiscal_year or issue_date_from is required. Give one, for example fiscal_year=\"2026\".");
-        }
-        return spendingPage(local, "search_spending", spendingCriteria(input), input, signal);
-      })
-  );
-
-  server.registerTool(
-    "search_budget",
-    {
-      annotations: readOnlyAnnotations(true, "Search budget"),
-      description: "Search NYC budget data by agency, department, fiscal year, or budget code.",
-      inputSchema: strictSchema({
-        fiscal_year: fiscalYearSchema,
-        agency_code: agencyCodeSchema,
-        department_code: z.string().optional().describe("Department code"),
-        budget_code: z.string().optional().describe("Budget code"),
-        page: pageSchema,
-        page_size: pageSizeSchema,
-      }),
-    },
-    async (input) =>
-      guard(() =>
-        runSearch(
-          "search_budget",
-          "Budget",
-          DEFAULT_COLUMNS["Budget"],
-          // The Budget domain's year criterion is named "year", not "fiscal_year".
-          valueCriteria(input, {
-            fiscal_year: "year",
-            agency_code: "agency_code",
-            department_code: "department_code",
-            budget_code: "budget_code",
-          }),
-          input.page,
-          input.page_size
-        )
-      )
-  );
-
-  server.registerTool(
-    "search_payroll",
-    {
-      annotations: readOnlyAnnotations(true, "Search payroll"),
-      description:
-        "Search NYC payroll records by agency, job title, pay frequency, pay date, or amount range. " +
-        "Requires fiscal_year or calendar_year. " +
-        "NOTE: no employee names, and no search by name. Each row is one unnamed payment; several can share " +
-        "an agency, title and pay date, so one is not the group's total.",
-      inputSchema: strictSchema({
-        fiscal_year: z
-          .string()
-          .optional()
-          .describe("Fiscal year, e.g. '2026'. Either fiscal_year or calendar_year is required."),
-        calendar_year: z
-          .string()
-          .optional()
-          .describe("Calendar year, e.g. '2025'. Either fiscal_year or calendar_year is required."),
-        agency_code: z
-          .string()
-          .optional()
-          .describe(AGENCY_CODE),
-        title: z.string().optional().describe("Job title (partial match)"),
-        pay_frequency: z
-          .string()
-          .optional()
-          .describe("Pay frequency, e.g. 'BI-WEEKLY', 'SUPPLEMENTAL'"),
-        pay_date_from: z.string().optional().describe("Pay date range start (YYYY-MM-DD)"),
-        pay_date_to: z.string().optional().describe("Pay date range end (YYYY-MM-DD)"),
-        amount_min: z.number().optional().describe("Minimum payment amount"),
-        amount_max: z.number().optional().describe("Maximum payment amount"),
-        page: pageSchema,
-        page_size: pageSizeSchema,
-      }),
-    },
-    async (input) =>
-      guard(() => {
-        if (!input.fiscal_year && !input.calendar_year) {
-          throw new GuidanceError("Either fiscal_year or calendar_year is required. Give one, for example fiscal_year=\"2026\".");
-        }
-        const criteria = valueCriteria(input, {
-          fiscal_year: "fiscal_year",
-          calendar_year: "calendar_year",
-          agency_code: "agency_code",
-          title: "title",
-          pay_frequency: "pay_frequency",
-        });
-        const payDate = rangeCriterion("pay_date", input.pay_date_from, input.pay_date_to, "1990-01-01", "2099-12-31");
-        if (payDate) criteria.push(payDate);
-        const amount = rangeCriterion("amount", input.amount_min, input.amount_max, "0", "99999999");
-        if (amount) criteria.push(amount);
-        return runSearch("search_payroll", "Payroll", DEFAULT_COLUMNS["Payroll"], criteria, input.page, input.page_size);
-      })
-  );
-
-  server.registerTool(
-    "search_revenue",
-    {
-      annotations: readOnlyAnnotations(true, "Search revenue"),
-      description:
-        "Search NYC revenue data by agency, revenue category/class/source, fund class, or fiscal year.",
-      inputSchema: strictSchema({
-        fiscal_year: z.string().optional().describe("Fiscal year, e.g. '2026'"),
-        budget_fiscal_year: z.string().optional().describe("Budget fiscal year, e.g. '2026'"),
-        agency_code: agencyCodeSchema,
-        revenue_category: z
-          .string()
-          .optional()
-          .describe("2-character revenue category code (not the category name)"),
-        revenue_class: z.string().optional().describe("Revenue class code"),
-        revenue_source: z.string().optional().describe("Revenue source code"),
-        fund_class: z.string().optional().describe("Fund class code"),
-        funding_class: z.string().optional().describe("Funding class code"),
-        page: pageSchema,
-        page_size: pageSizeSchema,
-      }),
-    },
-    async (input) =>
-      guard(() =>
-        runSearch(
-          "search_revenue",
-          "Revenue",
-          DEFAULT_COLUMNS["Revenue"],
-          valueCriteria(input, {
-            fiscal_year: "fiscal_year",
-            budget_fiscal_year: "budget_fiscal_year",
-            agency_code: "agency_code",
-            revenue_category: "revenue_category",
-            revenue_class: "revenue_class",
-            revenue_source: "revenue_source",
-            fund_class: "fund_class",
-            funding_class: "funding_class",
-          }),
-          input.page,
-          input.page_size
-        )
-      )
-  );
-
-  server.registerTool(
-    "get_agency_spending",
-    {
-      annotations: readOnlyAnnotations(true, "Agency spending for a year"),
-      description:
-        "Get all spending for a specific NYC agency in a fiscal year. " +
-        "A convenience wrapper around search_spending for agency-level financial overview." +
-        (local ? ` ${COPY_TIP}` : ""),
-      inputSchema: strictSchema({
-        agency_code: z
-          .string()
-          .describe(AGENCY_CODE),
-        fiscal_year: z.string().describe("Fiscal year, e.g. '2024'"),
-        page: pageSchema,
-        page_size: pageSizeSchema,
-        ...liveShape,
-      }),
-    },
-    async (input, { signal }) =>
-      guard(() => {
-        const { agency_code, fiscal_year } = input;
-        return spendingPage(
-          local,
-          "get_agency_spending",
-          [
-            { name: "agency_code", type: "value", value: agency_code },
-            { name: "fiscal_year", type: "value", value: fiscal_year },
-          ],
-          input,
-          signal,
-          { agency_code, fiscal_year }
-        );
-      })
-  );
-
-  // Only with a local copy: the live API lists checks but cannot add them up.
-  if (local) {
-    server.registerTool(
-      "sum_spending",
+  return [
+    defineTool(
+      "smart_search",
       {
-        annotations: readOnlyAnnotations(false, "Add up spending"),
+        annotations: readOnlyAnnotations(true, "Smart search (off by default)"),
         description:
-          "Add up NYC checks: the total and the number of checks for any mix of filters, and, with group_by, " +
-          "the totals by year, month, agency, payee, contract or category. Sub-vendor records are left out, so no money is counted twice. " +
-          "Use this for any 'how much' or 'who got the most' question. From BetaNYC's copy of Checkbook NYC; each answer gives its date.",
+          "DISABLED BY DEFAULT (opt in with CHECKBOOK_ENABLE_SMART_SEARCH=1). The " +
+          "checkbooknyc.com /smart_search endpoint is not a supported Checkbook NYC API " +
+          "endpoint — it is a WAF-fronted, JavaScript-rendered web page — so this server " +
+          "does not call it by default. Prefer the structured tools: search_spending" +
+          "(payee_name=…) to find checks paid to a named vendor, search_contracts for " +
+          "contract filters. When disabled (or when opted-in but WAF-blocked) this returns " +
+          "structured fallback guidance rather than data.",
         inputSchema: strictSchema({
-          ...copyFilters,
-          group_by: z.enum(Object.keys(SUM_GROUPS) as [SumGroup, ...SumGroup[]]).optional().describe("Break the total down by this"),
-          limit: z.number().int().min(1).max(SUM_LIMIT_MAX).optional().default(25).describe(`Groups to list (default: 25, max: ${SUM_LIMIT_MAX})`),
+          query: z
+            .string()
+            .describe("Search term — product name, vendor name, keyword, or phrase"),
+          limit: z
+            .number()
+            .int()
+            .min(1)
+            .max(100)
+            .optional()
+            .describe("Max results to return (default 25, max 100)"),
         }),
       },
-      async (input, { signal }) => guard(() => spendingSum(local, spendingCriteria(input), input.group_by, input.limit, signal))
-    );
-  }
+      async ({ query, limit }) =>
+        guard(async () => {
+          // Hard-gate (issue #25): do not touch the unsupported endpoint unless the
+          // operator has explicitly opted in. Fail fast BEFORE any network call.
+          if (!smartSearchEnabled()) {
+            throw new GuidanceError(SMART_SEARCH_DISABLED_MESSAGE);
+          }
+          const result = await smartSearch(query, limit ?? 25);
+          if (!result.available) {
+            throw new GuidanceError(`Smart search is not available: ${result.reason?.replace(/\.$/, "")}. ${result.fallback ?? ""}`.trim());
+          }
+          return textResult("smart_search", {
+            query,
+            total_results: result.total,
+            returned: result.results.length,
+            showing: showing(result.total, 1, limit ?? 25, result.results.length),
+            results: result.results,
+          });
+        })
+    ),
 
-  server.registerTool(
-    "search_nycedc_contracts",
-    {
-      annotations: readOnlyAnnotations(true, "Search NYCEDC contracts"),
-      description:
-        "Search NYCEDC / Other Government Entities (OGE) contracts (Checkbook domain Contracts_OGE). " +
-        "These are separate from citywide contracts and cover economic-development-corporation and " +
-        "other-government-entity agreements. Registered expense contracts only. Filter by fiscal year, " +
-        "vendor, entity contract number, OGE agency code, award method, expense category, budget name, " +
-        "commodity line, amount, and date ranges.",
-      inputSchema: strictSchema({
-        fiscal_year: fiscalYearSchema,
-        vendor_name: z
-          .string()
-          .optional()
-          .describe(`Prime vendor name (first 3 characters matched). ${RESELLER_TIP}`),
-        contract_id: z.string().optional().describe("Contract number"),
-        entity_contract_number: z
-          .string()
-          .optional()
-          .describe("OGE entity contract number"),
-        other_government_entities_code: z
-          .string()
-          .optional()
-          .describe("OGE agency code (identifies the other government entity)"),
-        award_method: z.string().optional().describe("Award method code"),
-        expense_category: z.string().optional().describe("Expense category code"),
-        budget_name: z
-          .string()
-          .optional()
-          .describe("Budget name (first 3 characters matched)"),
-        commodity_line: z.string().optional().describe("Commodity line code (EDC contracts)"),
-        pin: z.string().optional().describe("Contract PIN / tracking number"),
-        amount_min: z.number().optional().describe("Minimum current contract amount"),
-        amount_max: z.number().optional().describe("Maximum current contract amount"),
-        start_date_from: z.string().optional().describe("Start date range begin (YYYY-MM-DD)"),
-        start_date_to: z.string().optional().describe("Start date range end (YYYY-MM-DD)"),
-        end_date_from: z.string().optional().describe("End date range begin (YYYY-MM-DD)"),
-        end_date_to: z.string().optional().describe("End date range end (YYYY-MM-DD)"),
-        page: pageSchema,
-        page_size: pageSizeSchema,
-      }),
-    },
-    async (input) =>
-      guard(() => {
-        const criteria = nycedcContractsCriteria(input);
-        return runSearch(
-          "search_nycedc_contracts",
-          "Contracts_OGE",
-          nycedcContractsColumns(criteria),
-          criteria,
-          input.page,
-          input.page_size
-        );
-      })
-  );
+    defineTool(
+      "search_contracts",
+      {
+        annotations: readOnlyAnnotations(true, "Search contracts"),
+        description:
+          "Search NYC registered and pending contracts with structured filters. " +
+          "Filter by agency, vendor_code, contract ID, date range, amount range, industry, MWBE category, and more. " +
+          "No vendor-name filter (vendor_code only). " + VENDOR_NAME_TIP + " " +
+          "KNOWN API LIMITATION: registered revenue contracts (category 'revenue') with fiscal_year return no rows " +
+          "from Checkbook NYC (a match count, no records), so the tool refuses that combination without sending a request; omit fiscal_year and filter by dates instead.",
+        inputSchema: strictSchema({
+          status: z
+            .enum(["registered", "pending"])
+            .optional()
+            .default("registered")
+            .describe("Contract status (default: registered)"),
+          category: z
+            .enum(["expense", "revenue", "all"])
+            .optional()
+            .default("expense")
+            .describe(
+              "Contract category (default: expense). " + CONTRACT_FIELDS
+            ),
+          fiscal_year: fiscalYearSchema,
+          agency_code: z
+            .string()
+            .optional()
+            .describe(AGENCY_CODE),
+          vendor_name: z
+            .string()
+            .optional()
+            .describe(
+              "NOT SUPPORTED: no vendor-name filter. Use vendor_code. " + VENDOR_NAME_TIP
+            ),
+          vendor_code: z.string().optional().describe("Vendor identification code (the only vendor filter for contracts)"),
+          contract_id: z
+            .string()
+            .optional()
+            .describe("Contract number, e.g. 'CT185820201424467'"),
+          amount_min: z.number().optional().describe("Minimum current contract amount"),
+          amount_max: z.number().optional().describe("Maximum current contract amount"),
+          start_date_from: z
+            .string()
+            .optional()
+            .describe("Contract start date range begin (YYYY-MM-DD)"),
+          start_date_to: z
+            .string()
+            .optional()
+            .describe("Contract start date range end (YYYY-MM-DD)"),
+          end_date_from: z
+            .string()
+            .optional()
+            .describe("Contract end date range begin (YYYY-MM-DD)"),
+          end_date_to: z
+            .string()
+            .optional()
+            .describe("Contract end date range end (YYYY-MM-DD)"),
+          award_method: z.string().optional().describe("Award method code"),
+          mwbe_category: z.string().optional().describe("M/WBE category code"),
+          industry: z.string().optional().describe("Industry code"),
+          contract_type: z.string().optional().describe("Contract type code"),
+          purpose: z
+            .string()
+            .optional()
+            .describe(
+              "Contract purpose keyword (server-side 'contains' match). " +
+                "Live-verified 2026-07-28. purpose='software' returned 168 of 19,139 registered/expense FY2025."
+            ),
+          pin: z
+            .string()
+            .optional()
+            .describe(
+              "Contract PIN / tracking number. Live-verified 2026-07-28. An exact PIN returned exactly 1 record."
+            ),
+          registration_date_from: z
+            .string()
+            .optional()
+            .describe(
+              "Registration date range begin (YYYY-MM-DD). Registered contracts only. " +
+                "Live-verified 2026-07-28."
+            ),
+          registration_date_to: z
+            .string()
+            .optional()
+            .describe(
+              "Registration date range end (YYYY-MM-DD). Registered contracts only. " +
+                "Live-verified 2026-07-28. A 6-month range returned 9,599 of 19,139."
+            ),
+          received_date_from: z
+            .string()
+            .optional()
+            .describe(
+              "Received date range begin (YYYY-MM-DD). Pending contracts only (registered " +
+                "use registration_date). Live-verified 2026-07-28. An open-ended range returned the full pending set."
+            ),
+          received_date_to: z
+            .string()
+            .optional()
+            .describe(
+              "Received date range end (YYYY-MM-DD). Pending contracts only. Live-verified 2026-07-28."
+            ),
+          contract_includes_sub_vendors: z
+            .number()
+            .int()
+            .min(0)
+            .max(99)
+            .optional()
+            .describe(
+              "Sub-vendor flag: 1 = contracts that include sub-vendors. Registered contracts " +
+                "only. Live-verified 2026-07-28. 1 returned 3,246 of 19,139 registered/expense FY2025; 0 returned 0. " +
+                "This is an INTEGER, not a status code — the API rejects a non-numeric value " +
+                "with \"is not of data type integer\", and it does so as HTTP 200 with a " +
+                "plain-text (non-XML) body, which parses as an empty response. Note the " +
+                "response column of the same name reports 'N/A', so an observed column value " +
+                "cannot be fed back in as a filter value."
+            ),
+          include_sub_vendors: z
+            .boolean()
+            .optional()
+            .default(false)
+            .describe(
+              "Include sub-vendor / subcontractor detail columns (sub_vendor, " +
+                "sub_vendor_mwbe_category, sub_contract_current_amount, etc.) in the response. " +
+                "Applies to registered expense/all contracts only; ignored for status='pending' " +
+                "and for category='revenue', whose domains list no sub-vendor columns."
+            ),
+          page: pageSchema,
+          page_size: pageSizeSchema,
+        }, { vendor: VENDOR_ALIAS_HINT }),
+      },
+      async (input) =>
+        guard(() => {
+          if (input.vendor_name) {
+            throw new GuidanceError(VENDOR_NAME_UNSUPPORTED_MESSAGE);
+          }
+          const criteria = contractsCriteria(input);
+          if (isRegisteredRevenueFiscalYear(criteria)) {
+            // Fail fast, no network call (#42 upstream limitation).
+            throw new GuidanceError(REVENUE_FISCAL_YEAR_UNSUPPORTED_MESSAGE);
+          }
+          return runSearch(
+            "search_contracts",
+            "Contracts",
+            contractsColumns(criteria, input.include_sub_vendors),
+            criteria,
+            input.page,
+            input.page_size,
+            input.status === "registered" && sendsFiscalYear(criteria) ? { note: FISCAL_YEAR_AMOUNTS_NOTE } : undefined
+          );
+        })
+    ),
 
-  server.registerTool(
-    "search_nycha_contracts",
-    {
-      annotations: readOnlyAnnotations(true, "Search NYCHA contracts"),
-      description:
-        "Search NYCHA (New York City Housing Authority) contracts (Checkbook domain Contracts_NYCHA). " +
-        "These are separate from citywide contracts and are reported at release / line-item granularity " +
-        "(purchase-order releases, funding source, program/project). Filter by fiscal year, vendor, " +
-        "purchase-order type, responsibility center, contract type, industry, amount, and date ranges " +
-        "(including approved date). Results carry a year field only when you filter by fiscal_year; " +
-        "without fiscal_year they carry no year or fiscal-year field. " + NYCHA_TOO_BROAD_RULE + " " +
-        "start_date, end_date, and approved_date are per record.",
-      inputSchema: strictSchema({
-        fiscal_year: fiscalYearSchema,
-        vendor_name: z.string().optional().describe(`Vendor name (contains match). ${RESELLER_TIP}`),
-        vendor_code: z.string().optional().describe("Vendor number / code"),
-        contract_id: z.string().optional().describe("Contract ID"),
-        purchase_order_type: z.string().optional().describe("Purchase order type code"),
-        responsibility_center: z.string().optional().describe("Responsibility center code"),
-        contract_type: z.string().optional().describe("Contract type code"),
-        award_method: z.string().optional().describe("Award method code"),
-        industry: z.string().optional().describe("Industry type code"),
-        other_government_entities_code: z
-          .string()
-          .optional()
-          .describe("NYCHA agency code"),
-        purpose: z.string().optional().describe("Contract purpose (contains match)"),
-        pin: z.string().optional().describe("PO header ID / PIN"),
-        amount_min: z.number().optional().describe("Minimum contract amount"),
-        amount_max: z.number().optional().describe("Maximum contract amount"),
-        start_date_from: z.string().optional().describe("Start date range begin (YYYY-MM-DD)"),
-        start_date_to: z.string().optional().describe("Start date range end (YYYY-MM-DD)"),
-        end_date_from: z.string().optional().describe("End date range begin (YYYY-MM-DD)"),
-        end_date_to: z.string().optional().describe("End date range end (YYYY-MM-DD)"),
-        approved_date_from: z
-          .string()
-          .optional()
-          .describe("Release approved date range begin (YYYY-MM-DD)"),
-        approved_date_to: z
-          .string()
-          .optional()
-          .describe("Release approved date range end (YYYY-MM-DD)"),
-        page: pageSchema,
-        page_size: pageSizeSchema,
-      }),
-    },
-    async (input) =>
-      guard(() => {
-        const criteria = nychaContractsCriteria(input);
-        if (nychaTooBroad(criteria)) throw new GuidanceError(NYCHA_TOO_BROAD_MESSAGE);
-        return runSearch(
-          "search_nycha_contracts",
-          "Contracts_NYCHA",
-          nychaContractsColumns(criteria),
-          criteria,
-          input.page,
-          input.page_size
-        );
-      })
-  );
+    defineTool(
+      "get_contract",
+      {
+        annotations: readOnlyAnnotations(true, "Get one contract"),
+        description:
+          "Look up a single NYC contract by its contract ID. Returns full contract details. " +
+          "Use this after finding a contract ID via search_contracts or search_spending. " +
+          CONTRACT_FIELDS,
+        inputSchema: strictSchema({
+          contract_id: z
+            .string()
+            .describe("Contract ID, e.g. 'CT185820201424467' or 'DO185820252009241'"),
+          status: z
+            .enum(["registered", "pending"])
+            .optional()
+            .default("registered")
+            .describe("Contract status (default: registered)"),
+          category: z
+            .enum(["expense", "revenue"])
+            .optional()
+            .default("expense")
+            .describe("Contract category (default: expense)"),
+        }),
+      },
+      async ({ contract_id, status, category }) =>
+        guard(async () => {
+          const criteria: Criteria[] = [
+            { name: "status", type: "value", value: status },
+            { name: "category", type: "value", value: category },
+            { name: "contract_id", type: "value", value: contract_id },
+          ];
+          const result = await callCheckbookApi({
+            type_of_data: "Contracts",
+            records_from: 1,
+            max_records: GET_CONTRACT_MAX,
+            criteria,
+            // Per (status, category), as search_contracts does (#42). Sending the
+            // expense list for category=revenue failed every revenue lookup.
+            response_columns: contractsColumns(criteria),
+          });
+          // No `error` field: an upstream failure throws (issue #21) and is
+          // surfaced by guard(), so `records` is only ever a genuine result set.
+          // Up to GET_CONTRACT_MAX rows (one per version or line), with the count, so a
+          // contract with more is never cut off silently (#54).
+          return textResult("get_contract", {
+            contract_id,
+            total_records: result.total_records,
+            showing:
+              result.total_records > result.records.length
+                ? `Showing the first ${result.records.length} of ${result.total_records} records for this contract. ` +
+                  `For all of them, use search_contracts with contract_id="${contract_id}" and page/page_size.`
+                : showing(result.total_records, 1, GET_CONTRACT_MAX, result.records.length),
+            records: result.records,
+          });
+        })
+    ),
+
+    defineTool(
+      "search_spending",
+      {
+        annotations: readOnlyAnnotations(true, "Search spending"),
+        description:
+          "Search NYC spending (check) records. Filter by agency, payee, contract, date range, amount, or expense category. " +
+          "Either fiscal_year or issue_date_from is required." +
+          (local ? ` ${COPY_TIP} For totals, use sum_spending.` : ""),
+        inputSchema: strictSchema({
+          ...(local ? copyFilters : spendingFilters),
+          page: pageSchema,
+          page_size: pageSizeSchema,
+          ...liveShape,
+        }),
+      },
+      async (input, { signal }) =>
+        guard(() => {
+          if (!input.fiscal_year && !input.issue_date_from) {
+            throw new GuidanceError("Either fiscal_year or issue_date_from is required. Give one, for example fiscal_year=\"2026\".");
+          }
+          return spendingPage(local, "search_spending", spendingCriteria(input), input, signal);
+        })
+    ),
+
+    defineTool(
+      "search_budget",
+      {
+        annotations: readOnlyAnnotations(true, "Search budget"),
+        description: "Search NYC budget data by agency, department, fiscal year, or budget code.",
+        inputSchema: strictSchema({
+          fiscal_year: fiscalYearSchema,
+          agency_code: agencyCodeSchema,
+          department_code: z.string().optional().describe("Department code"),
+          budget_code: z.string().optional().describe("Budget code"),
+          page: pageSchema,
+          page_size: pageSizeSchema,
+        }),
+      },
+      async (input) =>
+        guard(() =>
+          runSearch(
+            "search_budget",
+            "Budget",
+            DEFAULT_COLUMNS["Budget"],
+            // The Budget domain's year criterion is named "year", not "fiscal_year".
+            valueCriteria(input, {
+              fiscal_year: "year",
+              agency_code: "agency_code",
+              department_code: "department_code",
+              budget_code: "budget_code",
+            }),
+            input.page,
+            input.page_size
+          )
+        )
+    ),
+
+    defineTool(
+      "search_payroll",
+      {
+        annotations: readOnlyAnnotations(true, "Search payroll"),
+        description:
+          "Search NYC payroll records by agency, job title, pay frequency, pay date, or amount range. " +
+          "Requires fiscal_year or calendar_year. " +
+          "NOTE: no employee names, and no search by name. Each row is one unnamed payment; several can share " +
+          "an agency, title and pay date, so one is not the group's total.",
+        inputSchema: strictSchema({
+          fiscal_year: z
+            .string()
+            .optional()
+            .describe("Fiscal year, e.g. '2026'. Either fiscal_year or calendar_year is required."),
+          calendar_year: z
+            .string()
+            .optional()
+            .describe("Calendar year, e.g. '2025'. Either fiscal_year or calendar_year is required."),
+          agency_code: z
+            .string()
+            .optional()
+            .describe(AGENCY_CODE),
+          title: z.string().optional().describe("Job title (partial match)"),
+          pay_frequency: z
+            .string()
+            .optional()
+            .describe("Pay frequency, e.g. 'BI-WEEKLY', 'SUPPLEMENTAL'"),
+          pay_date_from: z.string().optional().describe("Pay date range start (YYYY-MM-DD)"),
+          pay_date_to: z.string().optional().describe("Pay date range end (YYYY-MM-DD)"),
+          amount_min: z.number().optional().describe("Minimum payment amount"),
+          amount_max: z.number().optional().describe("Maximum payment amount"),
+          page: pageSchema,
+          page_size: pageSizeSchema,
+        }),
+      },
+      async (input) =>
+        guard(() => {
+          if (!input.fiscal_year && !input.calendar_year) {
+            throw new GuidanceError("Either fiscal_year or calendar_year is required. Give one, for example fiscal_year=\"2026\".");
+          }
+          const criteria = valueCriteria(input, {
+            fiscal_year: "fiscal_year",
+            calendar_year: "calendar_year",
+            agency_code: "agency_code",
+            title: "title",
+            pay_frequency: "pay_frequency",
+          });
+          const payDate = rangeCriterion("pay_date", input.pay_date_from, input.pay_date_to, "1990-01-01", "2099-12-31");
+          if (payDate) criteria.push(payDate);
+          const amount = rangeCriterion("amount", input.amount_min, input.amount_max, "0", "99999999");
+          if (amount) criteria.push(amount);
+          return runSearch("search_payroll", "Payroll", DEFAULT_COLUMNS["Payroll"], criteria, input.page, input.page_size);
+        })
+    ),
+
+    defineTool(
+      "search_revenue",
+      {
+        annotations: readOnlyAnnotations(true, "Search revenue"),
+        description:
+          "Search NYC revenue data by agency, revenue category/class/source, fund class, or fiscal year.",
+        inputSchema: strictSchema({
+          fiscal_year: z.string().optional().describe("Fiscal year, e.g. '2026'"),
+          budget_fiscal_year: z.string().optional().describe("Budget fiscal year, e.g. '2026'"),
+          agency_code: agencyCodeSchema,
+          revenue_category: z
+            .string()
+            .optional()
+            .describe("2-character revenue category code (not the category name)"),
+          revenue_class: z.string().optional().describe("Revenue class code"),
+          revenue_source: z.string().optional().describe("Revenue source code"),
+          fund_class: z.string().optional().describe("Fund class code"),
+          funding_class: z.string().optional().describe("Funding class code"),
+          page: pageSchema,
+          page_size: pageSizeSchema,
+        }),
+      },
+      async (input) =>
+        guard(() =>
+          runSearch(
+            "search_revenue",
+            "Revenue",
+            DEFAULT_COLUMNS["Revenue"],
+            valueCriteria(input, {
+              fiscal_year: "fiscal_year",
+              budget_fiscal_year: "budget_fiscal_year",
+              agency_code: "agency_code",
+              revenue_category: "revenue_category",
+              revenue_class: "revenue_class",
+              revenue_source: "revenue_source",
+              fund_class: "fund_class",
+              funding_class: "funding_class",
+            }),
+            input.page,
+            input.page_size
+          )
+        )
+    ),
+
+    defineTool(
+      "get_agency_spending",
+      {
+        annotations: readOnlyAnnotations(true, "Agency spending for a year"),
+        description:
+          "Get all spending for a specific NYC agency in a fiscal year. " +
+          "A convenience wrapper around search_spending for agency-level financial overview." +
+          (local ? ` ${COPY_TIP}` : ""),
+        inputSchema: strictSchema({
+          agency_code: z
+            .string()
+            .describe(AGENCY_CODE),
+          fiscal_year: z.string().describe("Fiscal year, e.g. '2024'"),
+          page: pageSchema,
+          page_size: pageSizeSchema,
+          ...liveShape,
+        }),
+      },
+      async (input, { signal }) =>
+        guard(() => {
+          const { agency_code, fiscal_year } = input;
+          return spendingPage(
+            local,
+            "get_agency_spending",
+            [
+              { name: "agency_code", type: "value", value: agency_code },
+              { name: "fiscal_year", type: "value", value: fiscal_year },
+            ],
+            input,
+            signal,
+            { agency_code, fiscal_year }
+          );
+        })
+    ),
+
+    // Only with a local copy: the live API lists checks but cannot add them up.
+    ...(local ? [
+      defineTool(
+        "sum_spending",
+        {
+          annotations: readOnlyAnnotations(false, "Add up spending"),
+          description:
+            "Add up NYC checks: the total and the number of checks for any mix of filters, and, with group_by, " +
+            "the totals by year, month, agency, payee, contract or category. Sub-vendor records are left out, so no money is counted twice. " +
+            "Use this for any 'how much' or 'who got the most' question. From BetaNYC's copy of Checkbook NYC; each answer gives its date.",
+          inputSchema: strictSchema({
+            ...copyFilters,
+            group_by: z.enum(Object.keys(SUM_GROUPS) as [SumGroup, ...SumGroup[]]).optional().describe("Break the total down by this"),
+            limit: z.number().int().min(1).max(SUM_LIMIT_MAX).optional().default(25).describe(`Groups to list (default: 25, max: ${SUM_LIMIT_MAX})`),
+          }),
+        },
+        async (input, { signal }) => guard(() => spendingSum(local, spendingCriteria(input), input.group_by, input.limit, signal))
+      ),
+    ] : []),
+
+    defineTool(
+      "search_nycedc_contracts",
+      {
+        annotations: readOnlyAnnotations(true, "Search NYCEDC contracts"),
+        description:
+          "Search NYCEDC / Other Government Entities (OGE) contracts (Checkbook domain Contracts_OGE). " +
+          "These are separate from citywide contracts and cover economic-development-corporation and " +
+          "other-government-entity agreements. Registered expense contracts only. Filter by fiscal year, " +
+          "vendor, entity contract number, OGE agency code, award method, expense category, budget name, " +
+          "commodity line, amount, and date ranges.",
+        inputSchema: strictSchema({
+          fiscal_year: fiscalYearSchema,
+          vendor_name: z
+            .string()
+            .optional()
+            .describe(`Prime vendor name (first 3 characters matched). ${RESELLER_TIP}`),
+          contract_id: z.string().optional().describe("Contract number"),
+          entity_contract_number: z
+            .string()
+            .optional()
+            .describe("OGE entity contract number"),
+          other_government_entities_code: z
+            .string()
+            .optional()
+            .describe("OGE agency code (identifies the other government entity)"),
+          award_method: z.string().optional().describe("Award method code"),
+          expense_category: z.string().optional().describe("Expense category code"),
+          budget_name: z
+            .string()
+            .optional()
+            .describe("Budget name (first 3 characters matched)"),
+          commodity_line: z.string().optional().describe("Commodity line code (EDC contracts)"),
+          pin: z.string().optional().describe("Contract PIN / tracking number"),
+          amount_min: z.number().optional().describe("Minimum current contract amount"),
+          amount_max: z.number().optional().describe("Maximum current contract amount"),
+          start_date_from: z.string().optional().describe("Start date range begin (YYYY-MM-DD)"),
+          start_date_to: z.string().optional().describe("Start date range end (YYYY-MM-DD)"),
+          end_date_from: z.string().optional().describe("End date range begin (YYYY-MM-DD)"),
+          end_date_to: z.string().optional().describe("End date range end (YYYY-MM-DD)"),
+          page: pageSchema,
+          page_size: pageSizeSchema,
+        }),
+      },
+      async (input) =>
+        guard(() => {
+          const criteria = nycedcContractsCriteria(input);
+          return runSearch(
+            "search_nycedc_contracts",
+            "Contracts_OGE",
+            nycedcContractsColumns(criteria),
+            criteria,
+            input.page,
+            input.page_size
+          );
+        })
+    ),
+
+    defineTool(
+      "search_nycha_contracts",
+      {
+        annotations: readOnlyAnnotations(true, "Search NYCHA contracts"),
+        description:
+          "Search NYCHA (New York City Housing Authority) contracts (Checkbook domain Contracts_NYCHA). " +
+          "These are separate from citywide contracts and are reported at release / line-item granularity " +
+          "(purchase-order releases, funding source, program/project). Filter by fiscal year, vendor, " +
+          "purchase-order type, responsibility center, contract type, industry, amount, and date ranges " +
+          "(including approved date). Results carry a year field only when you filter by fiscal_year; " +
+          "without fiscal_year they carry no year or fiscal-year field. " + NYCHA_TOO_BROAD_RULE + " " +
+          "start_date, end_date, and approved_date are per record.",
+        inputSchema: strictSchema({
+          fiscal_year: fiscalYearSchema,
+          vendor_name: z.string().optional().describe(`Vendor name (contains match). ${RESELLER_TIP}`),
+          vendor_code: z.string().optional().describe("Vendor number / code"),
+          contract_id: z.string().optional().describe("Contract ID"),
+          purchase_order_type: z.string().optional().describe("Purchase order type code"),
+          responsibility_center: z.string().optional().describe("Responsibility center code"),
+          contract_type: z.string().optional().describe("Contract type code"),
+          award_method: z.string().optional().describe("Award method code"),
+          industry: z.string().optional().describe("Industry type code"),
+          other_government_entities_code: z
+            .string()
+            .optional()
+            .describe("NYCHA agency code"),
+          purpose: z.string().optional().describe("Contract purpose (contains match)"),
+          pin: z.string().optional().describe("PO header ID / PIN"),
+          amount_min: z.number().optional().describe("Minimum contract amount"),
+          amount_max: z.number().optional().describe("Maximum contract amount"),
+          start_date_from: z.string().optional().describe("Start date range begin (YYYY-MM-DD)"),
+          start_date_to: z.string().optional().describe("Start date range end (YYYY-MM-DD)"),
+          end_date_from: z.string().optional().describe("End date range begin (YYYY-MM-DD)"),
+          end_date_to: z.string().optional().describe("End date range end (YYYY-MM-DD)"),
+          approved_date_from: z
+            .string()
+            .optional()
+            .describe("Release approved date range begin (YYYY-MM-DD)"),
+          approved_date_to: z
+            .string()
+            .optional()
+            .describe("Release approved date range end (YYYY-MM-DD)"),
+          page: pageSchema,
+          page_size: pageSizeSchema,
+        }),
+      },
+      async (input) =>
+        guard(() => {
+          const criteria = nychaContractsCriteria(input);
+          if (nychaTooBroad(criteria)) throw new GuidanceError(NYCHA_TOO_BROAD_MESSAGE);
+          return runSearch(
+            "search_nycha_contracts",
+            "Contracts_NYCHA",
+            nychaContractsColumns(criteria),
+            criteria,
+            input.page,
+            input.page_size
+          );
+        })
+    ),
+  ];
 }
