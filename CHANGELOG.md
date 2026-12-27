@@ -33,6 +33,9 @@ Moves to BetaNYC's shared module 1.6.0.
   records are never added together. The files have no year, so `fiscal_year` is worked out from the
   dates, and the answer says so. A filter the copy lacks, a contract it does not have, or a missing
   file goes to the live API, and the answer says so. All tables share one engine and one memory limit.
+- Budget and revenue answers from local copies (#80): the City's (2011 on) and NYCHA's (2018 on,
+  `entity="nycha"`), with totals, `group_by` and `keyword`. City revenue records repeat their line's
+  whole budget, so only `recognized` is added up.
 - `scripts/local-data/build-table.mjs` builds and checks those files. `about_data` lists each copy.
 - `src/local-store.ts`, which opens a table by name and knows nothing about spending, so other
   tables can follow. DuckDB (`@duckdb/node-api`) is an optional peer dependency, not installed

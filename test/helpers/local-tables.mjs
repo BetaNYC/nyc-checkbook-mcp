@@ -4,6 +4,12 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { LocalSpending, SPENDING_TABLE } from "../../dist/local-spending.js";
+import { LocalStore } from "../../dist/local-store.js";
+import { OTHER_COPIES, registerTools } from "../../dist/tools.js";
 import { TABLES } from "../../scripts/local-data/tables.mjs";
 import { newDir, removeDir } from "./local-data.mjs";
 
@@ -90,4 +96,61 @@ export function buildContracts(dir) {
     nycha("Agreement"), nycha("Release"), nycha("Line"), nycha("Line", { "Line Number": "2", "Line Invoiced Amount": "" }),
     nycha("Agreement", { "Contract ID": "PO1000002", "Purchase Order Type": "PURCHASE ORDER", "Start Date": "-", "End Date": "-", "Approved Date": "03/01/2025", "Contract Current Amount": "5.00", Vendor: "ACME INC" }),
   ]);
+}
+
+const REPLY = `<response><status><result>success</result></status><result_records><record_count>1</record_count><t><transaction><agency>LIVE</agency></transaction></t></result_records></response>`;
+/** A client on the real tools with every local copy in `d`; `calls` are the bodies sent to the (stubbed) live API. */
+export async function withCopies(d, fn) {
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => (calls.push(String(init?.body)), new Response(REPLY, { status: 200 }));
+  const local = new LocalSpending(new LocalStore(d, [SPENDING_TABLE, ...OTHER_COPIES.map((t) => t.spec)], { log: () => {} }));
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
+  registerTools(server, local);
+  const client = new Client({ name: "local-tables-test", version: "0" });
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(st), client.connect(ct)]);
+  const ask = async (name, args) => {
+    const res = await client.callTool({ name, arguments: args });
+    const text = res.content[0].text;
+    return { error: res.isError === true, text, json: res.isError ? undefined : JSON.parse(text.slice(0, text.lastIndexOf("\n}") + 2)) };
+  };
+  try {
+    return await fn({ client, ask, calls });
+  } finally {
+    globalThis.fetch = original;
+    await client.close();
+    await server.close();
+    await local.store.close();
+  }
+}
+
+const budget = (o = {}) => ({
+  "Accrued Expense": "0.00", Adopted: "100.00", Agency: "Police Department", "Budget Code": "0020", "Budget Name": "PATROL", "Cash Expense": "80.10", Committed: "90.00", Department: "OPERATIONS", Encumbered: "9.90",
+  "Expense Category": "OVERTIME", "Expense Category Code": "021", Modified: "120.00", "Post Adjustments": "0.00", "Pre-Encumbered": "0.00", Year: "2025", ...o,
+});
+const nychaBudget = (o = {}) => ({
+  Year: "2023", Adopted: "50.00", Modified: "50.00", "Budget Type": "O.T.P.S.", "Budget Name": "EQUIPMENT", Encumbered: "1.00", "Actual Amount": "40.00", Committed: "41.00", Remaining: "9.00", "Expense Category Code": "54766",
+  "Expense Category": "EQUIP - SAFETY", "Funding Source": "GENERAL FUND [GF01]", "Responsibility Center": "CLINTON", Program: "No Program Assigned", Project: "No Project Assigned", ...o,
+});
+const revenue = (o = {}) => ({
+  Adopted: "1000.00", Agency: "Department of Finance", "Budget Fiscal Year": "2024", "Closing Classification Name": "Collected Revenue", "Fiscal Year": "2024", "Fund Class": "General Fund", "Funding Class": "CITY FUNDS",
+  Modified: "1100.00", Recognized: "10.00", "Revenue Category": "TAXES", "Revenue Class": "INCOME TAXES", "Revenue Source": "PERSONAL INCOME TAX", ...o,
+});
+const nychaRevenue = (o = {}) => ({
+  "Budget Fiscal Year": "2025", Adopted: "70.00", "Revenue Expense Category": "SUBSIDY", Remaining: "5.00", Modified: "70.00", Recognized: "65.00", "Budget Type": "OTHER REVENUES", "Budget Name": "FEDERAL SUBSIDIES",
+  "Funding Source": "SECTION 8", "Responsibility Center": "LEASED HOUSING", Program: "P", Project: "No Project Assigned", "Closing Classification Name": "COLLECTED REVENUE", "Revenue Category": "FEDERAL SEC8", "Revenue Class": "Federal Fund Sec 8", ...o,
+});
+/** The four budget and revenue tables. */
+export function buildBudgets(dir) {
+  buildTable(dir, "budget", [
+    budget(), budget({ Year: "2024", Adopted: "7.00", Modified: "7.00" }), budget({ Agency: "Department of Education", "Budget Name": "LIBRARY BOOKS", "Expense Category": "BOOKS", Modified: "500.00" }), budget({ Agency: "GENERAL RESERVE", Department: "RESERVE", "Cash Expense": "-0.10" }),
+    budget({ Agency: "OFFICE OF CRIMINAL JUSTICE" }),
+  ]);
+  buildTable(dir, "budget-nycha", [nychaBudget(), nychaBudget({ Year: "2024", Adopted: "0.00", Modified: "0.00", Remaining: "" })]);
+  buildTable(dir, "revenue", [
+    revenue(), revenue({ Recognized: "20.50", "Fiscal Year": "2025" }), revenue({ Recognized: "-0.50", Adopted: "", Modified: "", "Revenue Category": "MISCELLANEOUS", "Revenue Source": "PARKING METERS", "Revenue Class": "FEES" }),
+    revenue({ "Budget Fiscal Year": "2025", "Fiscal Year": "2025", Agency: "Dept of Consumer & Worker Protection" }),
+  ]);
+  buildTable(dir, "revenue-nycha", [nychaRevenue(), nychaRevenue({ "Budget Fiscal Year": "2024", Recognized: "1.00" })]);
 }

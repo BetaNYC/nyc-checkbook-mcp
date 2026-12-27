@@ -59,8 +59,10 @@ export interface CopyTable {
   source: string;
   /** What it holds, as it reads after "BetaNYC's copy of": "Checkbook NYC's city contracts". */
   title: string;
-  /** What one record is, and what the file does not say. One or two sentences. */
+  /** What one record is, and what the file does not say. One or two sentences. "{years}" is the
+   * first and last value of `years`, a column in the table's lookups. */
   note: string;
+  years?: string;
   /** What BetaNYC did to the data, for the Source line. */
   changes: string;
   /** By API criterion name. */
@@ -73,7 +75,7 @@ export interface CopyTable {
 
 /** The spec's facts for `lookups`: each column's names, with their codes where the file has them. */
 export const lookupFacts = (lookups: Readonly<Record<string, string | null>>): LocalQuery[] => [
-  { sql: Object.entries(lookups).map(([column, code]) => `select distinct '${column}' k, ${column} n, ${code ?? "null::varchar"} c from t`).join(" union all ") },
+  { sql: Object.entries(lookups).map(([column, code]) => `select distinct '${column}' k, ${column}::varchar n, ${code ?? "null::varchar"} c from t`).join(" union all ") },
 ];
 
 export const contains = (column: string): Filter => (c, { p }) => `contains(upper(${column}), upper(${p(c.value ?? "")}))`;
@@ -90,6 +92,19 @@ export const codeOrName = (column: string, codeColumn: string | null, what: stri
     `BetaNYC's copy has no ${what} "${v.slice(0, 60)}"`,
     `Write the ${what} ${codeColumn ? "code, or its name" : "name"} as the records show it, or leave it out and group by it to see them all.`
   );
+};
+/** A year the file has. One it lacks is the live API's. */
+export const yearIn = (column: string, what = "fiscal_year"): Filter => (c, { p, lookup }) => {
+  const v = c.value ?? "";
+  if (!/^\d{4}$/.test(v)) throw new BadFilterError(`${what} must be a 4-digit year, for example "2025".`);
+  const years = lookup(column).map((k) => k.name ?? "").sort();
+  if (!years.includes(v)) throw new NotInCopyError(`BetaNYC's copy does not cover year ${v}`, `It has ${years[0]} to ${years.at(-1)}.`);
+  return `${column} = ${p(v)}::smallint`;
+};
+/** A word or phrase in any of these columns, in any case. */
+export const containsAny = (...columns: string[]): Filter => (c, { p }) => {
+  const v = p(c.value ?? "");
+  return `(${columns.map((k) => `contains(upper(coalesce(${k}, '')), upper(${v}))`).join(" or ")})`;
 };
 /** Both ends included. `past`: such a day cannot be after the download, so newer ones are the live API's. */
 export const days = (column: string, what: string, past = false): Filter => (c, { p, table }) => {
@@ -177,7 +192,7 @@ export async function copyPage(store: LocalStore, def: CopyTable, r: PageRequest
   const { table, results } = await store.ask(def.spec.name, (t) => {
     const { where, values } = whereOf(def, t, r.criteria);
     // Two steps, as in spending: pick the page by its narrow sort columns, then read the wide rows.
-    const page = `select row_no, contract_id from t where ${where} and ${r.only} order by ${r.order}, t.row_no limit ${r.pageSize} offset ${offset}`;
+    const page = `select row_no${r.more ? ", contract_id" : ""} from t where ${where} and ${r.only} order by ${r.order}, t.row_no limit ${r.pageSize} offset ${offset}`;
     return [
       { sql: `select ${r.kind} as kind, count(*) as n, ${r.measures} from t where ${where} group by 1 order by 1`, values },
       {
@@ -231,5 +246,6 @@ export function aboutTable(def: CopyTable, table: LocalTable, live: string, now:
     days > LOCAL_OLD_AFTER_DAYS
       ? `This copy is old: BetaNYC downloaded ${def.title} on ${table.dataDate}, ${days} days ago, so anything newer is missing.`
       : `From BetaNYC's copy of ${def.title}, downloaded ${table.dataDate}. Anything added since then is not in it.`;
-  return `${from} ${def.note} ${live}`.trim();
+  const years = (table.facts[0] ?? []).filter((r) => r.k === def.years).map((r) => String(r.n)).sort();
+  return `${from} ${def.note.replace("{years}", `${years[0]} to ${years.at(-1)}`)} ${live}`.trim();
 }

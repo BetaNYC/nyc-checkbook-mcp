@@ -48,7 +48,9 @@ export const SPENDING_COPY_OFF_REASON = "this server asks the live API for spend
 /** Why a copy other than spending is unavailable when no folder is set up. */
 export const COPIES_OFF_REASON = "this server asks the live API for this (CHECKBOOK_LOCAL_DATA_DIR is not set)";
 /** The DATA-SOURCES.json ids of every local copy: an answer from one gives the copy's date, not "live". */
-export const COPY_SOURCES = [SPENDING_COPY_SOURCE, "contracts-copy", "contracts-pending-copy", "nycedc-contracts-copy", "nycha-contracts-copy"] as const;
+export const COPY_SOURCES = [
+  SPENDING_COPY_SOURCE, "contracts-copy", "contracts-pending-copy", "nycedc-contracts-copy", "nycha-contracts-copy", "budget-copy", "nycha-budget-copy", "revenue-copy", "nycha-revenue-copy",
+] as const;
 
 /** Settings the shared tools depend on. */
 export interface BetanycToolsOptions {

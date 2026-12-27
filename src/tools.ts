@@ -48,6 +48,7 @@ import {
 } from "./local-spending.js";
 import type { LocalRow, LocalStore, LocalTable } from "./local-store.js";
 import { aboutTable, copyGroups, copyPage, type CopyTable } from "./local-tables.js";
+import { BUDGET_TABLES, CITY_BUDGET, CITY_REVENUE, largestOf, NYCHA_BUDGET, NYCHA_REVENUE, sumsOf, type SimpleTable } from "./local-budget.js";
 import {
   CITY_CONTRACTS, CITY_PENDING, CITY_RECORDS, cityGroupMeasures, cityListing, cityMeasures, cityOnly, CONTRACT_TABLES, countsOf, kindsIn, NYCEDC_COLUMNS, NYCEDC_CONTRACTS,
   NYCHA_COLUMNS, NYCHA_CONTRACTS, NYCHA_MEASURES, NYCHA_RECORDS, ordersUnder, SUBS_PER_CONTRACT, subsOf, vendorCriteria, type CityRecords, type NychaRecords,
@@ -449,8 +450,8 @@ const COPY_PROBLEMS = (what: string): Partial<Record<LocalStoreError["problem"],
 
 /**
  * An answer from a copy, or from the live API when there is no copy, the caller asked for live, or
- * the copy cannot answer (then the answer says so). `copyOnly` names the inputs the API has nothing
- * like: with one of those, the caller is told what to do instead, and nothing is sent.
+ * the copy cannot answer (then the answer says so). `copyOnly` names the inputs this server cannot
+ * ask the API for: with one of those, the caller is told what to do instead, and nothing is sent.
  */
 async function copyOrLive(
   local: LocalSpending | undefined,
@@ -464,7 +465,7 @@ async function copyOrLive(
   if (!local) return live();
   const [one, only] = [copyOnly.length === 1, copyOnly.join(" and ")];
   if (input.live) {
-    if (copyOnly.length) throw new GuidanceError(`${only} ${one ? "works" : "work"} only with BetaNYC's copy: Checkbook NYC's API has nothing like ${one ? "it" : "them"}. Leave out live=true, or leave out ${only}.`);
+    if (copyOnly.length) throw new GuidanceError(`${only} ${one ? "works" : "work"} only with BetaNYC's copy: this server cannot ask Checkbook NYC's API for ${one ? "it" : "them"}. Leave out live=true, or leave out ${only}.`);
     return live();
   }
   let why: string;
@@ -477,7 +478,7 @@ async function copyOrLive(
     }
     const answer = await fromCopy(local.store);
     if (answer) return answer;
-    why = `BetaNYC's copy has no such contract`;
+    why = "BetaNYC's copy has no such contract";
   } catch (err) {
     if (signal.aborted) throw new LocalStoreError("canceled", "the question was canceled"); // nothing is sent
     if (err instanceof NotInCopyError) {
@@ -485,7 +486,7 @@ async function copyOrLive(
       why = err.message;
     } else if (err instanceof LocalStoreError && err.problem === "unavailable") {
       why = `BetaNYC's copy of ${def.title} is not available on this server right now`;
-      if (copyOnly.length) throw new GuidanceError(`${why}, and Checkbook NYC's API has nothing like ${only}. Try again in a few minutes, or leave out ${only}.`);
+      if (copyOnly.length) throw new GuidanceError(`${why}, and this server cannot ask Checkbook NYC's API for ${only}. Try again in a few minutes, or leave out ${only}.`);
     } else {
       const say = err instanceof LocalStoreError ? COPY_PROBLEMS(def.title)[err.problem] : undefined;
       throw say ? new GuidanceError(say) : err;
@@ -704,6 +705,60 @@ async function nycedcFromCopy(store: LocalStore, input: EntityInput, criteria: C
   );
 }
 
+// ─── Budget and revenue: BetaNYC's local copies, or the live API (#80) ───────
+
+/** The copy of every table other than spending. */
+export const OTHER_COPIES: readonly CopyTable[] = [...CONTRACT_TABLES, ...BUDGET_TABLES];
+
+interface SimpleInput {
+  entity?: "city" | "nycha";
+  keyword?: string;
+  group_by?: string;
+  live?: boolean;
+  page: number;
+  page_size: number;
+}
+
+/** One page of records, or of groups, from a table whose every record is the same kind. */
+async function simpleFromCopy(store: LocalStore, def: SimpleTable, tool: string, input: SimpleInput, criteria: Criteria[], signal: AbortSignal): Promise<CallToolResult> {
+  const { page, page_size: pageSize, group_by: by } = input;
+  if (by && !Object.hasOwn(def.groups, by)) throw new GuidanceError(`${def.title.replace("Checkbook NYC's ", "The ")} can be grouped by ${Object.keys(def.groups).join(", ")}.`);
+  const base = { criteria: [...criteria, ...valueCriteria({ keyword: input.keyword }, { keyword: "keyword" })], only: "true", page, pageSize, measures: sumsOf(def), kind: "'record'" };
+  const found = by
+    ? await copyGroups(store, def, { ...base, by, groupMeasures: `count(*) as records, ${sumsOf(def)}`, largest: largestOf(def) }, signal)
+    : await copyPage(store, def, { ...base, columns: def.columns, order: def.order }, signal);
+  const { kind: _kind, n, ...totals } = found.counts[0] ?? {};
+  return textResult(
+    tool,
+    {
+      answered_by: aboutTable(def, found.table, input.entity === "nycha" ? "" : ASK_LIVE),
+      totals: { records: Number(n ?? 0), ...totals },
+      ...(def.adding ? { note: def.adding } : {}),
+      ...("groups" in found && by
+        ? groupFields(by, found.total, page, pageSize, found.groups)
+        : "records" in found
+          ? { ...pageFields(Number(n ?? 0), page, pageSize, found.records.length), order: def.says, records: found.records }
+          : {}),
+    },
+    { ...found.table, def }
+  );
+}
+
+/** search_budget and search_revenue: the City's table or NYCHA's, or the live API, which has only the City's here. */
+function budgetOrRevenue(
+  local: LocalSpending | undefined,
+  tool: string,
+  [city, nycha]: readonly [SimpleTable, SimpleTable],
+  input: SimpleInput,
+  criteria: Criteria[],
+  signal: AbortSignal,
+  live: (note?: Record<string, unknown>) => Promise<CallToolResult>
+): Promise<CallToolResult> {
+  const def = input.entity === "nycha" ? nycha : city;
+  const copyOnly = [...(input.entity === "nycha" ? ['entity="nycha"'] : []), ...usedCopyOnly({ ...input }, ["keyword", "group_by"])];
+  return copyOrLive(local, def, input, copyOnly, signal, (store) => simpleFromCopy(store, def, tool, input, criteria, signal), live);
+}
+
 /** The inputs a caller used that only a copy can answer. */
 const usedCopyOnly = (input: Record<string, unknown>, names: string[]) => names.filter((n) => input[n] !== undefined && input[n] !== "");
 
@@ -777,6 +832,20 @@ const nychaCopyShape = {
   live: liveSchema,
 };
 const nycedcCopyShape = { vendor_match: vendorMatchSchema, group_by: groupBySchema(Object.keys(NYCEDC_CONTRACTS.groups)), live: liveSchema };
+const entitySchema = z.enum(["city", "nycha"]).optional().describe("Whose: city (default) or nycha (the Housing Authority)");
+const budgetCopyShape = {
+  entity: entitySchema,
+  keyword: z.string().optional().describe("Words in the department, budget name or expense category (NYCHA: also the funding source, responsibility center, program or project)"),
+  group_by: groupBySchema([...new Set([CITY_BUDGET, NYCHA_BUDGET].flatMap((t) => Object.keys(t.groups)))]),
+  live: liveSchema,
+};
+const revenueCopyShape = {
+  entity: entitySchema,
+  keyword: z.string().optional().describe("Words in the revenue category, class or source (NYCHA: also the budget name, funding source or responsibility center)"),
+  group_by: groupBySchema([...new Set([CITY_REVENUE, NYCHA_REVENUE].flatMap((t) => Object.keys(t.groups)))]),
+  live: liveSchema,
+};
+const BUDGET_COPY_TIP = " Answers come from BetaNYC's copy, with totals; group_by gives totals by year, agency and so on. Filters take the names the records show. NYCHA too, with entity=\"nycha\". live=true asks Checkbook NYC's live API.";
 /** For a tool that takes `shape` only where there is a copy: typed as always there, and optional. */
 const ifCopy = <S extends z.ZodRawShape>(local: unknown, shape: S): S => (local ? shape : {}) as S;
 
@@ -1329,7 +1398,7 @@ async function parseArgs(tool: Tool, args: unknown): Promise<unknown> {
  */
 export function registerTools(server: Server, local: LocalSpending | undefined = localCopiesFromEnv()): void {
   const names = new Set(local?.store.names);
-  const copies = [[SPENDING_COPY_SOURCE, "spending"], ...CONTRACT_TABLES.map((t) => [t.source, t.spec.name])].filter(([, name]) => names.has(name));
+  const copies = [[SPENDING_COPY_SOURCE, "spending"], ...OTHER_COPIES.map((t) => [t.source, t.spec.name])].filter(([, name]) => names.has(name));
   const shared = betanycTools({
     smartSearch: smartSearchEnabled(),
     ...(local ? { copyDates: Object.fromEntries(copies.map(([id, name]) => [id, () => local.store.peek(name)?.dataDate ?? null])) } : {}),
@@ -1381,7 +1450,7 @@ export function registerTools(server: Server, local: LocalSpending | undefined =
 }
 
 /** Every local copy this server knows, from the folder CHECKBOOK_LOCAL_DATA_DIR names. */
-export const localCopiesFromEnv = (env: NodeJS.ProcessEnv = process.env) => localSpendingFromEnv(env, CONTRACT_TABLES.map((t) => t.spec));
+export const localCopiesFromEnv = (env: NodeJS.ProcessEnv = process.env) => localSpendingFromEnv(env, OTHER_COPIES.map((t) => t.spec));
 
 // Every Checkbook tool only reads, and calls the live Checkbook NYC API, so each one is
 // readOnlyHint: true, openWorldHint: true (#50). smart_search too: when it is turned on, it
@@ -1391,6 +1460,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
   const liveShape = ifCopy(local, { live: liveSchema });
   // A store made for spending alone has no contracts copy.
   const contracts = local?.store.names.includes(CITY_CONTRACTS.spec.name) ? local : undefined;
+  const budgets = local?.store.names.includes(CITY_BUDGET.spec.name) ? local : undefined;
   return [
     defineTool(
       "smart_search",
@@ -1695,7 +1765,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
       "search_budget",
       {
         annotations: readOnlyAnnotations(true, "Search budget"),
-        description: "Search NYC budget data by agency, department, fiscal year, or budget code.",
+        description: "Search NYC budget data by agency, department, fiscal year, or budget code." + (budgets ? BUDGET_COPY_TIP : ""),
         inputSchema: strictSchema({
           fiscal_year: fiscalYearSchema,
           agency_code: agencyCodeSchema,
@@ -1703,25 +1773,22 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           budget_code: z.string().optional().describe("Budget code"),
           page: pageSchema,
           page_size: pageSizeSchema,
+          ...ifCopy(budgets, budgetCopyShape),
         }),
       },
-      async (input) =>
-        guard(() =>
-          runSearch(
-            "search_budget",
-            "Budget",
-            DEFAULT_COLUMNS["Budget"],
-            // The Budget domain's year criterion is named "year", not "fiscal_year".
-            valueCriteria(input, {
-              fiscal_year: "year",
-              agency_code: "agency_code",
-              department_code: "department_code",
-              budget_code: "budget_code",
-            }),
-            input.page,
-            input.page_size
-          )
-        )
+      async (input, { signal }) =>
+        guard(() => {
+          // The Budget domain's year criterion is named "year", not "fiscal_year".
+          const criteria = valueCriteria(input, {
+            fiscal_year: "year",
+            agency_code: "agency_code",
+            department_code: "department_code",
+            budget_code: "budget_code",
+          });
+          return budgetOrRevenue(budgets, "search_budget", [CITY_BUDGET, NYCHA_BUDGET], input, criteria, signal, (note) =>
+            runSearch("search_budget", "Budget", DEFAULT_COLUMNS["Budget"], criteria, input.page, input.page_size, note, budgets && signal)
+          );
+        })
     ),
 
     defineTool(
@@ -1784,7 +1851,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
       {
         annotations: readOnlyAnnotations(true, "Search revenue"),
         description:
-          "Search NYC revenue data by agency, revenue category/class/source, fund class, or fiscal year.",
+          "Search NYC revenue data by agency, revenue category/class/source, fund class, or fiscal year." + (budgets ? BUDGET_COPY_TIP : ""),
         inputSchema: strictSchema({
           fiscal_year: z.string().optional().describe("Fiscal year, e.g. '2026'"),
           budget_fiscal_year: z.string().optional().describe("Budget fiscal year, e.g. '2026'"),
@@ -1799,28 +1866,25 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           funding_class: z.string().optional().describe("Funding class code"),
           page: pageSchema,
           page_size: pageSizeSchema,
+          ...ifCopy(budgets, revenueCopyShape),
         }),
       },
-      async (input) =>
-        guard(() =>
-          runSearch(
-            "search_revenue",
-            "Revenue",
-            DEFAULT_COLUMNS["Revenue"],
-            valueCriteria(input, {
-              fiscal_year: "fiscal_year",
-              budget_fiscal_year: "budget_fiscal_year",
-              agency_code: "agency_code",
-              revenue_category: "revenue_category",
-              revenue_class: "revenue_class",
-              revenue_source: "revenue_source",
-              fund_class: "fund_class",
-              funding_class: "funding_class",
-            }),
-            input.page,
-            input.page_size
-          )
-        )
+      async (input, { signal }) =>
+        guard(() => {
+          const criteria = valueCriteria(input, {
+            fiscal_year: "fiscal_year",
+            budget_fiscal_year: "budget_fiscal_year",
+            agency_code: "agency_code",
+            revenue_category: "revenue_category",
+            revenue_class: "revenue_class",
+            revenue_source: "revenue_source",
+            fund_class: "fund_class",
+            funding_class: "funding_class",
+          });
+          return budgetOrRevenue(budgets, "search_revenue", [CITY_REVENUE, NYCHA_REVENUE], input, criteria, signal, (note) =>
+            runSearch("search_revenue", "Revenue", DEFAULT_COLUMNS["Revenue"], criteria, input.page, input.page_size, note, budgets && signal)
+          );
+        })
     ),
 
     defineTool(

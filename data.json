@@ -720,6 +720,210 @@
       ]
     },
     {
+      "@id": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#budget-copy",
+      "@type": "Dataset",
+      "title": "City budget, BetaNYC's copy (NYC Checkbook MCP server)",
+      "description": "The City's expense budget, fiscal years 2011 to 2027: adopted, modified, committed and spent, by agency, department, budget code and expense category. Only on servers that BetaNYC has set up with the file; the others ask the live API.",
+      "identifier": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#budget-copy",
+      "contactPoint": {
+        "@type": "Kind",
+        "fn": "BetaNYC (serves this dataset; report errors in the data to BetaNYC: https://github.com/BetaNYC/nyc-checkbook-mcp/issues; errors in the original records to Office of the New York City Comptroller: https://groups.google.com/group/checkbooknyc)",
+        "hasEmail": "mailto:lab@beta.nyc"
+      },
+      "publisher": {
+        "@type": "Organization",
+        "@id": "https://www.beta.nyc/",
+        "name": "BetaNYC",
+        "subOrganizationOf": [
+          {
+            "@type": "Organization",
+            "name": "Fund for the City of New York"
+          }
+        ]
+      },
+      "source": [
+        {
+          "@id": "https://www.checkbooknyc.com/data-feeds",
+          "@type": "Dataset",
+          "title": "Checkbook NYC data feeds",
+          "description": "Checkbook NYC data feeds, published by Office of the New York City Comptroller.",
+          "identifier": "https://www.checkbooknyc.com/data-feeds",
+          "contactPoint": {
+            "@type": "Kind",
+            "fn": "Office of the New York City Comptroller",
+            "hasEmail": "mailto:checkbooknyc@googlegroups.com"
+          },
+          "publisher": {
+            "@type": "Organization",
+            "name": "Office of the New York City Comptroller",
+            "@id": "https://comptroller.nyc.gov/"
+          },
+          "landingPage": {
+            "@type": "Document",
+            "title": "Checkbook NYC data feeds",
+            "accessURL": "https://www.checkbooknyc.com/data-feeds"
+          },
+          "page": [
+            {
+              "@type": "Document",
+              "title": "Check a figure at the source",
+              "accessURL": "https://www.checkbooknyc.com/"
+            }
+          ],
+          "accrualPeriodicity": "unknown",
+          "rights": [
+            "License: None stated by the publisher",
+            "Terms of use: https://comptroller.nyc.gov/disclaimer/"
+          ]
+        }
+      ],
+      "provenance": [
+        "BetaNYC modified this data: joined it with other data, reshaped it, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
+        "BetaNYC downloaded one file per year from Checkbook NYC's data feeds page and joined them into one file. The server answers from that file, and each answer gives the day of the download.",
+        "Modified by BetaNYC: BetaNYC joined the yearly files and added agency codes from Checkbook NYC's own list where the name is clear. No amounts were changed. The server adds up records."
+      ],
+      "page": [
+        {
+          "@type": "Document",
+          "title": "Check a figure at the source",
+          "accessURL": "https://www.checkbooknyc.com/"
+        }
+      ],
+      "temporal": [
+        {
+          "@type": "PeriodOfTime",
+          "startDate": "2010-07-01"
+        }
+      ],
+      "spatial": {
+        "@type": "Location",
+        "prefLabel": "New York City: citywide agencies"
+      },
+      "wasGeneratedBy": [
+        {
+          "@type": "Activity",
+          "label": "merged"
+        },
+        {
+          "@type": "Activity",
+          "label": "reshaped"
+        },
+        {
+          "@type": "Activity",
+          "label": "counted"
+        }
+      ],
+      "accrualPeriodicity": "unknown",
+      "rights": [
+        "License: None stated by the publisher",
+        "Credit: Source: Checkbook NYC, Office of the New York City Comptroller.",
+        "Terms of use: https://comptroller.nyc.gov/disclaimer/"
+      ],
+      "scopeNote": "Known gap: Amounts recorded after the download are missing. Known gap: A few agency names, such as General Reserve, have no agency code. A search by code does not find them; a search or a list by name does. Known gap: Department codes are not in the file, only department names. Caveat: Totals include money that moves between City agencies, so they are higher than the City's own budget total. Caveat: For the City's published budget books, see BetaNYC's NYC Budget server, https://github.com/BetaNYC/New-York-City-Budget. Caveat: Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission. Caveat: Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com."
+    },
+    {
+      "@id": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#nycha-budget-copy",
+      "@type": "Dataset",
+      "title": "NYCHA budget, BetaNYC's copy (NYC Checkbook MCP server)",
+      "description": "The New York City Housing Authority's budget and what it spent, 2018 to 2026, by responsibility center, funding source and expense category. Only on servers that BetaNYC has set up with the file; the others ask the live API.",
+      "identifier": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#nycha-budget-copy",
+      "contactPoint": {
+        "@type": "Kind",
+        "fn": "BetaNYC (serves this dataset; report errors in the data to BetaNYC: https://github.com/BetaNYC/nyc-checkbook-mcp/issues; errors in the original records to Office of the New York City Comptroller: https://groups.google.com/group/checkbooknyc)",
+        "hasEmail": "mailto:lab@beta.nyc"
+      },
+      "publisher": {
+        "@type": "Organization",
+        "@id": "https://www.beta.nyc/",
+        "name": "BetaNYC",
+        "subOrganizationOf": [
+          {
+            "@type": "Organization",
+            "name": "Fund for the City of New York"
+          }
+        ]
+      },
+      "source": [
+        {
+          "@id": "https://www.checkbooknyc.com/data-feeds",
+          "@type": "Dataset",
+          "title": "Checkbook NYC data feeds",
+          "description": "Checkbook NYC data feeds, published by Office of the New York City Comptroller.",
+          "identifier": "https://www.checkbooknyc.com/data-feeds",
+          "contactPoint": {
+            "@type": "Kind",
+            "fn": "Office of the New York City Comptroller",
+            "hasEmail": "mailto:checkbooknyc@googlegroups.com"
+          },
+          "publisher": {
+            "@type": "Organization",
+            "name": "Office of the New York City Comptroller",
+            "@id": "https://comptroller.nyc.gov/"
+          },
+          "landingPage": {
+            "@type": "Document",
+            "title": "Checkbook NYC data feeds",
+            "accessURL": "https://www.checkbooknyc.com/data-feeds"
+          },
+          "page": [
+            {
+              "@type": "Document",
+              "title": "Check a figure at the source",
+              "accessURL": "https://www.checkbooknyc.com/"
+            }
+          ],
+          "accrualPeriodicity": "unknown",
+          "rights": [
+            "License: None stated by the publisher",
+            "Terms of use: https://comptroller.nyc.gov/disclaimer/"
+          ]
+        }
+      ],
+      "provenance": [
+        "BetaNYC modified this data: joined it with other data, reshaped it, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
+        "BetaNYC downloaded one file per year from Checkbook NYC's data feeds page and joined them into one file. The server answers from that file, and each answer gives the day of the download.",
+        "Modified by BetaNYC: BetaNYC joined the yearly files. No amounts were changed. The server adds up records."
+      ],
+      "page": [
+        {
+          "@type": "Document",
+          "title": "Check a figure at the source",
+          "accessURL": "https://www.checkbooknyc.com/"
+        }
+      ],
+      "temporal": [
+        {
+          "@type": "PeriodOfTime",
+          "startDate": "2018-01-01"
+        }
+      ],
+      "spatial": {
+        "@type": "Location",
+        "prefLabel": "New York City: NYCHA (Housing Authority)"
+      },
+      "wasGeneratedBy": [
+        {
+          "@type": "Activity",
+          "label": "merged"
+        },
+        {
+          "@type": "Activity",
+          "label": "reshaped"
+        },
+        {
+          "@type": "Activity",
+          "label": "counted"
+        }
+      ],
+      "accrualPeriodicity": "unknown",
+      "rights": [
+        "License: None stated by the publisher",
+        "Credit: Source: Checkbook NYC, Office of the New York City Comptroller.",
+        "Terms of use: https://comptroller.nyc.gov/disclaimer/"
+      ],
+      "scopeNote": "Known gap: Amounts recorded after the download are missing. Known gap: Every adopted and modified amount is 0 from 2024 on in Checkbook NYC's own file. Caveat: NYCHA's fiscal year is the calendar year. Caveat: Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission. Caveat: Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com."
+    },
+    {
       "@id": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#payroll",
       "@type": "Dataset",
       "title": "City payroll (NYC Checkbook MCP server)",
@@ -912,6 +1116,210 @@
         "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/WHATS-CHANGED.md#2026-07-21-tools-ignored-settings-they-did-not-have-without-saying-so",
         "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/WHATS-CHANGED.md#2026-07-06-agency-codes-lost-their-leading-zero"
       ]
+    },
+    {
+      "@id": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#revenue-copy",
+      "@type": "Dataset",
+      "title": "City revenue, BetaNYC's copy (NYC Checkbook MCP server)",
+      "description": "Money the City took in or billed, budget fiscal years 2011 to 2027, by agency, category, class and source. Only on servers that BetaNYC has set up with the file; the others ask the live API.",
+      "identifier": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#revenue-copy",
+      "contactPoint": {
+        "@type": "Kind",
+        "fn": "BetaNYC (serves this dataset; report errors in the data to BetaNYC: https://github.com/BetaNYC/nyc-checkbook-mcp/issues; errors in the original records to Office of the New York City Comptroller: https://groups.google.com/group/checkbooknyc)",
+        "hasEmail": "mailto:lab@beta.nyc"
+      },
+      "publisher": {
+        "@type": "Organization",
+        "@id": "https://www.beta.nyc/",
+        "name": "BetaNYC",
+        "subOrganizationOf": [
+          {
+            "@type": "Organization",
+            "name": "Fund for the City of New York"
+          }
+        ]
+      },
+      "source": [
+        {
+          "@id": "https://www.checkbooknyc.com/data-feeds",
+          "@type": "Dataset",
+          "title": "Checkbook NYC data feeds",
+          "description": "Checkbook NYC data feeds, published by Office of the New York City Comptroller.",
+          "identifier": "https://www.checkbooknyc.com/data-feeds",
+          "contactPoint": {
+            "@type": "Kind",
+            "fn": "Office of the New York City Comptroller",
+            "hasEmail": "mailto:checkbooknyc@googlegroups.com"
+          },
+          "publisher": {
+            "@type": "Organization",
+            "name": "Office of the New York City Comptroller",
+            "@id": "https://comptroller.nyc.gov/"
+          },
+          "landingPage": {
+            "@type": "Document",
+            "title": "Checkbook NYC data feeds",
+            "accessURL": "https://www.checkbooknyc.com/data-feeds"
+          },
+          "page": [
+            {
+              "@type": "Document",
+              "title": "Check a figure at the source",
+              "accessURL": "https://www.checkbooknyc.com/"
+            }
+          ],
+          "accrualPeriodicity": "unknown",
+          "rights": [
+            "License: None stated by the publisher",
+            "Terms of use: https://comptroller.nyc.gov/disclaimer/"
+          ]
+        }
+      ],
+      "provenance": [
+        "BetaNYC modified this data: joined it with other data, reshaped it, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
+        "BetaNYC downloaded one file per year from Checkbook NYC's data feeds page and joined them into one file. The server answers from that file, and each answer gives the day of the download.",
+        "Modified by BetaNYC: BetaNYC joined the yearly files and added agency codes from Checkbook NYC's own list where the name is clear. No amounts were changed. The server adds up the recognized amounts only."
+      ],
+      "page": [
+        {
+          "@type": "Document",
+          "title": "Check a figure at the source",
+          "accessURL": "https://www.checkbooknyc.com/"
+        }
+      ],
+      "temporal": [
+        {
+          "@type": "PeriodOfTime",
+          "startDate": "2010-07-01"
+        }
+      ],
+      "spatial": {
+        "@type": "Location",
+        "prefLabel": "New York City: citywide agencies"
+      },
+      "wasGeneratedBy": [
+        {
+          "@type": "Activity",
+          "label": "merged"
+        },
+        {
+          "@type": "Activity",
+          "label": "reshaped"
+        },
+        {
+          "@type": "Activity",
+          "label": "counted"
+        }
+      ],
+      "accrualPeriodicity": "unknown",
+      "rights": [
+        "License: None stated by the publisher",
+        "Credit: Source: Checkbook NYC, Office of the New York City Comptroller.",
+        "Terms of use: https://comptroller.nyc.gov/disclaimer/"
+      ],
+      "scopeNote": "Known gap: Amounts recorded after the download are missing. Known gap: Revenue codes are not in the file, only names. A search by code goes to the live API. Caveat: Each record is one recognized amount and repeats the adopted and modified budget of its whole revenue line. Never add those two up. Caveat: A budget fiscal year's money can be recorded in a later fiscal year, so the two years give different totals. Caveat: Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission. Caveat: Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com."
+    },
+    {
+      "@id": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#nycha-revenue-copy",
+      "@type": "Dataset",
+      "title": "NYCHA revenue, BetaNYC's copy (NYC Checkbook MCP server)",
+      "description": "The New York City Housing Authority's budgeted and recognized revenue, 2018 to 2026. Only on servers that BetaNYC has set up with the file; the others ask the live API.",
+      "identifier": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#nycha-revenue-copy",
+      "contactPoint": {
+        "@type": "Kind",
+        "fn": "BetaNYC (serves this dataset; report errors in the data to BetaNYC: https://github.com/BetaNYC/nyc-checkbook-mcp/issues; errors in the original records to Office of the New York City Comptroller: https://groups.google.com/group/checkbooknyc)",
+        "hasEmail": "mailto:lab@beta.nyc"
+      },
+      "publisher": {
+        "@type": "Organization",
+        "@id": "https://www.beta.nyc/",
+        "name": "BetaNYC",
+        "subOrganizationOf": [
+          {
+            "@type": "Organization",
+            "name": "Fund for the City of New York"
+          }
+        ]
+      },
+      "source": [
+        {
+          "@id": "https://www.checkbooknyc.com/data-feeds",
+          "@type": "Dataset",
+          "title": "Checkbook NYC data feeds",
+          "description": "Checkbook NYC data feeds, published by Office of the New York City Comptroller.",
+          "identifier": "https://www.checkbooknyc.com/data-feeds",
+          "contactPoint": {
+            "@type": "Kind",
+            "fn": "Office of the New York City Comptroller",
+            "hasEmail": "mailto:checkbooknyc@googlegroups.com"
+          },
+          "publisher": {
+            "@type": "Organization",
+            "name": "Office of the New York City Comptroller",
+            "@id": "https://comptroller.nyc.gov/"
+          },
+          "landingPage": {
+            "@type": "Document",
+            "title": "Checkbook NYC data feeds",
+            "accessURL": "https://www.checkbooknyc.com/data-feeds"
+          },
+          "page": [
+            {
+              "@type": "Document",
+              "title": "Check a figure at the source",
+              "accessURL": "https://www.checkbooknyc.com/"
+            }
+          ],
+          "accrualPeriodicity": "unknown",
+          "rights": [
+            "License: None stated by the publisher",
+            "Terms of use: https://comptroller.nyc.gov/disclaimer/"
+          ]
+        }
+      ],
+      "provenance": [
+        "BetaNYC modified this data: joined it with other data, reshaped it, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
+        "BetaNYC downloaded one file per year from Checkbook NYC's data feeds page and joined them into one file. The server answers from that file, and each answer gives the day of the download.",
+        "Modified by BetaNYC: BetaNYC joined the yearly files. No amounts were changed. The server adds up records."
+      ],
+      "page": [
+        {
+          "@type": "Document",
+          "title": "Check a figure at the source",
+          "accessURL": "https://www.checkbooknyc.com/"
+        }
+      ],
+      "temporal": [
+        {
+          "@type": "PeriodOfTime",
+          "startDate": "2018-01-01"
+        }
+      ],
+      "spatial": {
+        "@type": "Location",
+        "prefLabel": "New York City: NYCHA (Housing Authority)"
+      },
+      "wasGeneratedBy": [
+        {
+          "@type": "Activity",
+          "label": "merged"
+        },
+        {
+          "@type": "Activity",
+          "label": "reshaped"
+        },
+        {
+          "@type": "Activity",
+          "label": "counted"
+        }
+      ],
+      "accrualPeriodicity": "unknown",
+      "rights": [
+        "License: None stated by the publisher",
+        "Credit: Source: Checkbook NYC, Office of the New York City Comptroller.",
+        "Terms of use: https://comptroller.nyc.gov/disclaimer/"
+      ],
+      "scopeNote": "Known gap: Amounts recorded after the download are missing. Caveat: NYCHA's fiscal year is the calendar year. Caveat: Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission. Caveat: Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com."
     },
     {
       "@id": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#nycedc-contracts",

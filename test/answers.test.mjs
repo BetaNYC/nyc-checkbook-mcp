@@ -3,6 +3,7 @@
 // says which records it holds and how to get the rest. No network: fetch is stubbed.
 import { COPY_SOURCES } from "../dist/betanyc.js";
 import { CONTRACT_TABLES } from "../dist/local-contracts.js";
+import { BUDGET_TABLES } from "../dist/local-budget.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -138,7 +139,7 @@ test("#54 get_contract says when a contract has more records than it shows", asy
 const kindOf = (s) => (!s.official ? "produced-by-betanyc" : s.changes?.changed || s.changes?.steps?.length ? "modified-by-betanyc" : "published-as-is");
 
 /** The copy an answer about this source comes from, if it is one. */
-const copyOf = (id) => (COPY_SOURCES.includes(id) ? { dataDate: "2026-11-17", downloads: 2, def: CONTRACT_TABLES.find((t) => t.source === id) } : undefined);
+const copyOf = (id) => (COPY_SOURCES.includes(id) ? { dataDate: "2026-11-17", downloads: 2, def: [...CONTRACT_TABLES, ...BUDGET_TABLES].find((t) => t.source === id) } : undefined);
 
 test("review of #65: every tool's answer says what about_data says about its source", () => {
   for (const s of DS.sources) {

@@ -386,6 +386,118 @@
       ]
     },
     {
+      "id": "budget-copy",
+      "title": "City budget, BetaNYC's copy",
+      "what": "The City's expense budget, fiscal years 2011 to 2027: adopted, modified, committed and spent, by agency, department, budget code and expense category. Only on servers that BetaNYC has set up with the file; the others ask the live API.",
+      "source_name": "Checkbook NYC data feeds",
+      "publisher": {
+        "name": "Office of the New York City Comptroller",
+        "url": "https://comptroller.nyc.gov/"
+      },
+      "source_url": "https://www.checkbooknyc.com/data-feeds",
+      "official": true,
+      "how_gathered": "BetaNYC downloaded one file per year from Checkbook NYC's data feeds page and joined them into one file. The server answers from that file, and each answer gives the day of the download.",
+      "changes": {
+        "changed": true,
+        "steps": [
+          "merged",
+          "reshaped",
+          "counted"
+        ],
+        "detail": "BetaNYC joined the yearly files and added agency codes from Checkbook NYC's own list where the name is clear. No amounts were changed. The server adds up records."
+      },
+      "verify_at": "https://www.checkbooknyc.com/",
+      "freshness": {
+        "kind": "hook",
+        "key": "budget-copy"
+      },
+      "update_frequency": "unknown",
+      "coverage": {
+        "start": "2010-07-01",
+        "end": null,
+        "geography": "New York City: citywide agencies",
+        "known_gaps": [
+          "Amounts recorded after the download are missing.",
+          "A few agency names, such as General Reserve, have no agency code. A search by code does not find them; a search or a list by name does.",
+          "Department codes are not in the file, only department names."
+        ]
+      },
+      "terms": {
+        "license_name": "None stated by the publisher",
+        "terms_url": "https://comptroller.nyc.gov/disclaimer/",
+        "credit_line": "Source: Checkbook NYC, Office of the New York City Comptroller."
+      },
+      "report_errors": {
+        "upstream_url": "https://groups.google.com/group/checkbooknyc",
+        "upstream_email": "checkbooknyc@googlegroups.com"
+      },
+      "tools": [
+        "search_budget"
+      ],
+      "caveats": [
+        "Totals include money that moves between City agencies, so they are higher than the City's own budget total.",
+        "For the City's published budget books, see BetaNYC's NYC Budget server, https://github.com/BetaNYC/New-York-City-Budget.",
+        "Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission.",
+        "Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com."
+      ],
+      "corrections": []
+    },
+    {
+      "id": "nycha-budget-copy",
+      "title": "NYCHA budget, BetaNYC's copy",
+      "what": "The New York City Housing Authority's budget and what it spent, 2018 to 2026, by responsibility center, funding source and expense category. Only on servers that BetaNYC has set up with the file; the others ask the live API.",
+      "source_name": "Checkbook NYC data feeds",
+      "publisher": {
+        "name": "Office of the New York City Comptroller",
+        "url": "https://comptroller.nyc.gov/"
+      },
+      "source_url": "https://www.checkbooknyc.com/data-feeds",
+      "official": true,
+      "how_gathered": "BetaNYC downloaded one file per year from Checkbook NYC's data feeds page and joined them into one file. The server answers from that file, and each answer gives the day of the download.",
+      "changes": {
+        "changed": true,
+        "steps": [
+          "merged",
+          "reshaped",
+          "counted"
+        ],
+        "detail": "BetaNYC joined the yearly files. No amounts were changed. The server adds up records."
+      },
+      "verify_at": "https://www.checkbooknyc.com/",
+      "freshness": {
+        "kind": "hook",
+        "key": "nycha-budget-copy"
+      },
+      "update_frequency": "unknown",
+      "coverage": {
+        "start": "2018-01-01",
+        "end": null,
+        "geography": "New York City: NYCHA (Housing Authority)",
+        "known_gaps": [
+          "Amounts recorded after the download are missing.",
+          "Every adopted and modified amount is 0 from 2024 on in Checkbook NYC's own file."
+        ]
+      },
+      "terms": {
+        "license_name": "None stated by the publisher",
+        "terms_url": "https://comptroller.nyc.gov/disclaimer/",
+        "credit_line": "Source: Checkbook NYC, Office of the New York City Comptroller."
+      },
+      "report_errors": {
+        "upstream_url": "https://groups.google.com/group/checkbooknyc",
+        "upstream_email": "checkbooknyc@googlegroups.com"
+      },
+      "tools": [
+        "search_budget"
+      ],
+      "caveats": [
+        "NYCHA's fiscal year is the calendar year.",
+        "Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission.",
+        "Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com."
+      ],
+      "corrections": []
+    },
+    {
       "id": "payroll",
       "title": "City payroll",
       "what": "Payroll payments by agency, job title, pay frequency and pay date: salary or hourly rate, gross, base, overtime and other pay.",
@@ -498,6 +610,116 @@
         "2026-07-21-tools-ignored-settings-they-did-not-have-without-saying-so",
         "2026-07-06-agency-codes-lost-their-leading-zero"
       ]
+    },
+    {
+      "id": "revenue-copy",
+      "title": "City revenue, BetaNYC's copy",
+      "what": "Money the City took in or billed, budget fiscal years 2011 to 2027, by agency, category, class and source. Only on servers that BetaNYC has set up with the file; the others ask the live API.",
+      "source_name": "Checkbook NYC data feeds",
+      "publisher": {
+        "name": "Office of the New York City Comptroller",
+        "url": "https://comptroller.nyc.gov/"
+      },
+      "source_url": "https://www.checkbooknyc.com/data-feeds",
+      "official": true,
+      "how_gathered": "BetaNYC downloaded one file per year from Checkbook NYC's data feeds page and joined them into one file. The server answers from that file, and each answer gives the day of the download.",
+      "changes": {
+        "changed": true,
+        "steps": [
+          "merged",
+          "reshaped",
+          "counted"
+        ],
+        "detail": "BetaNYC joined the yearly files and added agency codes from Checkbook NYC's own list where the name is clear. No amounts were changed. The server adds up the recognized amounts only."
+      },
+      "verify_at": "https://www.checkbooknyc.com/",
+      "freshness": {
+        "kind": "hook",
+        "key": "revenue-copy"
+      },
+      "update_frequency": "unknown",
+      "coverage": {
+        "start": "2010-07-01",
+        "end": null,
+        "geography": "New York City: citywide agencies",
+        "known_gaps": [
+          "Amounts recorded after the download are missing.",
+          "Revenue codes are not in the file, only names. A search by code goes to the live API."
+        ]
+      },
+      "terms": {
+        "license_name": "None stated by the publisher",
+        "terms_url": "https://comptroller.nyc.gov/disclaimer/",
+        "credit_line": "Source: Checkbook NYC, Office of the New York City Comptroller."
+      },
+      "report_errors": {
+        "upstream_url": "https://groups.google.com/group/checkbooknyc",
+        "upstream_email": "checkbooknyc@googlegroups.com"
+      },
+      "tools": [
+        "search_revenue"
+      ],
+      "caveats": [
+        "Each record is one recognized amount and repeats the adopted and modified budget of its whole revenue line. Never add those two up.",
+        "A budget fiscal year's money can be recorded in a later fiscal year, so the two years give different totals.",
+        "Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission.",
+        "Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com."
+      ],
+      "corrections": []
+    },
+    {
+      "id": "nycha-revenue-copy",
+      "title": "NYCHA revenue, BetaNYC's copy",
+      "what": "The New York City Housing Authority's budgeted and recognized revenue, 2018 to 2026. Only on servers that BetaNYC has set up with the file; the others ask the live API.",
+      "source_name": "Checkbook NYC data feeds",
+      "publisher": {
+        "name": "Office of the New York City Comptroller",
+        "url": "https://comptroller.nyc.gov/"
+      },
+      "source_url": "https://www.checkbooknyc.com/data-feeds",
+      "official": true,
+      "how_gathered": "BetaNYC downloaded one file per year from Checkbook NYC's data feeds page and joined them into one file. The server answers from that file, and each answer gives the day of the download.",
+      "changes": {
+        "changed": true,
+        "steps": [
+          "merged",
+          "reshaped",
+          "counted"
+        ],
+        "detail": "BetaNYC joined the yearly files. No amounts were changed. The server adds up records."
+      },
+      "verify_at": "https://www.checkbooknyc.com/",
+      "freshness": {
+        "kind": "hook",
+        "key": "nycha-revenue-copy"
+      },
+      "update_frequency": "unknown",
+      "coverage": {
+        "start": "2018-01-01",
+        "end": null,
+        "geography": "New York City: NYCHA (Housing Authority)",
+        "known_gaps": [
+          "Amounts recorded after the download are missing."
+        ]
+      },
+      "terms": {
+        "license_name": "None stated by the publisher",
+        "terms_url": "https://comptroller.nyc.gov/disclaimer/",
+        "credit_line": "Source: Checkbook NYC, Office of the New York City Comptroller."
+      },
+      "report_errors": {
+        "upstream_url": "https://groups.google.com/group/checkbooknyc",
+        "upstream_email": "checkbooknyc@googlegroups.com"
+      },
+      "tools": [
+        "search_revenue"
+      ],
+      "caveats": [
+        "NYCHA's fiscal year is the calendar year.",
+        "Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission.",
+        "Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com."
+      ],
+      "corrections": []
     },
     {
       "id": "nycedc-contracts",

@@ -54,7 +54,7 @@ Note that the API is rate-limited to **one request per second**. This server enf
 
 ## What it does
 
-Exposes 13 tools over MCP. One of them, `smart_search`, is off unless the server is started with the environment variable `CHECKBOOK_ENABLE_SMART_SEARCH` set to `1` or `true`. While it is off, it sends nothing and answers that it is disabled, pointing to the structured tools. A server set up with [BetaNYC's copies of the data](#betanycs-copies-of-the-data) has one more, `sum_spending`, and its contracts tools can search by vendor name, count and add up.
+Exposes 13 tools over MCP. One of them, `smart_search`, is off unless the server is started with the environment variable `CHECKBOOK_ENABLE_SMART_SEARCH` set to `1` or `true`. While it is off, it sends nothing and answers that it is disabled, pointing to the structured tools. A server set up with [BetaNYC's copies of the data](#betanycs-copies-of-the-data) has one more, `sum_spending`, and its contracts, budget and revenue tools can count and add up. Contracts can be searched by vendor name, and budget and revenue have NYCHA's too.
 
 | Tool | Description |
 |---|---|
@@ -436,7 +436,7 @@ The list is public: [BetaNYC/mcp-notices](https://github.com/BetaNYC/mcp-notices
 
 ## BetaNYC's copies of the data
 
-A server can answer spending and contracts questions from files instead of the live API. This is **off** unless `CHECKBOOK_LOCAL_DATA_DIR` is set, and nothing in this package downloads the files. When it is off, the only difference is that `about_data` lists the copies as not available on this server. Budget, revenue and payroll always come from the live API.
+A server can answer spending, contracts, budget and revenue questions from files instead of the live API. This is **off** unless `CHECKBOOK_LOCAL_DATA_DIR` is set, and nothing in this package downloads the files. When it is off, the only difference is that `about_data` lists the copies as not available on this server. Payroll always comes from the live API.
 
 Each table is its own file and works without the others. If one is missing or damaged, its questions go to the live API, and the answers say so.
 
@@ -484,12 +484,31 @@ What to know about the answers:
 * **A contract the copy does not have** is looked up in the live API.
 * **A name match is not proof** that two records are the same company or group.
 
+### Budget and revenue
+
+With the files, `search_budget` and `search_revenue` answer from them, with totals for the records that match, and take a few more inputs:
+
+| Parameter | What it does |
+|---|---|
+| `entity` | `city` (normal) or `nycha`, the Housing Authority. This server asks the live API only for the City's |
+| `keyword` | Words in the names: department, budget name, expense category, or revenue category, class or source |
+| `group_by` | Totals by year, agency, department, category and more, instead of records. `page_size` is then how many groups |
+| `live` | `true` asks the live API |
+
+What to know about the answers:
+
+* **City revenue: only `recognized` is added up.** Each record is one amount and repeats the adopted and modified budget of its whole revenue line. Adding those up would count the same budget thousands of times.
+* **Two years for revenue.** `budget_fiscal_year` is the year the money was budgeted for, `fiscal_year` the year it was recorded. They give different totals.
+* **City budget totals include money that moves between agencies**, so they are higher than the City's own budget total.
+* **NYCHA's budgeted amounts are all 0 from 2024 on** in Checkbook NYC's own file. What NYCHA spent is there. NYCHA's fiscal year is the calendar year.
+* **Names, not codes.** Agencies can be a code or a name. Departments and revenue categories, classes and sources are names in the files; a search with a code goes to the live API.
+
 ### Settings
 
 | Variable | Normal | What it does |
 |---|---|---|
 | `CHECKBOOK_LOCAL_DATA_DIR` | not set | The folder with the data. The server only reads it |
-| `CHECKBOOK_LOCAL_MEMORY` | `128MB` | The query engine's memory limit. The whole process needs more: in a test with 40 questions at once it peaked about 120 to 155 MB above a server without the copy for sums and normal pages, and about 320 MB above for 1,000-record pages. All the files share this one limit: with contracts too, 30 mixed questions at once peaked no higher |
+| `CHECKBOOK_LOCAL_MEMORY` | `128MB` | The query engine's memory limit. The whole process needs more: in a test with 40 questions at once it peaked about 120 to 155 MB above a server without the copy for sums and normal pages, and about 320 MB above for 1,000-record pages. All the files share this one limit: with every table, 30 mixed questions at once peaked no higher |
 | `CHECKBOOK_LOCAL_THREADS` | `1` | Threads for one question |
 
 The query engine, [DuckDB](https://duckdb.org/), is not installed with this package. Install both together, in a folder of your own:
@@ -521,13 +540,13 @@ node scripts/local-data/build-spending.mjs --input spending.parquet --out DATA_D
 
 The input is Checkbook NYC's own [spending download](https://www.checkbooknyc.com/data-feeds), as CSV or Parquet. `--downloads` is how many downloads were joined to make it: 1 for a plain download. The script first checks every amount, date, year and category as Checkbook NYC wrote it, and stops at one it cannot read exactly. Then it checks the copy's records and dollars against the input, writes `DATA_DIR/spending/spending-<date>-<hash>.parquet`, and only then points `DATA_DIR/spending/current.json` at it. A running server notices within about five minutes of use, checks the new file in full, and switches without a restart. If the check fails it keeps the file it has. Point `CHECKBOOK_LOCAL_DATA_DIR` at the folder itself: if it is a link, moving the link has no effect until a restart. Never edit a data file in place: the server refuses a file that changed after it was checked. Leave the older file in place for a while, for questions still running.
 
-The contracts files come from the same page, one download each, with every column. Unzip the download first:
+The other files come from the same page, with every column. Unzip the download first:
 
 ```bash
 node scripts/local-data/build-table.mjs --table contracts --input 'download/*.csv' --out DATA_DIR --data-date 2026-12-26 --expect-rows 5943769
 ```
 
-`--table` is `contracts` (registered City contracts), `contracts-pending`, `contracts-nycedc` or `contracts-nycha`. `--expect-rows` is the count the site gave for the download. The script stops at a value, a category or a column it does not know, and checks the rows and every amount column, by kind of record, against the download.
+`--table` is `contracts` (registered City contracts), `contracts-pending`, `contracts-nycedc`, `contracts-nycha`, `budget`, `budget-nycha`, `revenue` or `revenue-nycha`. Budget and revenue come as one download per year: repeat `--input` or use a glob, and give their number as `--downloads`. `--expect-rows` is the count the site gave for the download. The script stops at a value, a category or a column it does not know, and checks the rows and every amount column, by kind of record, against the download.
 
 The spending script stops at an agency name it does not know. Add the name to `scripts/local-data/agency-codes.json`: under its code if you can confirm it, otherwise under `unresolved`.
 
@@ -647,7 +666,7 @@ Text several tools share (agency code examples, the fiscal year, vendor names, c
 - `src/index.ts` starts the server and registers tools
 - `src/checkbook.ts` holds the API client, request pacing, XML construction, and response parsing
 - `src/tools.ts` holds tool definitions, schemas, and criteria mapping
-- `src/local-store.ts` opens BetaNYC's local copy of a table, by name, and runs questions on it within fixed limits; `src/local-spending.ts` is the spending table, `src/local-contracts.ts` the contracts tables, and `src/local-tables.ts` what tables other than spending share
+- `src/local-store.ts` opens BetaNYC's local copy of a table, by name, and runs questions on it within fixed limits; `src/local-spending.ts` is the spending table, `src/local-contracts.ts` the contracts tables, `src/local-budget.ts` budget and revenue, and `src/local-tables.ts` what tables other than spending share
 - `src/betanyc.ts` adds `whats_changed`, `about_betanyc` and `about_data`, the three tools BetaNYC adds to each of its MCP servers, from `src/betanyc-tools.ts`. That file, `scripts/whats_changed.py`, `scripts/tests/catalog_validate.py` and `scripts/mcp_shared/` are copies of shared files in BetaNYC's workspace: never edit them here
 - `DATA-SOURCES.json` says where each kind of data comes from; `about_data` answers from it. `data.json` is generated from it with `python3 scripts/whats_changed.py about-data catalog DATA-SOURCES.json`: never edit it by hand
 

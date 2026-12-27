@@ -3,16 +3,9 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { registerTools } from "../dist/tools.js";
 import { serverInstructions, SERVER_INSTRUCTIONS } from "../dist/betanyc.js";
-import { LocalStore } from "../dist/local-store.js";
-import { LocalSpending, SPENDING_TABLE } from "../dist/local-spending.js";
-import { CONTRACT_TABLES } from "../dist/local-contracts.js";
 import { newDir, removeDir } from "./helpers/local-data.mjs";
-import { buildContracts, buildTable, CITY, city, edc } from "./helpers/local-tables.mjs";
+import { buildContracts, buildTable, CITY, city, edc, withCopies } from "./helpers/local-tables.mjs";
 
 let dir;
 before(() => {
@@ -21,32 +14,7 @@ before(() => {
 });
 after(() => removeDir(dir));
 
-const REPLY = `<response><status><result>success</result></status><result_records><record_count>1</record_count><t><transaction><agency>LIVE</agency></transaction></t></result_records></response>`;
-const copies = (d = dir) => new LocalSpending(new LocalStore(d, [SPENDING_TABLE, ...CONTRACT_TABLES.map((t) => t.spec)], { log: () => {} }));
-async function withTools(fn, d = dir) {
-  const calls = [];
-  const original = globalThis.fetch;
-  globalThis.fetch = async (_url, init) => (calls.push(String(init?.body)), new Response(REPLY, { status: 200 }));
-  const local = copies(d);
-  const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
-  registerTools(server, local);
-  const client = new Client({ name: "local-contracts-test", version: "0" });
-  const [ct, st] = InMemoryTransport.createLinkedPair();
-  await Promise.all([server.connect(st), client.connect(ct)]);
-  const ask = async (name, args) => {
-    const res = await client.callTool({ name, arguments: args });
-    const text = res.content[0].text;
-    return { error: res.isError === true, text, json: res.isError ? undefined : JSON.parse(text.slice(0, text.lastIndexOf("\n}") + 2)) };
-  };
-  try {
-    return await fn({ client, ask, calls });
-  } finally {
-    globalThis.fetch = original;
-    await client.close();
-    await server.close();
-    await local.store.close();
-  }
-}
+const withTools = (fn, d = dir) => withCopies(d, fn);
 const ids = (r) => r.json.records.map((x) => x.prime_contract_id ?? x.contract_id).sort();
 
 test("each contract is counted once, apart from delivery orders, sub-vendors and revenue (#38)", async () => {
@@ -257,7 +225,7 @@ test("each table works alone: a missing one goes to the live API and says so, or
       assert.match(r.json.answered_by, /copy of Checkbook NYC's registered City contracts is not available on this server right now/);
       assert.equal(calls.length, 1);
       const v = await ask("search_contracts", { vendor_name: "acme" });
-      assert.match(v.text, /not available on this server right now, and Checkbook NYC's API has nothing like vendor_name/);
+      assert.match(v.text, /not available on this server right now, and this server cannot ask Checkbook NYC's API for vendor_name/);
       assert.equal(calls.length, 1);
       const s = (await client.callTool({ name: "about_data", arguments: { topic: "nycedc-contracts-copy" } })).structuredContent.sources;
       assert.equal(s[0].as_of, "2026-12-20");

@@ -14,6 +14,7 @@ export const PATTERNS = {
   "day or none": "-?|[0-9]{4}-[0-9]{2}-[0-9]{2}",
   "US day or none": "-?|[0-9]{2}/[0-9]{2}/[0-9]{4}",
   whole: "[0-9]+",
+  year: "20[0-9]{2}",
   "yes or no": "((Yes|No) ?)?",
   "contract id": "(CTR|MAR|[A-Z]+1)[0-9]{3}[0-9A-Z*]*",
   "any id": ".+",
@@ -29,6 +30,15 @@ const names = (list) => ["", ...Object.values(CODES[list])];
 const code = (sql, list) => `case ${sql} ${Object.entries(CODES[list]).map(([k, name]) => `when ${q(name)} then ${q(k)}`).join(" ")} end`;
 /** The three digits of the agency are part of every citywide contract number. */
 const agencyCode = (c) => `regexp_extract("${c}", '^(CTR|MAR|[A-Z]+1)([0-9]{3})', 2)`;
+
+/** Agency names in the budget and revenue downloads, with their codes: the form's names, and the
+ * other spellings in agency-codes.json. 128 is left out: a second name may share it. */
+const SPELLINGS = JSON.parse(readFileSync(new URL("./agency-codes.json", import.meta.url), "utf8")).codes;
+const AGENCIES = new Map([
+  ...Object.entries(SPELLINGS).flatMap(([k, list]) => list.map((name) => [name, k])),
+  ...Object.entries(CODES.agency).map(([k, name]) => [name, k]),
+].filter(([, k]) => k !== "128"));
+const agencyByName = (c) => `case "${c}" ${[...AGENCIES].map(([name, k]) => `when ${q(name)} then ${q(k)}`).join(" ")} end`;
 
 /** Kinds of citywide contract, from the document code. */
 const KINDS = { CT1: "contract", CTR: "contract", CTA1: "order", MA1: "master", MMA1: "master", MAR: "master", DO1: "delivery_order", RCT1: "revenue" };
@@ -237,5 +247,103 @@ export const TABLES = {
     rules: {
       "every contract has its amount": "kind = 'contract' and current_amount is null",
     },
+  },
+
+  budget: {
+    columns: ["Accrued Expense", "Adopted", "Agency", "Budget Code", "Budget Name", "Cash Expense", "Committed", "Department", "Encumbered", "Expense Category", "Expense Category Code", "Modified", "Post Adjustments", "Pre-Encumbered", "Year"],
+    checks: {
+      Year: "year", Agency: "any id",
+      ...Object.fromEntries(["Accrued Expense", "Adopted", "Cash Expense", "Committed", "Encumbered", "Modified", "Post Adjustments", "Pre-Encumbered"].map((c) => [c, "money"])),
+    },
+    select: {
+      fiscal_year: '"Year"::smallint',
+      agency: '"Agency"',
+      agency_code: agencyByName("Agency"),
+      department: text("Department"),
+      expense_category: text("Expense Category"),
+      expense_category_code: text("Expense Category Code"),
+      budget_code: text("Budget Code"),
+      budget_name: text("Budget Name"),
+      adopted: money("Adopted"),
+      modified: money("Modified"),
+      committed: money("Committed"),
+      pre_encumbered: money("Pre-Encumbered"),
+      encumbered: money("Encumbered"),
+      accrued_expense: money("Accrued Expense"),
+      cash_expense: money("Cash Expense"),
+      post_adjustment: money("Post Adjustments"),
+    },
+    money: ["adopted", "modified", "committed", "pre_encumbered", "encumbered", "accrued_expense", "cash_expense", "post_adjustment"],
+    order: "fiscal_year, agency, department, budget_code, expense_category_code",
+  },
+
+  "budget-nycha": {
+    columns: ["Year", "Adopted", "Modified", "Budget Type", "Budget Name", "Encumbered", "Actual Amount", "Committed", "Remaining", "Expense Category Code", "Expense Category", "Funding Source", "Responsibility Center", "Program", "Project"],
+    checks: { Year: "year", ...Object.fromEntries(["Adopted", "Modified", "Encumbered", "Actual Amount", "Committed"].map((c) => [c, "money"])), Remaining: "money or none" },
+    select: {
+      fiscal_year: '"Year"::smallint',
+      budget_type: text("Budget Type"),
+      budget_name: text("Budget Name"),
+      expense_category: text("Expense Category"),
+      expense_category_code: text("Expense Category Code"),
+      funding_source: text("Funding Source"),
+      responsibility_center: text("Responsibility Center"),
+      program: text("Program"),
+      project: text("Project"),
+      adopted: money("Adopted"),
+      modified: money("Modified"),
+      encumbered: money("Encumbered"),
+      actual_amount: money("Actual Amount"),
+      committed: money("Committed"),
+      remaining: money("Remaining"),
+    },
+    money: ["adopted", "modified", "encumbered", "actual_amount", "committed", "remaining"],
+    order: "fiscal_year, responsibility_center, budget_name, expense_category_code",
+  },
+
+  revenue: {
+    columns: ["Adopted", "Agency", "Budget Fiscal Year", "Closing Classification Name", "Fiscal Year", "Fund Class", "Funding Class", "Modified", "Recognized", "Revenue Category", "Revenue Class", "Revenue Source"],
+    checks: { "Budget Fiscal Year": "year", "Fiscal Year": "year", Agency: "any id", Adopted: "money or none", Modified: "money or none", Recognized: "money" },
+    select: {
+      budget_fiscal_year: '"Budget Fiscal Year"::smallint',
+      fiscal_year: '"Fiscal Year"::smallint',
+      agency: '"Agency"',
+      agency_code: agencyByName("Agency"),
+      revenue_category: text("Revenue Category"),
+      revenue_class: text("Revenue Class"),
+      revenue_source: text("Revenue Source"),
+      fund_class: text("Fund Class"),
+      funding_class: text("Funding Class"),
+      closing_classification: text("Closing Classification Name"),
+      adopted: money("Adopted"),
+      modified: money("Modified"),
+      recognized: money("Recognized"),
+    },
+    money: ["adopted", "modified", "recognized"],
+    order: "budget_fiscal_year, agency, revenue_category, revenue_class, revenue_source, fiscal_year, recognized",
+  },
+
+  "revenue-nycha": {
+    columns: ["Budget Fiscal Year", "Adopted", "Revenue Expense Category", "Remaining", "Modified", "Recognized", "Budget Type", "Budget Name", "Funding Source", "Responsibility Center", "Program", "Project", "Closing Classification Name", "Revenue Category", "Revenue Class"],
+    checks: { "Budget Fiscal Year": "year", ...Object.fromEntries(["Adopted", "Modified", "Recognized", "Remaining"].map((c) => [c, "money"])) },
+    select: {
+      budget_fiscal_year: '"Budget Fiscal Year"::smallint',
+      revenue_category: text("Revenue Category"),
+      revenue_class: text("Revenue Class"),
+      revenue_expense_category: text("Revenue Expense Category"),
+      budget_type: text("Budget Type"),
+      budget_name: text("Budget Name"),
+      funding_source: text("Funding Source"),
+      responsibility_center: text("Responsibility Center"),
+      program: text("Program"),
+      project: text("Project"),
+      closing_classification: text("Closing Classification Name"),
+      adopted: money("Adopted"),
+      modified: money("Modified"),
+      recognized: money("Recognized"),
+      remaining: money("Remaining"),
+    },
+    money: ["adopted", "modified", "recognized", "remaining"],
+    order: "budget_fiscal_year, revenue_category, revenue_class, responsibility_center",
   },
 };
