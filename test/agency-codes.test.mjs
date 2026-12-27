@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { registerTools } from "../dist/tools.js";
@@ -46,7 +46,7 @@ test("#37 the README's agency table names only checked codes, each with its own 
 });
 
 test("#37 every agency code example in the tool descriptions and the server instructions is a checked code", async () => {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
   registerTools(server);
   const client = new Client({ name: "test-client", version: "0" });
   const [ct, st] = InMemoryTransport.createLinkedPair();

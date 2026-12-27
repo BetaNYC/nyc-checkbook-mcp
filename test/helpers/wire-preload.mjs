@@ -50,6 +50,14 @@ globalThis.fetch = async (input, init) => {
   return REPLIES[process.env.WIRE_REPLY]();
 };
 
+// The waits between retries are on the same clock: these runs have no other timers.
+if (["network", "server-error"].includes(process.env.WIRE_REPLY)) {
+  globalThis.setTimeout = (fn, ms = 0) => {
+    t += ms;
+    return setImmediate(fn);
+  };
+}
+
 const dist = dirname(realpathSync(process.argv[1]));
 const { resetUpstreamForTests } = await import(pathToFileURL(join(dist, "checkbook.js")));
 process.env.NODE_TEST_CONTEXT ??= "wire"; // the reset is for tests only; this process has no real fetch

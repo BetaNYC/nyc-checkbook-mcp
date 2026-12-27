@@ -10,7 +10,7 @@
  */
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { fetchWithRetry, callCheckbookApi, CheckbookApiError, incidentId } from "../dist/checkbook.js";
@@ -78,7 +78,7 @@ for (const status of [403, 429]) {
 }
 
 test("#51 the tool's answer to a 429 says stop and report, and does not invite a retry", async () => {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
   registerTools(server);
   const client = new Client({ name: "rate-limits-test", version: "0" });
   const [ct, st] = InMemoryTransport.createLinkedPair();
@@ -179,7 +179,7 @@ test("#51 the default policy does not retry a timed-out request (50 s budget for
 });
 
 test("#51 no call asks for more than 20,000 records", async () => {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
   registerTools(server);
   const client = new Client({ name: "rate-limits-test", version: "0" });
   const [ct, st] = InMemoryTransport.createLinkedPair();

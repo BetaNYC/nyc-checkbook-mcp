@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
@@ -28,7 +28,7 @@ const fixtures = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const INCAPSULA_403 = readFileSync(join(fixtures, "smart-search-incapsula-403.html"), "utf8");
 
 async function connect() {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "0.0.0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "0.0.0" });
   registerTools(server);
   const client = new Client({ name: "test-client", version: "0.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

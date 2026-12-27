@@ -16,7 +16,7 @@
 // raised from 24,000 to 24,100 (both are must-have hints on the tool itself).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { registerTools } from "../dist/tools.js";
@@ -26,7 +26,7 @@ import { toolListSize } from "../dist/betanyc-tools.js";
 const BUDGET_CHARS = 24_100;
 
 test("tools/list plus server instructions stay within the size budget", async () => {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
   registerTools(server);
   const client = new Client({ name: "tool-size-test", version: "0" });
   const [ct, st] = InMemoryTransport.createLinkedPair();

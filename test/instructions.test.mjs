@@ -4,7 +4,7 @@
 // server instructions).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { registerTools } from "../dist/tools.js";
@@ -32,7 +32,7 @@ test("#59 shared guidance is in the server instructions once, with the about_dat
 });
 
 async function listTools() {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
   registerTools(server);
   const client = new Client({ name: "instructions-test", version: "0" });
   const [ct, st] = InMemoryTransport.createLinkedPair();

@@ -6,7 +6,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { callCheckbookApi, classifyReply, CheckbookApiError, REPLY_EXCERPT_MAX, upstreamLocked } from "../dist/checkbook.js";
@@ -96,7 +96,7 @@ test("#39 the excerpt is the start of the reply, one line, at most 300 character
 });
 
 test("#39 through a tool: isError, the kind, and no zero count", async () => {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
   registerTools(server);
   const client = new Client({ name: "test-client", version: "0" });
   const [ct, st] = InMemoryTransport.createLinkedPair();

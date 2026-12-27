@@ -22,11 +22,11 @@ test("the newest CHANGELOG entry, released or not, names the shared module versi
 });
 
 test("the README states the real number of tools, and names every one", async () => {
-  const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
+  const { Server } = await import("@modelcontextprotocol/sdk/server/index.js");
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
   const { registerTools } = await import("../dist/tools.js");
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: "0" });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
   registerTools(server);
   const client = new Client({ name: "docs-test", version: "0" });
   const [ct, st] = InMemoryTransport.createLinkedPair();

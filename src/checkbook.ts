@@ -181,7 +181,7 @@ export function parseResponse(xmlText: string): ApiResponse {
 // ─── Core API call ────────────────────────────────────────────────────────────
 
 // Version derived from package.json in one place (issue #22) so the UA can never
-// again drift from the McpServer version / published package. This UA is how the
+// again drift from the server version / published package. This UA is how the
 // Comptroller's office identifies our traffic, so it must be truthful.
 const USER_AGENT = `betanyc-checkbook-mcp/${VERSION} (github.com/BetaNYC/nyc-checkbook-mcp)`;
 // 60 s, longer than the usual 15-30 s, on purpose (#51). A timed-out request is retried,

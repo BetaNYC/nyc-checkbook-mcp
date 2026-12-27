@@ -1,15 +1,15 @@
 // whats_changed, about_betanyc and about_data, the three tools BetaNYC adds to each of its MCP
 // servers (betanyc-ai-workspace platform/system/whats-changed-standard.md § 7 and
 // about-data-standard.md § 3). They read this repo's WHATS-CHANGED.md and DATA-SOURCES.json and
-// never touch the network. This server uses McpServer, so src/betanyc.ts registers them with
-// registerTool and zod input schemas equivalent to the module's JSON Schemas; the first test
+// never touch the network. This server checks every tool's arguments with zod, so src/betanyc.ts
+// has zod input schemas equivalent to the module's JSON Schemas; the first test
 // compares the two field by field so either side drifting fails. about_data has its own tests
 // in test/about-data.test.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -39,7 +39,7 @@ function assertMatchesModuleOutputSchema(name, structured) {
 
 /** A client connected in memory to a server with the real tools registered. */
 async function connect() {
-  const server = new McpServer({ name: "nyc-checkbook-mcp", version: pkg.version });
+  const server = new Server({ name: "nyc-checkbook-mcp", version: pkg.version });
   registerTools(server);
   const client = new Client({ name: "betanyc-tools-test", version: "0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -128,7 +128,7 @@ test("whats_changed filters: Correction entries carry advice for people who used
 });
 
 test("whats_changed rejects bad arguments by name, through the server's tools/call", async () => {
-  // zod (registerTool) rejects the format, the range and unknown keys, with the module's
+  // zod rejects the format, the range and unknown keys, with the module's
   // wording where zod lets us set it; the module still checks that a date is a real day and
   // that a tag is one of the four.
   const { client, close } = await connect();
@@ -178,7 +178,7 @@ test("about_betanyc names the server, its version, and where to report a bug or 
   }
 });
 
-test("the Checkbook tools still go through McpServer: its zod validation and its unknown-tool error", async () => {
+test("the Checkbook tools go through the one handler: zod validation, and an unknown tool is an error answer", async () => {
   // No network: smart_search is off by default and answers before any request, and the
   // zod check rejects the unknown key before the handler runs.
   const { client, close } = await connect();
@@ -189,7 +189,7 @@ test("the Checkbook tools still go through McpServer: its zod validation and its
     const strict = await client.callTool({ name: "search_budget", arguments: { fiscal_year: "2026", bogus: 1 } });
     assert.equal(strict.isError, true);
     assert.match(textOf(strict), /bogus/);
-    // McpServer turns its own "not found" error into an isError result.
+    // "Not found" is an isError result, not a protocol error.
     const missing = await client.callTool({ name: "no_such_tool", arguments: {} });
     assert.equal(missing.isError, true);
     assert.match(textOf(missing), /no_such_tool not found/);

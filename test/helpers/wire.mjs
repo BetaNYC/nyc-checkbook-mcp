@@ -183,7 +183,7 @@ export async function play(entry = ENTRY, { wide = false } = {}) {
     const runs = RUNS(dir);
     const out = [];
     // A few servers at a time.
-    for (let i = 0; i < runs.length; i += 4) out.push(...(await Promise.all(runs.slice(i, i + 4).map((r) => playRun(entry, r, wide)))).flat());
+    for (let i = 0; i < runs.length; i += 5) out.push(...(await Promise.all(runs.slice(i, i + 5).map((r) => playRun(entry, r, wide)))).flat());
     return out;
   } finally {
     removeDir(dir);
