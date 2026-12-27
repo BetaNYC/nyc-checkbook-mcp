@@ -156,6 +156,8 @@ test("the build stops at a check status or category it does not know", () => {
     for (const [Vendor, Project] of [["P. ROE", "ROE, P."], ["PAT ROE (INFANT)", "PAT ROE"]]) refuses([nychaCheck({ "Amount Spent": "30.00", "Spending Category": "Other", Vendor, Project })], /another column repeats a name that is left out/);
     // One check number on two payments that nothing tells apart.
     for (const o of [{ Vendor: "OTHER INC" }, { "Issue Date": "2025-03-05" }]) refuses([nychaCheck({ "Amount Spent": "20.00", "Check Amount": "30" }), nychaCheck(o)], /two payees or two dates/);
+    // A void of another day has the amount below zero.
+    refuses([nychaCheck({}), nychaCheck({ "Check Amount": "-30.00", "Amount Spent": "-30.00", "Check Status": "VOIDED", "Issue Date": "2025-03-05" })], /two payees or two dates/);
     assert.throws(() => buildTable(d, "spending-nycedc", [nycedcCheck({ "Other Government Entities": "TRUST FOR GOVERNORS ISLAND" })]), (e) => /does not know how to read/.test(String(e.stderr)));
     for (const o of [{ "Check Status": "LOST" }, { "Spending Category": "Gifts" }, { "Amount Spent": "1.005" }]) assert.throws(() => buildTable(d, "spending-nycha", [nychaCheck(o)]), (e) => /does not know how to read/.test(String(e.stderr)));
   } finally {
