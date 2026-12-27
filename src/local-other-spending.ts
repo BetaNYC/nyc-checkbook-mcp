@@ -93,7 +93,7 @@ export const NYCHA_SPENDING: SimpleTable = {
   order: "t.issue_date desc, t.amount_spent desc nulls last",
   says: "newest first, then largest first",
   sums: ["amount_spent"],
-  adding: () => `Totals add up amount_spent. The payee "${NAME_LEFT_OUT}" is many different payees, not one. amount_min and amount_max look at amount_spent, the line's share, not the whole check. records counts lines, not checks.`,
+  adding: () => `Totals add up amount_spent. The payee "${NAME_LEFT_OUT}" is many different payees, not one; BetaNYC left those names out. "N/A" and "N/A(Privacy/Security)" are different: Checkbook NYC itself does not give those names. amount_min and amount_max look at amount_spent, the line's share, not the whole check. records counts lines, not checks.`,
 };
 
 export const OTHER_SPENDING_TABLES: readonly SimpleTable[] = [NYCEDC_SPENDING, NYCHA_SPENDING];
