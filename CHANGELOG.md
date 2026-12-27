@@ -33,8 +33,11 @@ Moves to BetaNYC's shared module 1.6.0.
 
 - Every tool call now goes through one low-level `CallToolRequestSchema` handler (`registerTools` in
   `src/tools.ts`), the shape BetaNYC's other servers use, instead of `McpServer.registerTool` (#76).
-  No answer changes: `test/wire.test.mjs` compares the tool list, answers, errors and requests, byte
-  for byte, with a recording made before the change.
+  `test/wire.test.mjs` compares the tool list, answers, errors and requests, byte for byte, with a
+  recording made before the change. One thing depended on the version of the MCP SDK installed and
+  no longer does: a call that leaves `arguments` out is taken as `{}`. The newer SDKs that npx
+  installs did that already; 1.29.0, the one in this repo's lockfile, refused it. The SDK must now
+  be 1.29.0 or newer.
 
 ## [1.9.0] - 2026-12-23
 

@@ -25,7 +25,7 @@ const VERSION = JSON.parse(readFileSync(new URL("../../package.json", import.met
 /** The version changes with each release, and is not what this compares. */
 const steady = (line) => line.replaceAll(VERSION, "VERSION");
 
-/** A running server: send(message) resolves to the raw line that answers it. */
+/** A running server: answer(id) resolves to the raw line that answers that request. */
 function start(entry, env) {
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CHECKBOOK_|BETANYC_|NODE_OPTIONS|NODE_TEST_CONTEXT)/.test(k)));
   const child = spawn(process.execPath, ["--import", PRELOAD, entry], { env: { ...inherited, BETANYC_NOTICES: "off", WIRE_REPLY: "ok", ...env }, stdio: ["pipe", "pipe", "pipe"] });
@@ -37,14 +37,19 @@ function start(entry, env) {
   createInterface({ input: child.stdout }).on("line", (line) => {
     const { id } = JSON.parse(line);
     order.push(id);
-    if (!waiting.has(id)) return void extra.push(line);
+    if (!waiting.has(id)) {
+      extra.push(line);
+      return void child.kill(); // the answer it stands for may never come; stop() reports it
+    }
     waiting.get(id)(steady(line));
     waiting.delete(id);
   });
+  const tooLong = setTimeout(() => child.kill(), 120_000); // an answer that never comes
   let gone = false;
   const exited = new Promise((resolve) => child.on("close", resolve));
   exited.then(() => {
     gone = true;
+    clearTimeout(tooLong);
     for (const done of waiting.values()) done(`SERVER EXITED: ${stderr.slice(-500)}`);
     waiting.clear();
   });
@@ -89,7 +94,6 @@ function callsFor({ name, inputSchema: { properties: props = {}, required = [] }
   const year = "fiscal_year" in props ? { fiscal_year: "2025" } : {};
   const { vendor_name: _, ...most } = all; // search_contracts refuses a vendor name
   const out = [
-    `{"name":${n}}`, // no arguments at all
     args({}),
     args({ ...need, ...year }),
     args({ ...most, ...need }),
@@ -123,6 +127,10 @@ const OTHER_LINES = [
 const quotesFiles = (params, line) => /"name":"(whats_changed|about_betanyc|about_data)"/.test(params) && !line.includes(`"isError":true`);
 const SHARED = /^(whats_changed|about_betanyc|about_data)$/;
 
+/** The run that is not recorded: what McpServer did with a call that leaves `arguments` out
+ * depended on the SDK installed. Here each such call is followed by the same one with `{}`. */
+export const NO_ARGUMENTS = "no arguments";
+
 /** The runs: each starts its own server. `few` sends two good calls for each tool, not all of them. */
 const RUNS = (dir) => [
   { run: "live" },
@@ -133,6 +141,7 @@ const RUNS = (dir) => [
   ...["none", "silent-empty", "refused", "server-error", "not-xml", "bad-value", "network"].map((r) => ({ run: r, env: { WIRE_REPLY: r }, few: true })),
   { run: "all at once", few: true, together: true },
   { run: "two at once", env: { BETANYC_NOTICES: "all", WIRE_NEWS: "1" }, few: true, pairs: true },
+  { run: NO_ARGUMENTS, few: true, bare: true },
 ];
 
 /** Calls answered without asking Checkbook NYC: refused in each way, and answered. The first two
@@ -141,7 +150,6 @@ const QUICK = {
   "smart_search refused": `{"name":"smart_search","arguments":{}}`,
   about_betanyc: `{"name":"about_betanyc","arguments":{}}`,
   "smart_search off": `{"name":"smart_search","arguments":{"query":"a"}}`,
-  "no arguments": `{"name":"smart_search"}`,
   "unknown tool": `{"name":"no_such_tool","arguments":{}}`,
   "about_betanyc refused": `{"name":"about_betanyc","arguments":{"x":1}}`,
   about_data: `{"name":"about_data","arguments":{}}`,
@@ -153,7 +161,7 @@ const QUICK = {
   "search_spending refused": `{"name":"search_spending","arguments":{"fiscal_year":5,"bogus":1}}`,
 };
 
-async function playRun(entry, { run, env, few, together, pairs }, wide) {
+async function playRun(entry, { run, env, few, together, pairs, bare }, wide) {
   const server = start(entry, env);
   const out = [];
   let id = 0;
@@ -169,7 +177,7 @@ async function playRun(entry, { run, env, few, together, pairs }, wide) {
     await ask(`{"jsonrpc":"2.0","id":${id},"method":"tools/list"}`);
     const { tools } = JSON.parse(out.at(-1).got).result;
     if (few) out.length = 0; // the same as in the first run
-    const params = tools.filter((t) => !few || wide || run === "notes" || !SHARED.test(t.name)).flatMap((t) => (few ? callsFor(t, false).slice(2, 4) : callsFor(t, wide)));
+    const params = tools.filter((t) => !few || wide || run === "notes" || !SHARED.test(t.name)).flatMap((t) => (few ? callsFor(t, false).slice(1, 3) : callsFor(t, wide)));
     if (pairs) {
       // Which of two calls sent together is answered first, and which answers tell the news.
       const quick = Object.entries(QUICK);
@@ -183,6 +191,8 @@ async function playRun(entry, { run, env, few, together, pairs }, wide) {
         const told = (await Promise.all(answers)).map((got) => got.includes("- News."));
         out.push({ run, sent: `${a} + ${b}`, got: `first: ${server.order[from] === x ? a : b}; news: ${[told[0] && a, told[1] && b].filter(Boolean).join(", ") || "none"}` });
       }
+    } else if (bare) {
+      for (const { name } of tools) for (const p of [{ name }, { name, arguments: {} }]) await ask(call(id, JSON.stringify(p)));
     } else if (together) {
       const first = id;
       const answers = params.map(() => server.answer(id++));
@@ -227,7 +237,7 @@ export async function play(entry = ENTRY, { wide = false } = {}) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [flag, other] = process.argv.slice(2);
   if (flag === "--write") {
-    const all = await play(other);
+    const all = (await play(other)).filter((x) => x.run !== NO_ARGUMENTS);
     writeFileSync(FIXTURE, all.map((x) => `${JSON.stringify(x)}\n`).join(""));
     console.log(`${all.length} lines recorded`);
   } else if (flag === "--compare" && other) {

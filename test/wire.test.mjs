@@ -6,13 +6,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { FIXTURE, play } from "./helpers/wire.mjs";
+import { FIXTURE, NO_ARGUMENTS, play } from "./helpers/wire.mjs";
 
 test("#76: every answer on the wire is the recorded one, byte for byte", async () => {
   const want = readFileSync(FIXTURE, "utf8").trimEnd().split("\n").map((l) => JSON.parse(l));
-  const got = await play();
+  const all = await play();
+  const got = all.filter((x) => x.run !== NO_ARGUMENTS);
   for (const [i, w] of want.entries()) assert.deepEqual(got[i], w, `line ${i + 1}: ${w.run}: ${w.sent}`);
   assert.equal(got.length, want.length);
+  // Leaving `arguments` out is the same as sending {}.
+  const bare = all.filter((x) => x.run === NO_ARGUMENTS && x.sent.includes("tools/call")).map((x) => ({ sent: x.sent, ...JSON.parse(x.got) }));
+  assert.equal(bare.length, 26);
+  for (let i = 0; i < bare.length; i += 2) assert.deepEqual(bare[i].result, bare[i + 1].result, bare[i].sent);
   // The recording holds what it should: both tool lists, each tool refused and answered.
   const lists = want.filter((x) => x.sent.includes('"tools/list"')).map((x) => JSON.parse(x.got).result.tools.map((t) => t.name));
   assert.deepEqual(lists.map((l) => [l.length, l.includes("sum_spending")]), [[13, false], [14, true]]);

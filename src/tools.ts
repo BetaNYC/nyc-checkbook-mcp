@@ -15,6 +15,7 @@
 
 import { z } from "zod";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { getParseErrorMessage } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import { toJsonSchemaCompat } from "@modelcontextprotocol/sdk/server/zod-json-schema-compat.js";
 import {
   CallToolRequestSchema,
@@ -1001,12 +1002,13 @@ function defineTool<S extends z.AnyZodObject>(
   return { name, ...about, answer: (input, signal) => answer(input as z.infer<S>, { signal }) };
 }
 
-/** The arguments, checked and with defaults filled in, or an error naming each bad one. Not
- * `args ?? {}`: a call with no arguments at all is refused, as it always was here. */
+/** The arguments, checked and with defaults filled in, or an error naming each bad one, in the words
+ * of the SDK that is installed. A call may leave `arguments` out: that is the same as `{}`. McpServer
+ * took it that way in newer SDKs, the ones npx installs, and refused it in 1.29.0. */
 async function parseArgs(tool: Tool, args: unknown): Promise<unknown> {
-  const parsed = await tool.inputSchema.safeParseAsync(args);
+  const parsed = await tool.inputSchema.safeParseAsync(args ?? {});
   if (parsed.success) return parsed.data;
-  throw new McpError(ErrorCode.InvalidParams, `Input validation error: Invalid arguments for tool ${tool.name}: ${parsed.error.message}`);
+  throw new McpError(ErrorCode.InvalidParams, `Input validation error: Invalid arguments for tool ${tool.name}: ${getParseErrorMessage(parsed.error)}`);
 }
 
 /**
@@ -1053,7 +1055,7 @@ export function registerTools(server: Server, local: LocalSpending | undefined =
       const tool = byName.get(name);
       if (!tool) throw new McpError(ErrorCode.InvalidParams, `Tool ${name} not found`);
       const result = await tool.answer(await parseArgs(tool, args), signal);
-      // Two turns of the promise queue, the ones McpServer took here to check a result. They let a
+      // Two turns of the promise queue, as many as McpServer took here. They let a
       // refusal of a call sent just before this one go out first. That order decides which answer
       // carries BetaNYC's news, which goes out once (withNotices in betanyc-tools.ts).
       await null;
