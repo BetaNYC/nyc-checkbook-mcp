@@ -397,8 +397,8 @@ test("a filter by vendor name says which names it met, and an exact one which it
     buildTable(d, "contracts-nycha", names.map((n, i) => nycha("Agreement", { "Contract ID": `BA${i}`, Vendor: n })));
     await withTools(async ({ client, ask, calls }) => {
       for (const [tool, args] of [["search_contracts", {}], ["search_contracts", { status: "pending" }], ["search_nycedc_contracts", {}], ["search_nycha_contracts", {}], ["search_contracts", { group_by: "agency" }], ["search_nycha_contracts", { group_by: "vendor" }]]) {
-        const counted = tool === "search_contracts" && !args.status ? "records" : "contracts"; // City records can be orders and master agreements
-        const apart = tool === "search_nycedc_contracts" ? { master_agreements: 0 } : {};
+        const counted = "contracts";
+        const apart = tool === "search_nycedc_contracts" ? { master_agreements: 0 } : tool === "search_contracts" ? { orders: 0, master_agreements: 0 } : {};
         const exact = (await ask(tool, { ...args, vendor_name: "Fund for X", vendor_match: "exact" })).json;
         const left = exact.other_vendor_names_not_counted;
         assert.deepEqual(left.names, [{ name: "Fund For X, Inc.", [counted]: 2, ...apart }, { name: "FRIENDS OF THE FUND FOR X", [counted]: 1, ...apart }], `${tool} ${JSON.stringify(args)}`);
@@ -459,7 +459,7 @@ test("NYCHA lines: an order with one line listed two times is left out of the su
       const all = await q({});
       assert.deepEqual(all.counts, [{ kind: "lines", count: 5, current_amount: "60.00", invoiced_amount: "40.00", without_invoiced_amount: 1, lines_left_out_of_current_amount: 2, lines_left_out_of_invoiced_amount: 2 }]);
       assert.ok(all.notes.some((n) => /do not add up to the order/.test(n)));
-      assert.deepEqual(all.records.map((r) => r.adds_up_to_its_order).sort(), ["No", "No", "Yes", "Yes", "Yes"]);
+      assert.deepEqual(all.records.map((r) => `${r.current_amount_adds_up} ${r.invoiced_amount_adds_up}`).sort(), ["No No", "No No", "Yes Yes", "Yes Yes", "Yes Yes"]);
       const g = (await q({ group_by: "vendor" })).groups;
       assert.deepEqual(g.map((x) => [x.vendor, x.lines, x.current_amount, x.lines_left_out_of_current_amount]), [["FASTENAL COMPANY", 4, "40.00", 2], ["PO CO", 1, "20.00", undefined]]);
       const po7 = await q({ contract_id: "PO7" });
@@ -540,5 +540,79 @@ test("NYCHA's notes on purchase orders are left out of an answer from the API to
       assert.match(r.json.purpose_note, /left those notes out/);
       assert.doesNotMatch(r.text, /PAT TENANT/);
     }
+  });
+});
+
+test("NYCHA lines: an order can add up to one amount and not the other, and each line says which", async () => {
+  const d = newDir();
+  try {
+    buildTable(d, "contracts-nycha", [
+      nycha("Agreement", { "Contract ID": "BA8" }), nycha("Release", { "Contract ID": "BA8", "Release Number": "1", "Release Invoiced Amount": "999.00" }), nycha("Line", { "Contract ID": "BA8", "Release Number": "1" }),
+    ]);
+    await withTools(async ({ ask }) => {
+      const { json } = await ask("search_nycha_contracts", { records: "lines" });
+      assert.deepEqual([json.records[0].current_amount_adds_up, json.records[0].invoiced_amount_adds_up], ["Yes", "No"]);
+      assert.deepEqual([json.counts[0].current_amount, json.counts[0].invoiced_amount, json.counts[0].lines_left_out_of_current_amount, json.counts[0].lines_left_out_of_invoiced_amount], ["20.00", "", undefined, 1]);
+    }, d);
+  } finally {
+    removeDir(d);
+  }
+});
+
+const TITLES = [
+  ["BOILER REPAIR - (ABCDEF012345 - J. Doe)", "BOILER REPAIR - (ABCDEF012345 - [name left out])"],
+  ["Boilers_(ABCDEF012345 - J. Doe-Roe / GHIJKL067890 - Jane Doe)", "Boilers_(ABCDEF012345 - [name left out]/ GHIJKL067890 - [name left out])"],
+  ["Painting (S.Doe-PAINTA060390)", "Painting ([name left out]-PAINTA060390)"],
+  ["ROOF WORK-094049-C. DOE", "ROOF WORK-094049-[name left out]"],
+  ["Tiles (J. O'Doe) (SAFETY049260 - R. Roe)", "Tiles ([name left out]) (SAFETY049260 - [name left out])"],
+  ["Hearing Officer Services - Jane Q. Doe", "Hearing Officer Services - [name left out]"],
+  ["W. Brighton Plaza, M. Garvey CC, L.E.S. Rehab, Queens & S.I. Developments, U.S. Communities #16154", "W. Brighton Plaza, M. Garvey CC, L.E.S. Rehab, Queens & S.I. Developments, U.S. Communities #16154"],
+];
+test("names of NYCHA's staff are left out of titles and contract types, the same in the copy and from the API", async () => {
+  const [{ TITLE_NAMES: file }, { TITLE_NAMES: live }] = [await import("../scripts/local-data/tables.mjs"), await import("../dist/requests.js")];
+  assert.deepEqual(file, live);
+  const want = TITLES.map((t) => t.at(-1)).sort();
+  const d = newDir();
+  try {
+    buildTable(d, "contracts-nycha", TITLES.map(([Purpose], i) => nycha("Agreement", { "Contract ID": `BA${i}`, Purpose, "Contract Type": "Roofing?? Created at the request of Jane Doe" })));
+    await withTools(async ({ ask }) => {
+      const { json } = await ask("search_nycha_contracts", { page_size: 50 });
+      assert.deepEqual(json.records.map((x) => x.purpose).sort(), want);
+      assert.deepEqual([...new Set(json.records.map((x) => x.contract_type))], ["Roofing"]);
+      const row = ([purpose]) => `<transaction><purchase_order_type>BLANKET AGREEMENT</purchase_order_type><contract_type>Roofing?? Created at the request of Jane Doe</contract_type><purpose>${purpose.replaceAll("&", "&amp;")}</purpose></transaction>`;
+      globalThis.fetch = async () => new Response(`<response><status><result>success</result></status><result_records><record_count>${TITLES.length}</record_count><t>${TITLES.map(row).join("")}</t></result_records></response>`, { status: 200 });
+      const r = (await ask("search_nycha_contracts", { pin: "1", live: true })).json;
+      assert.deepEqual(r.records.map((x) => x.purpose).sort(), want);
+      assert.deepEqual([...new Set(r.records.map((x) => x.contract_type))], ["Roofing"]);
+    }, d);
+  } finally {
+    removeDir(d);
+  }
+});
+
+test("a question the live API cannot be asked is refused, and nothing is sent", async () => {
+  await withTools(async ({ ask, calls }) => {
+    for (const [tool, args, says] of [
+      ["search_nycedc_contracts", { expense_category: "IOTB CONSTRUCTION" }, /expense_category only as a code/],
+      ["search_contracts", { vendor_code: "Acme Company" }, /vendor_code only as a code.*For a name, use vendor_name/], ["search_nycha_contracts", { vendor_code: "ACME", live: true }, /vendor_code only as a code/],
+      ["search_contracts", { amount_max: -1, live: true }, /from \$0 when amount_min is left out.*Add amount_min/], ["search_contracts", { registration_date_to: "1989-12-31", live: true }, /Add registration_date_from/],
+      ["search_nycha_contracts", { approved_date_from: "2100-01-01", live: true }, /Add approved_date_to/],
+      ["search_contracts", { contract_id: "DO185820252009241", category: "revenue", live: true }, /not a revenue contract/], ["get_contract", { contract_id: "DO185820252009241", category: "revenue", live: true }, /not a revenue contract/],
+    ]) {
+      const r = await ask(tool, args);
+      assert.equal(r.error, true, JSON.stringify(args));
+      assert.match(r.text, says);
+    }
+    assert.equal(calls.length, 0);
+    assert.equal((await ask("search_contracts", { amount_max: -1 })).error, false, "the copy has no such limit");
+  });
+});
+
+test("City vendor names are counted by kind, never in one number", async () => {
+  await withTools(async ({ ask }) => {
+    const { vendor_names_counted: met, counts } = (await ask("search_contracts", { vendor_name: "a", category: "all" })).json;
+    for (const x of met.names) assert.deepEqual(Object.keys(x), ["name", "contracts", "orders", "master_agreements", "revenue_contracts"]);
+    const sum = (k) => met.names.reduce((n, x) => n + x[k], 0);
+    for (const [k, kind] of [["contracts", "contracts"], ["orders", "orders under a master agreement"], ["master_agreements", "master agreements"]]) assert.equal(sum(k), counts.find((c) => c.kind === kind)?.count ?? 0, k);
   });
 });

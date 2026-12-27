@@ -294,11 +294,21 @@ export const FISCAL_YEAR_AMOUNTS_NOTE =
   "With fiscal_year, each contract's amount and version are the ones in that fiscal year, which can be an older version. " +
   "Spent to date is not limited to that year, so it can be more than the amount shown. For the latest amount, use get_contract.";
 
+/** The names of staff in NYCHA's titles, taken out in this order: the same list as TITLE_NAMES in scripts/local-data/tables.mjs. */
+const NAME_WORD = "[A-Za-z][A-Za-z'’.-]*";
+export const TITLE_NAMES: readonly (readonly [string, string])[] = [
+  [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*)([^A-Za-z0-9]{1,6})${NAME_WORD}( ${NAME_WORD}){0,2} *([)/&,;]|$)`, "$1$2[name left out]$4"],
+  ["( [-–] *)[A-Z][a-z]+ [A-Z][.] [A-Z][a-z]+$", "$1[name left out]"],
+  ["\\b([A-Z])[.]( ?)(Brighton|BRIGHTON|Jamaica|JAMAICA|Garvey|GARVEY|River|RIVER|Tremont|TREMONT|Robinson|ROBINSON|Hook|HOOK|Hood|Floor|Duty|Exhaust|THOMPSON|Ops|Office|COP|BK)\\b", "$1\u0001$2$3"],
+  ["(^|[^A-Za-z.&'’])[A-Z][.] ?([A-Z]['’])?[A-Z][A-Za-z'’]+(-[A-Z][a-z]+)?", "$1[name left out]"],
+  ["\u0001", "."],
+];
 /** NYCHA's notes on purchase orders can name a tenant. The copy's file leaves them out, and the email addresses, phone
  * numbers and people in the titles of agreements (nychaPurpose in scripts/local-data/tables.mjs): the same rule here. */
 export function withoutPrivateNotes(record: Record<string, unknown>): Record<string, unknown> {
+  if (record.contract_type) record = { ...record, contract_type: String(record.contract_type).replace(/[ ?]*created at the request of .*$/i, "") };
   if (!record.purpose) return record;
-  const purpose = String(record.purpose);
+  const purpose = TITLE_NAMES.reduce((t, [from, to]) => t.replace(new RegExp(from, "g"), to), String(record.purpose));
   const title = /^(BLANKET|PLANNED) AGREEMENT$/i.test(String(record.purchase_order_type ?? "")) && !/RELOCATION SERVICES DEP|\bATTN\b|\bM(R|S|RS)[.] /i.test(purpose);
   return {
     ...record,
@@ -307,7 +317,7 @@ export function withoutPrivateNotes(record: Record<string, unknown>): Record<str
       : "",
   };
 }
-export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people.";
+export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Staff names in other titles are left out too.";
 
 /** Response columns for a NYCHA contracts search, given the criteria it sends. */
 export function nychaContractsColumns(criteria: Criteria[]): string[] {

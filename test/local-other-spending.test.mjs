@@ -85,6 +85,8 @@ test("NYCHA: dates outside the years in the file are refused, never answered wit
       assert.equal(r.error, true, JSON.stringify(args));
       assert.match(r.text, /2024/);
     }
+    const half = (more) => ask("sum_spending", { entity: "nycha", fiscal_year: "2025", issue_date_to: "2025-06-30", ...more }).then((r) => r.json.totals ?? r.json);
+    assert.deepEqual(await half({}), await half({ issue_date_from: "2025-01-01" }), "a year closes an open start");
     assert.match((await ask("sum_spending", { entity: "nycha", issue_date_from: "2020-01-01", issue_date_to: "2019-01-01" })).text, /issue_date_from is after issue_date_to\. Swap them/);
     assert.equal(calls.length, 0);
   });

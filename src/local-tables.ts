@@ -50,6 +50,8 @@ interface Sql {
   table: LocalTable;
   /** The names (and codes) the copy has for a column listed in the table's `lookups`. */
   lookup: (column: string) => readonly { name: string | null; code: string | null }[];
+  /** Whether another filter has this name. */
+  asked: (name: string) => boolean;
 }
 export type Filter = (c: Criteria, sql: Sql) => string;
 
@@ -124,7 +126,8 @@ export const daysInYears = (column: string, what: string, years: string): Filter
   const known = sql.lookup(years).map((k) => k.name ?? "").sort();
   const [first, last] = [`${known[0]}-01-01`, `${known.at(-1)}-12-31`];
   // Open at the start, the range has years the file lacks.
-  if (c.start === undefined && c.end !== undefined && realDate(c.end) >= first) throw new NotInCopyError(`BetaNYC's copy starts on ${first}, and ${what}_to alone asks for everything before it too`, `Add ${what}_from="${first}", or a later day.`);
+  // A fiscal_year beside it is such a year, so then nothing is open.
+  if (c.start === undefined && c.end !== undefined && !sql.asked(years) && realDate(c.end) >= first) throw new NotInCopyError(`BetaNYC's copy starts on ${first}, and ${what}_to alone asks for everything before it too`, `Add ${what}_from="${first}", or a later day.`);
   if ((c.start !== undefined && (realDate(c.start) < first || realDate(c.start) > last)) || (c.end !== undefined && (realDate(c.end) < first || realDate(c.end) > last))) {
     throw new NotInCopyError(`BetaNYC's copy has ${first} to ${last < sql.table.dataDate ? last : sql.table.dataDate}, and those dates go beyond it`, "Ask about dates inside it.");
   }
@@ -194,6 +197,20 @@ export function checkValues(input: Readonly<Record<string, unknown>>): void {
   for (const v of [min, max]) if (v !== undefined) amount(v);
   if (min !== undefined && max !== undefined && Number(min) > Number(max)) throw new BadFilterError("amount_min is more than amount_max. Swap them.");
 }
+/** Refuses a range the live API cannot be asked for: with one end left out, this server sends the API a first or last
+ * value for it, and the end that was given is beyond that. The copy has no such limits. */
+export function checkLiveRanges(input: Readonly<Record<string, unknown>>): void {
+  const given = (k: string) => (input[k] === undefined || input[k] === "" ? undefined : String(input[k]));
+  const say = (k: string, limit: string, other: string) => new BadFilterError(`Checkbook NYC's live API is asked for ${limit}, so ${k}="${given(k)!.slice(0, 20)}" alone finds nothing there. Add ${other}.`);
+  if (given("amount_min") === undefined && Number(given("amount_max") ?? 0) < 0) throw say("amount_max", "amounts from $0 when amount_min is left out", "amount_min");
+  if (given("amount_max") === undefined && Number(given("amount_min") ?? 0) > 99999999999) throw say("amount_min", "amounts up to $99,999,999,999 when amount_max is left out", "amount_max");
+  for (const k of Object.keys(input)) {
+    if (given(k) === undefined) continue;
+    const [from, to] = [k.replace(/_to$/, "_from"), k.replace(/_from$/, "_to")];
+    if (k.endsWith("_to") && given(from) === undefined && given(k)! < "1990-01-01") throw say(k, `dates from 1990-01-01 when ${from} is left out`, from);
+    if (k.endsWith("_from") && given(to) === undefined && given(k)! > "2099-12-31") throw say(k, `dates up to 2099-12-31 when ${to} is left out`, to);
+  }
+}
 /** A year the file does not have, worked out by BetaNYC from a date: `sql` is that year. The table's
  * lookups have its first and last ones. */
 export const yearFrom = (sql: string): Filter => (c, { p, table, lookup }) => {
@@ -211,6 +228,7 @@ export function whereOf(def: CopyTable, table: LocalTable, criteria: readonly Cr
   const sql: Sql = {
     table,
     p: (v) => `$${values.push(v)}`,
+    asked: (name) => criteria.some((c) => c.name === name),
     lookup: (column) =>
       (table.facts[0] ?? []).filter((r) => r.k === column).map((r) => ({ name: r.n === null ? null : String(r.n), code: r.c === null ? null : String(r.c) })),
   };
@@ -247,7 +265,7 @@ export interface NamesMet {
   total: number;
   /** Whether the text asked for is itself one of them, whole. */
   whole: boolean;
-  top: { name: string; count: number; apart?: number }[];
+  top: { name: string; count: number; apart?: number[] }[];
 }
 /** A filter by name, for the question which names it met. */
 export interface NameAsked {
@@ -255,8 +273,8 @@ export interface NameAsked {
   value: string;
   /** What to count for each name. */
   count: string;
-  /** A second kind to count, never added to the first: its name in the answer, and the SQL. */
-  apart?: { name: string; count: string };
+  /** Other kinds to count, never added to the first: their names in the answer, and the SQL. */
+  apart?: { name: string; count: string }[];
 }
 /** Most names listed. */
 const NAMES_LISTED = 10;
@@ -272,16 +290,17 @@ export function namesSql({ where, values: others }: { where: string; values: str
   const v = `$${values.push(asked.value)}`;
   return {
     sql:
-      `select max(${asked.column}) as name, ${asked.count} as n, ${asked.apart?.count ?? "null"} as apart, count(*) over () as total, bool_or(upper(max(${asked.column})) = upper(${v})) over () as whole from t where ${where} and ${only} and contains(upper(${asked.column}), upper(${v})) ` +
-      `group by upper(${asked.column}) order by n desc, apart desc nulls last, name limit ${NAMES_LISTED + 1}`,
+      `select max(${asked.column}) as name, ${asked.count} as n, ${asked.apart ? `[${asked.apart.map((a) => a.count).join(", ")}]` : "null"} as apart, count(*) over () as total, bool_or(upper(max(${asked.column})) = upper(${v})) over () as whole from t where ${where} and ${only} and contains(upper(${asked.column}), upper(${v})) ` +
+      `group by upper(${asked.column}) order by ${asked.apart ? "n + list_sum(apart)" : "n"} desc, n desc, name limit ${NAMES_LISTED + 1}`,
     values,
   };
 }
-export const namesMet = (rows: readonly LocalRow[]): NamesMet => ({ total: Number(rows[0]?.total ?? 0), whole: rows[0]?.whole === true, top: rows.map((x) => ({ name: String(x.name), count: Number(x.n), ...(x.apart === null || x.apart === undefined ? {} : { apart: Number(x.apart) }) })) });
+export const namesMet = (rows: readonly LocalRow[]): NamesMet => ({ total: Number(rows[0]?.total ?? 0), whole: rows[0]?.whole === true, top: rows.map((x) => ({ name: String(x.name), count: Number(x.n), ...(x.apart === null || x.apart === undefined ? {} : { apart: (Array.isArray(x.apart) ? x.apart : (x.apart as unknown as { items: unknown[] }).items).map(Number) }) })) });
 /** What an answer says of the names it met. Undefined when there is only the one asked for. */
-export function aboutNames(met: NamesMet | undefined, asked: { value: string; exact: boolean; what: string; counted: string; apart?: string }): Record<string, unknown> | undefined {
+export function aboutNames(met: NamesMet | undefined, asked: { value: string; exact: boolean; what: string; counted: string; apart?: string[] }): Record<string, unknown> | undefined {
   if (!met) return undefined;
-  const list = (names: NamesMet["top"]) => names.map((x) => ({ name: x.name, [asked.counted]: x.count, ...(asked.apart ? { [asked.apart]: x.apart ?? 0 } : {}) }));
+  const list = (names: NamesMet["top"]) => names.map((x) => ({ name: x.name, [asked.counted]: x.count, ...Object.fromEntries((asked.apart ?? []).map((k, i) => [k, x.apart?.[i] ?? 0])) }));
+  const most = [asked.counted, ...(asked.apart ?? [])].join(" and ").replaceAll("_", " ");
   const same = (name: string) => name.toUpperCase() === asked.value.toUpperCase();
   if (asked.exact) {
     const others = met.top.filter((x) => !same(x.name)).slice(0, NAMES_LISTED);
@@ -289,7 +308,7 @@ export function aboutNames(met: NamesMet | undefined, asked: { value: string; ex
     const n = met.total - (met.whole ? 1 : 0);
     return {
       [`other_${asked.what}_names_not_counted`]: {
-        note: `Only the exact name "${asked.value}" is counted. ${n.toLocaleString("en-US")} other ${asked.what} name${n === 1 ? " contains" : "s contain"} it and may be the same organization; ${n === 1 ? "it is" : "they are"} NOT in the counts and sums here. To include ${n === 1 ? "it" : "them"}, leave out ${asked.what}_match.${n > others.length ? ` The ${others.length} with the most ${asked.counted} are listed.` : ""}`,
+        note: `Only the exact name "${asked.value}" is counted. ${n.toLocaleString("en-US")} other ${asked.what} name${n === 1 ? " contains" : "s contain"} it and may be the same organization; ${n === 1 ? "it is" : "they are"} NOT in the counts and sums here. To include ${n === 1 ? "it" : "them"}, leave out ${asked.what}_match.${n > others.length ? ` The ${others.length} with the most ${most} are listed.` : ""}`,
         names: list(others),
       },
     };
@@ -297,7 +316,7 @@ export function aboutNames(met: NamesMet | undefined, asked: { value: string; ex
   if (met.total < 2) return undefined;
   return {
     [`${asked.what}_names_counted`]: {
-      note: `The counts and sums join ${met.total.toLocaleString("en-US")} ${asked.what} names that contain "${asked.value}"${met.total > NAMES_LISTED ? `; the ${NAMES_LISTED} with the most ${asked.counted} are listed` : ""}. They may not all be the same organization.`,
+      note: `The counts and sums join ${met.total.toLocaleString("en-US")} ${asked.what} names that contain "${asked.value}"${met.total > NAMES_LISTED ? `; the ${NAMES_LISTED} with the most ${most} are listed` : ""}. They may not all be the same organization.`,
       names: list(met.top.slice(0, NAMES_LISTED)),
     },
   };

@@ -50,6 +50,8 @@ const cityFilters = {
   parent_contract_id: exact("parent_contract_id"),
 };
 const CITY_CODES = { agency_code: /^\d{3}$/, mwbe_category: /^[\d~]+$/, industry: /^\d+$/, contract_type: /^\d{2}$/, award_method: /^\w{1,4}$/ };
+/** Vendor and agency codes, as far as the API shows them: no spaces, and a digit in a vendor's. */
+const PARTY_CODES = { vendor_code: /^(?=\D*\d)\S{1,20}$/, other_government_entities_code: /^\S{1,10}$/ };
 const cityGroups = {
   vendor: { sql: "vendor" }, agency: { sql: "agency_name" }, mwbe_category: { sql: "mwbe_category" }, industry: { sql: "industry" },
   award_method: { sql: "award_method" }, contract_type: { sql: "contract_type" },
@@ -76,7 +78,7 @@ export const CITY_CONTRACTS: CopyTable = {
   note: "Each contract is counted once, at its latest version.",
   changes: "made a smaller file from a Checkbook NYC download; added agency, category and method codes; marked the kind of each record; left out repeats of a record; no amounts changed",
   leaveOut: "is_repeat",
-  codes: CITY_CODES,
+  codes: { ...CITY_CODES, vendor_code: PARTY_CODES.vendor_code },
   filters: {
     ...cityFilters,
     fiscal_year: yearFrom(fiscalYearSql("registration_date")),
@@ -112,7 +114,7 @@ export const CITY_PENDING: CopyTable = {
   title: "Checkbook NYC's pending City contracts",
   note: "Pending contracts change every day. One contract can have several pending versions: amounts are added up from the latest one that matches.",
   changes: "made a smaller file from a Checkbook NYC download; added agency and category codes; marked the kind of each record; no amounts changed",
-  codes: CITY_CODES,
+  codes: { ...CITY_CODES, vendor_code: PARTY_CODES.vendor_code },
   filters: {
     ...cityFilters,
     contract_type: codeOrName("contract_type", null, "contract type"),
@@ -278,7 +280,7 @@ export const NYCEDC_CONTRACTS: CopyTable = {
   title: "Checkbook NYC's NYCEDC contracts",
   note: "One record is one commodity line of a contract, or a master agreement. Each line carries amounts for about the whole contract, so do not add them up.",
   changes: "made a smaller file from a Checkbook NYC download; added category and method codes; no amounts changed",
-  codes: { award_method: CITY_CODES.award_method },
+  codes: { award_method: CITY_CODES.award_method, expense_category: /^(\S{1,4}|\d+)$/, other_government_entities_code: PARTY_CODES.other_government_entities_code },
   filters: {
     prime_vendor: contains("vendor"),
     vendor_name_exact: sameText("vendor"),
@@ -327,9 +329,9 @@ export const NYCHA_CONTRACTS: CopyTable = {
   source: "nycha-contracts-copy",
   title: "Checkbook NYC's NYCHA contracts",
   note: "Contracts, their releases and their lines are separate records of the same money, so never add one kind to another. Purchase orders have no purpose here: BetaNYC left those notes out because some name people.",
-  changes: "made a smaller file from a Checkbook NYC download; marked the kind of each record; left out repeats of a record, and the notes on purchase orders, which can name people; no amounts changed",
+  changes: "made a smaller file from a Checkbook NYC download; marked the kind of each record; left out repeats of a record, the notes on purchase orders, which can name people, and most names of staff in titles; no amounts changed",
   leaveOut: "is_repeat",
-  codes: { purchase_order_type: NYCHA_CODE, responsibility_center: NYCHA_CODE, contract_type: NYCHA_CODE, award_method: NYCHA_CODE, industry: NYCHA_CODE },
+  codes: { purchase_order_type: NYCHA_CODE, responsibility_center: NYCHA_CODE, contract_type: NYCHA_CODE, award_method: NYCHA_CODE, industry: NYCHA_CODE, ...PARTY_CODES },
   filters: {
     ...vendorFilters,
     contract_id: exact("contract_id"),
@@ -371,7 +373,7 @@ export const NYCHA_COLUMNS: Record<NychaRecords, string> = {
   releases: [...NYCHA_ALL, TEXT("release_number"), ...nychaAmounts("release"), ...NYCHA_DAYS].join(", "),
   lines: [
     ...NYCHA_ALL, TEXT("release_number"), TEXT("line_number"), TEXT("shipment_number"), TEXT("item_category"), TEXT("item_description"), TEXT("quantity_ordered"), ...nychaAmounts("line"),
-    "case when amount_adds_up and invoiced_adds_up then 'Yes' else 'No' end as adds_up_to_its_order",
+    YES("amount_adds_up", "current_amount_adds_up"), YES("invoiced_adds_up", "invoiced_amount_adds_up"),
     ...NYCHA_DAYS, TEXT("responsibility_center"), TEXT("location"), TEXT("grant_name"), TEXT("expenditure_type"), TEXT("funding_source"), TEXT("program"), TEXT("project"),
   ].join(", "),
 };

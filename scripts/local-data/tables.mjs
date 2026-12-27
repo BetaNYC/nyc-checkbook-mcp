@@ -52,12 +52,26 @@ const AGENCY_NAMES = [...AGENCIES.keys(), ...NO_CODE];
 const agencyOfCode = (code, c) => `case ${code} ${Object.entries(CODES.agency).map(([k, name]) => `when ${q(k)} then ${q(name)}`).join(" ")} else "${c}" end`;
 const agencyName = (c) => agencyOfCode(agencyByName(c), c);
 const agencyByName = (c) => `case "${c}" ${[...AGENCIES].map(([name, k]) => `when ${q(name)} then ${q(k)}`).join(" ")} end`;
+/** Many of NYCHA's titles end with the staff member who asked for the contract: "(ABCDEF012345 - J. Doe)". Those names are
+ * taken out, in this order: after a request number; first name, initial and surname at the end; an initial and a surname.
+ * Places written that way ("W. Brighton") are set aside first. The same list is in src/requests.ts, for the live API. */
+const NAME_WORD = "[A-Za-z][A-Za-z'’.-]*";
+export const TITLE_NAMES = [
+  [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*)([^A-Za-z0-9]{1,6})${NAME_WORD}( ${NAME_WORD}){0,2} *([)/&,;]|$)`, "$1$2[name left out]$4"],
+  ["( [-–] *)[A-Z][a-z]+ [A-Z][.] [A-Z][a-z]+$", "$1[name left out]"],
+  ["\\b([A-Z])[.]( ?)(Brighton|BRIGHTON|Jamaica|JAMAICA|Garvey|GARVEY|River|RIVER|Tremont|TREMONT|Robinson|ROBINSON|Hook|HOOK|Hood|Floor|Duty|Exhaust|THOMPSON|Ops|Office|COP|BK)\\b", "$1\u0001$2$3"],
+  ["(^|[^A-Za-z.&'’])[A-Z][.] ?([A-Z]['’])?[A-Z][A-Za-z'’]+(-[A-Z][a-z]+)?", "$1[name left out]"],
+  ["\u0001", "."],
+];
+/** One of NYCHA's contract types ends with who asked for it. */
+const nychaType = (c) => `regexp_replace(${text(c)}, '[ ?]*created at the request of .*$', '', 'i')`;
+
 /** NYCHA's note on what a purchase is for. On an agreement it is a title. On a purchase order staff type
  * anything there, and some notes name a tenant, so BetaNYC's copy leaves those out, and the email addresses and phone
  * numbers from the rest. Ten digits in a row stay: in the titles those are quote and contract numbers. */
 const nychaPurpose = (c, type) =>
   `case when "${type}" in ('BLANKET AGREEMENT', 'PLANNED AGREEMENT') and not regexp_matches(upper("${c}"), ${q("RELOCATION SERVICES DEP|\\bATTN\\b|\\bM(R|S|RS)[.] ")}) then ` +
-  `regexp_replace(regexp_replace(${text(c)}, ${q("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+[.][A-Za-z0-9.-]+")}, '[email left out]', 'g'), ${q("[(][0-9]{3}[)][-. ]*[0-9]{3}[-. ]?[0-9]{4}|\\b[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}\\b")}, '[phone left out]', 'g') end`;
+  `regexp_replace(regexp_replace(${TITLE_NAMES.reduce((sql, [from, to]) => `regexp_replace(${sql}, ${q(from)}, ${q(to.replaceAll("$", "\\"))}, 'g')`, text(c))}, ${q("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+[.][A-Za-z0-9.-]+")}, '[email left out]', 'g'), ${q("[(][0-9]{3}[)][-. ]*[0-9]{3}[-. ]?[0-9]{4}|\\b[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}\\b")}, '[phone left out]', 'g') end`;
 
 /** Kinds of citywide contract, from the document code. */
 const KINDS = { CT1: "contract", CTR: "contract", CTA1: "order", MA1: "master", MMA1: "master", MAR: "master", DO1: "delivery_order", RCT1: "revenue" };
@@ -330,7 +344,7 @@ export const TABLES = {
       approved_date: usDay("Approved Date"),
       responsibility_center: text("Responsibility Center"),
       location: text("Location"),
-      contract_type: text("Contract Type"),
+      contract_type: nychaType("Contract Type"),
       award_method: text("Award Method"),
       industry: `trim(${text("Industry")})`,
       pin: text("PIN"),
@@ -350,6 +364,8 @@ export const TABLES = {
     unique: [{ where: `"Record Type" = 'Release'`, by: ["Contract ID", "Release Number"] }],
     rules: {
       "no note of a purchase order, email address or phone number got through": "purpose is not null and (purchase_order_type = 'PURCHASE ORDER' or contains(purpose, '@') and regexp_matches(purpose, '@[A-Za-z]+[.]') or regexp_matches(purpose, '(^|[^0-9])[0-9]{3}[^0-9A-Za-z]{1,3}[0-9]{3}[^0-9A-Za-z]?[0-9]{4}([^0-9]|$)'))",
+      // Another way than the one that took the names out.
+      "a staff member's name got through": "regexp_matches(contract_type, '(?i)(request of|created by|attn)') or regexp_matches(purpose, '[A-Z]{4,}[0-9]{6} *[-–] *[A-Z][.] ?[A-Z][a-z]+')",
       "every contract has its amount": "kind = 'contract' and current_amount is null",
     },
   },

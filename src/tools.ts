@@ -37,7 +37,7 @@ import {
   copyPageSizeSchema, codeFilter, categorySchema, ifCopy, spendingFilters, copyFilters, VENDOR_ALIAS_HINT, strictSchema,
 } from "./schemas.js";
 import {
-  spendingCriteria, spendingPage, SUM_LIMIT_MAX, spendingSum, copyOrLive, checkStatusFilters, cityFromCopy, categoryOf, oneFromCopy, nychaFromCopy, nycedcFromCopy,
+  spendingCriteria, spendingPage, SUM_LIMIT_MAX, spendingSum, copyOrLive, checkCategory, checkStatusFilters, cityFromCopy, categoryOf, oneFromCopy, nychaFromCopy, nycedcFromCopy,
   OTHER_COPIES, budgetOrRevenue, checkCityOnly, entitySpending, usedCopyOnly,
 } from "./copy-answers.js";
 
@@ -343,6 +343,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
         guard(() => {
           const input = contracts ? { ...args, category: args.category ?? (args.records && args.records !== "contracts" ? "expense" : categoryOf(args.contract_id, args.status === "pending")) } : { ...args, category: args.category ?? "expense" };
           if (contracts) checkStatusFilters(input);
+          if (contracts && input.contract_id && input.status !== "pending") checkCategory(input.contract_id, input.category);
           return copyOrLive(
           contracts,
           input.status === "pending" ? CITY_PENDING : CITY_CONTRACTS,
@@ -399,6 +400,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
         guard(() => {
           // A pending revenue contract's number does not always say so: with no category given, ask for all of them.
           const category = asked ?? categoryOf(contract_id, !!contracts && status === "pending");
+          if (contracts && asked && status !== "pending") checkCategory(contract_id, asked);
           return copyOrLive(
           contracts,
           status === "pending" ? CITY_PENDING : CITY_CONTRACTS,

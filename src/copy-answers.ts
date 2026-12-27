@@ -6,7 +6,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { DEFAULT_COLUMNS, type Criteria } from "./checkbook.js";
 import { aboutCopy, LOCAL_PAGE_MAX, LocalStoreError, NotInCopyError, SUM_GROUPS, checkFilters, coverage, type LocalSpending, type SumGroup } from "./local-spending.js";
 import type { LocalRow, LocalStore } from "./local-store.js";
-import { aboutNames, aboutTable, copyGroups, copyPage, checkValues, hasContract, isKnownName, openEnds, type CopyTable, type NamesMet } from "./local-tables.js";
+import { aboutNames, aboutTable, copyGroups, copyPage, checkLiveRanges, checkValues, hasContract, isKnownName, openEnds, type CopyTable, type NamesMet } from "./local-tables.js";
 import { BLANK, BUDGET_TABLES, largestOf, sumsOf, type SimpleTable } from "./local-budget.js";
 import { NYCEDC_SPENDING, NYCHA_SPENDING, OTHER_SPENDING_TABLES } from "./local-other-spending.js";
 import {
@@ -207,9 +207,10 @@ export async function copyOrLive(
   const live = (note?: Record<string, unknown>) => {
     if (named.length) {
       const why = note ? `${String(note.answered_by).replace(/^Checkbook NYC's live API: /, "").replace(/\.$/, "")}, and ` : "";
-      throw new GuidanceError(`${why}${why ? "the" : "The"} live API takes ${named.join(" and ")} only as a code, not a name. Use the code, or leave it out.`);
+      throw new GuidanceError(`${why}${why ? "the" : "The"} live API takes ${named.join(" and ")} only as a code, not a name. Use the code, or leave it out.${named.includes("vendor_code") ? " For a name, use vendor_name." : ""}`);
     }
     if (unsure.length) throw new GuidanceError(`${note ? `${String(note.answered_by).replace(/^Checkbook NYC's live API: /, "").replace(/\.$/, "")}, so` : "BetaNYC's copy is not available right now, so"} this server cannot tell whether ${unsure.join(" and ")} ${unsure.length === 1 ? "is a code or a name" : "are codes or names"}, and the live API takes only codes. Nothing was sent. Try again in a few minutes, or leave it out.`);
+    checkLiveRanges({ ...input });
     return askApi(note);
   };
   const [one, only] = [copyOnly.length === 1, copyOnly.join(" and ")];
@@ -344,7 +345,8 @@ export async function cityFromCopy(store: LocalStore, input: CityInput, signal: 
     ...valueCriteria({ parent_contract_id: input.parent_contract_id }, { parent_contract_id: "parent_contract_id" }),
   ];
   const { page, page_size: pageSize } = input;
-  const base = { criteria, only, page, pageSize, measures: cityMeasures(pending), kind: "kind", ...vendorAsked(input, pending ? "count(distinct contract_id)" : undefined) };
+  const kinds = nameKinds(records, category, pending);
+  const base = { criteria, only, page, pageSize, measures: cityMeasures(pending), kind: "kind", ...vendorAsked(input, kinds[0].count, kinds.slice(1)) };
   const by = input.group_by;
   const listing = cityListing(records, category, pending);
   const withSubs = !by && !pending && input.include_sub_vendors === true && records === "contracts" && category !== "revenue";
@@ -361,7 +363,7 @@ export async function cityFromCopy(store: LocalStore, input: CityInput, signal: 
     {
       answered_by: aboutTable(def, found.table, liveTip(def, input, store, !pending && category === "revenue" && !!input.fiscal_year)),
       counts: matching,
-      ...vendorNames(found, input, pending ? "contracts" : "records"),
+      ...vendorNames(found, input, kinds[0].name, kinds.slice(1).map((k) => k.name)),
       ...(others.length ? { also_match_but_not_counted: others } : {}),
       notes: [
         ...(input.fiscal_year || by === "fiscal_year" ? [CITY_YEAR_NOTE] : []),
@@ -385,8 +387,16 @@ export async function cityFromCopy(store: LocalStore, input: CityInput, signal: 
   );
 }
 
+/** What to count beside each vendor name: every kind of record by itself, as in the counts of the answer. */
+function nameKinds(records: CityRecords, category: string, pending: boolean): { name: string; count: string }[] {
+  if (records !== "contracts") return [{ name: "records", count: "count(*)" }];
+  const of = (kind: string) => `count(${pending ? "distinct contract_id" : "*"}) filter (kind = '${kind}')`;
+  const [expense, revenue] = [[["contracts", "contract"], ["orders", "order"], ["master_agreements", "master"]], [["revenue_contracts", "revenue"]]];
+  return [...(category === "revenue" ? [] : expense), ...(category === "expense" ? [] : revenue)].map(([name, kind]) => ({ name, count: of(kind) }));
+}
+
 /** Refuses category="revenue" for a contract whose number says it is not one. */
-function checkCategory(contract_id: string, category: string): void {
+export function checkCategory(contract_id: string, category: string): void {
   if (category === "revenue" && !contract_id.startsWith("RCT")) throw new GuidanceError(`${contract_id.slice(0, 40)} is not a revenue contract: their numbers start with RCT. Leave out category.`);
 }
 
@@ -397,10 +407,10 @@ export const categoryOf = (contract_id: string | undefined, pending: boolean): "
   contract_id?.startsWith("RCT") ? "revenue" : contract_id && pending ? "all" : "expense";
 
 /** For a filter by vendor name: the question which names it met, and what the answer says of them. */
-const vendorAsked = (input: { vendor_name?: string; vendor_match?: string }, count?: string, apart?: { name: string; count: string }) =>
+const vendorAsked = (input: { vendor_name?: string; vendor_match?: string }, count?: string, apart?: { name: string; count: string }[]) =>
   input.vendor_name ? { names: { column: "vendor", value: input.vendor_name, count: count ?? "count(*)", ...(apart ? { apart } : {}) } } : {};
 /** `counted` names what the numbers beside the names are. */
-const vendorNames = (found: { names?: NamesMet }, input: { vendor_name?: string; vendor_match?: string }, counted: string, apart?: string) =>
+const vendorNames = (found: { names?: NamesMet }, input: { vendor_name?: string; vendor_match?: string }, counted: string, apart?: string[]) =>
   aboutNames(found.names, { value: input.vendor_name ?? "", exact: input.vendor_match === "exact", what: "vendor", counted, ...(apart ? { apart } : {}) }) ?? {};
 
 /** Most sub-vendor records get_contract lists. */
@@ -469,7 +479,7 @@ type EntityInput = { contract_id?: string; entity_contract_number?: string; vend
 const NYCHA_LINES_ONLY = ["responsibility_center", "funding_source"];
 
 const LINES_NOTE =
-  "Some orders' lines do not add up to the order in Checkbook NYC's file, for some because one line is there two times. The sums here leave out every line of those orders (lines_left_out says how many; a listed line says adds_up_to_its_order). For the money of those orders, use records=\"releases\", or records=\"contracts\" for purchase orders.";
+  "Some orders' lines do not add up to the order in Checkbook NYC's file, for some because one line is there two times. Each sum here leaves out every line of the orders that do not add up to that amount: lines_left_out_of_current_amount and lines_left_out_of_invoiced_amount say how many, and a listed line says current_amount_adds_up and invoiced_amount_adds_up. For the money of those orders, use records=\"releases\", or records=\"contracts\" for purchase orders.";
 
 /** What some NYCHA records never have. A search by it finds none of them, which is not the same as there being none:
  * refused when only those were asked for, and otherwise said in a note. */
@@ -543,7 +553,7 @@ export async function nycedcFromCopy(store: LocalStore, input: EntityInput, crit
   const base = {
     criteria: [...openEnds(criteria, { ...input }).filter((c) => !["status", "category", "prime_vendor"].includes(c.name)), ...vendorCriteria(input, "prime_vendor")],
     only: "true", page, pageSize, measures: count, kind: "'line'", 
-    ...vendorAsked(input, "count(distinct contract_id) filter (document_code <> 'MMA1')", { name: "master_agreements", count: "count(distinct contract_id) filter (document_code = 'MMA1')" }),
+    ...vendorAsked(input, "count(distinct contract_id) filter (document_code <> 'MMA1')", [{ name: "master_agreements", count: "count(distinct contract_id) filter (document_code = 'MMA1')" }]),
   };
   const found = by
     ? await copyGroups(store, def, { ...base, by, groupMeasures: count, largest: "contracts desc, lines desc" }, signal)
@@ -556,7 +566,7 @@ export async function nycedcFromCopy(store: LocalStore, input: EntityInput, crit
     {
       answered_by: aboutTable(def, found.table, liveTip(def, input, store)),
       counts: { contracts: Number(all?.contracts ?? 0), master_agreements: Number(all?.master_agreements ?? 0), commodity_lines: Number(all?.lines ?? 0) },
-      ...vendorNames(found, input, "contracts", "master_agreements"),
+      ...vendorNames(found, input, "contracts", ["master_agreements"]),
       notes: [
         "Nearly all of these are orders under a master agreement; the master agreements in the file are counted apart.",
         ...(input.fiscal_year || by === "fiscal_year" ? [NYCEDC_YEAR_NOTE] : []), ...(input.vendor_name || by === "vendor" ? [NAME_NOTE] : [])],
