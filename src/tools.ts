@@ -52,7 +52,7 @@ import { BUDGET_TABLES, CITY_BUDGET, CITY_REVENUE, largestOf, NYCHA_BUDGET, NYCH
 import { NYCEDC_SPENDING, NYCHA_SPENDING, OTHER_SPENDING_TABLES } from "./local-other-spending.js";
 import {
   CITY_CONTRACTS, CITY_PENDING, CITY_RECORDS, cityGroupMeasures, cityListing, cityMeasures, cityOnly, CONTRACT_TABLES, countsOf, kindsIn, NYCEDC_COLUMNS, NYCEDC_CONTRACTS,
-  NYCHA_COLUMNS, NYCHA_CONTRACTS, NYCHA_MEASURES, NYCHA_RECORDS, ordersUnder, SUBS_PER_CONTRACT, subsOf, vendorCriteria, type CityRecords, type NychaRecords,
+  NYCHA_COLUMNS, NYCHA_CONTRACTS, NYCHA_MEASURES, NYCHA_RECORDS, ONE_CONTRACT_COLUMNS, ordersUnder, SUBS_PER_CONTRACT, subsOf, vendorCriteria, type CityRecords, type NychaRecords,
 } from "./local-contracts.js";
 import { errorSummary, officialKind, parseDataSources, provenance, readOnlyAnnotations, toolError, type ToolAnnotations } from "./betanyc-tools.js";
 import { readFileSync } from "node:fs";
@@ -674,7 +674,7 @@ async function oneFromCopy(store: LocalStore, contract_id: string, pending: bool
     def,
     {
       criteria: [{ name: "contract_id", type: "value", value: contract_id }],
-      only, page: 1, pageSize: GET_CONTRACT_MAX, measures: cityMeasures(pending), kind: "kind", columns: listing.columns, order: listing.order,
+      only, page: 1, pageSize: GET_CONTRACT_MAX, measures: cityMeasures(pending), kind: "kind", columns: pending ? listing.columns : `${listing.columns}, ${ONE_CONTRACT_COLUMNS}`, order: listing.order,
       ...(pending ? {} : { more: (ids) => [subsOf(ids, SUBS_IN_ONE_CONTRACT), ordersUnder(ids)] }),
     },
     signal
@@ -928,7 +928,7 @@ const liveSchema = z.boolean().optional().describe("true: ask Checkbook NYC's li
 /** Said on the contracts tools when the server has a copy of them. */
 const CONTRACTS_COPY_TIP =
   "Answers come from BetaNYC's copy, one record per contract, with counts and totals; group_by gives the largest vendors, agencies and so on. " +
-  "vendor_code, or live=true, asks Checkbook NYC's live API. With the live API: ";
+  "vendor_code, or live=true, asks Checkbook NYC's live API, where ";
 const ENTITY_COPY_TIP = "Answers come from BetaNYC's copy, with counts; group_by gives the largest vendors and so on. Codes the copy lacks, or live=true, ask Checkbook NYC's live API. ";
 /** Said on search_spending when the server has a local copy. */
 const COPY_TIP = `Answers come from BetaNYC's copy (page_size up to ${LOCAL_PAGE_MAX}) unless live=true.`;
@@ -977,6 +977,10 @@ const otherSpendingShape = {
   spending_category: z.enum([...SPENDING_CATEGORY_CODES, "s8"]).optional().describe("cc Capital Contracts, c Contracts, p Payroll, o Others, ta Trust & Agency, s8 Section 8 (nycha only); omit for all"),
   keyword: z.string().optional().describe("nycedc and nycha only: words in the purpose, budget name, expense category, funding source, responsibility center, program or project"),
 };
+/** Page size where a copy answers: the copy's own limit, and the API's. */
+const copyPageSizeSchema = pageSizeSchema.describe(`Results per page (default: 50, max: ${LOCAL_PAGE_MAX}, or ${MAX_RECORDS_PER_CALL} with live=true)`);
+/** A filter the API takes as a code, and the copy as a code or a name. */
+const codeFilter = (what: string, copy: unknown) => z.string().optional().describe(copy ? `${what}: a code, or the name the records show` : `${what} code`);
 /** For a tool that takes `shape` only where there is a copy: typed as always there, and optional. */
 const ifCopy = <S extends z.ZodRawShape>(local: unknown, shape: S): S => (local ? shape : {}) as S;
 
@@ -987,7 +991,7 @@ const spendingFilters = {
   payee_name: z
     .string()
     .optional()
-    .describe("Payee (vendor) name. The way to find a vendor's contracts: read contract_id from the checks."),
+    .describe("Payee (vendor) name, or part of it. The way to find a vendor's contracts: read contract_id from the checks."),
   contract_id: z.string().optional().describe("Filter spending by contract ID"),
   issue_date_from: z
     .string()
@@ -1011,6 +1015,7 @@ const spendingFilters = {
 /** The same where there is a copy, whose totals make this matter more. */
 const copyFilters = {
   ...spendingFilters,
+  payee_name: z.string().optional().describe("Payee (vendor) name, or part of it"),
   amount_max: z.number().optional().describe("Maximum check amount (nycha: the invoice line's share). Without amount_min, the range starts at 0: negative checks (corrections) are left out"),
 };
 type SpendingFilters = { [K in keyof typeof spendingFilters]?: z.infer<(typeof spendingFilters)[K]> };
@@ -1648,7 +1653,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           "Search NYC registered and pending contracts with structured filters. " +
           "Filter by agency, vendor_code, contract ID, date range, amount range, industry, MWBE category, and more. " +
           (contracts ? CONTRACTS_COPY_TIP : "No vendor-name filter (vendor_code only). " + VENDOR_NAME_TIP + " ") +
-          "KNOWN API LIMITATION: registered revenue contracts (category 'revenue') with fiscal_year return no rows " +
+          (contracts ? "" : "KNOWN API LIMITATION: ") + "registered revenue contracts (category 'revenue') with fiscal_year return no rows " +
           "from Checkbook NYC (a match count, no records), so the tool refuses that combination without sending a request; omit fiscal_year and filter by dates instead.",
         inputSchema: strictSchema({
           status: z
@@ -1663,7 +1668,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             .describe(
               "Contract category (default: expense). " + CONTRACT_FIELDS
             ),
-          fiscal_year: fiscalYearSchema,
+          fiscal_year: contracts ? fiscalYearSchema.describe("Fiscal year of registration, e.g. '2024' (with live=true, Checkbook NYC's own list for the year)") : fiscalYearSchema,
           agency_code: z
             .string()
             .optional()
@@ -1697,49 +1702,45 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             .string()
             .optional()
             .describe("Contract end date range end (YYYY-MM-DD)"),
-          award_method: z.string().optional().describe("Award method code"),
-          mwbe_category: z.string().optional().describe("M/WBE category code"),
-          industry: z.string().optional().describe("Industry code"),
-          contract_type: z.string().optional().describe("Contract type code"),
+          award_method: codeFilter("Award method", contracts),
+          mwbe_category: codeFilter("M/WBE category", contracts),
+          industry: codeFilter("Industry", contracts),
+          contract_type: codeFilter("Contract type", contracts),
           purpose: z
             .string()
             .optional()
             .describe(
-              "Contract purpose keyword (server-side 'contains' match). " +
-                "Live-verified 2026-07-28. purpose='software' returned 168 of 19,139 registered/expense FY2025."
+              "Words in the contract's purpose"
             ),
           pin: z
             .string()
             .optional()
             .describe(
-              "Contract PIN / tracking number. Live-verified 2026-07-28. An exact PIN returned exactly 1 record."
+              "Contract PIN / tracking number"
             ),
           registration_date_from: z
             .string()
             .optional()
             .describe(
-              "Registration date range begin (YYYY-MM-DD). Registered contracts only. " +
-                "Live-verified 2026-07-28."
+              "Registration date range begin (YYYY-MM-DD). Registered contracts only"
             ),
           registration_date_to: z
             .string()
             .optional()
             .describe(
-              "Registration date range end (YYYY-MM-DD). Registered contracts only. " +
-                "Live-verified 2026-07-28. A 6-month range returned 9,599 of 19,139."
+              "Registration date range end (YYYY-MM-DD). Registered contracts only"
             ),
           received_date_from: z
             .string()
             .optional()
             .describe(
-              "Received date range begin (YYYY-MM-DD). Pending contracts only (registered " +
-                "use registration_date). Live-verified 2026-07-28. An open-ended range returned the full pending set."
+              "Received date range begin (YYYY-MM-DD). Pending contracts only"
             ),
           received_date_to: z
             .string()
             .optional()
             .describe(
-              "Received date range end (YYYY-MM-DD). Pending contracts only. Live-verified 2026-07-28."
+              "Received date range end (YYYY-MM-DD). Pending contracts only"
             ),
           contract_includes_sub_vendors: z
             .number()
@@ -1748,13 +1749,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             .max(99)
             .optional()
             .describe(
-              "Sub-vendor flag: 1 = contracts that include sub-vendors. Registered contracts " +
-                "only. Live-verified 2026-07-28. 1 returned 3,246 of 19,139 registered/expense FY2025; 0 returned 0. " +
-                "This is an INTEGER, not a status code — the API rejects a non-numeric value " +
-                "with \"is not of data type integer\", and it does so as HTTP 200 with a " +
-                "plain-text (non-XML) body, which parses as an empty response. Note the " +
-                "response column of the same name reports 'N/A', so an observed column value " +
-                "cannot be fed back in as a filter value."
+              "1 = only contracts that include sub-vendors. Registered contracts only. A number: the field of the same name in the records is text and cannot be sent back here"
             ),
           include_sub_vendors: z
             .boolean()
@@ -1767,7 +1762,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
                 "and for category='revenue', whose domains list no sub-vendor columns."
             ),
           page: pageSchema,
-          page_size: pageSizeSchema,
+          page_size: contracts ? copyPageSizeSchema : pageSizeSchema,
           ...ifCopy(contracts, cityCopyShape),
         }, { vendor: contracts ? "'vendor' is not a parameter of search_contracts: use 'vendor_name'." : VENDOR_ALIAS_HINT }),
       },
@@ -1887,7 +1882,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
         inputSchema: strictSchema({
           ...(local ? copyFilters : spendingFilters),
           page: pageSchema,
-          page_size: pageSizeSchema,
+          page_size: local ? copyPageSizeSchema : pageSizeSchema,
           ...liveShape,
           ...ifCopy(others, otherSpendingShape),
         }),
@@ -1914,7 +1909,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           department_code: z.string().optional().describe(budgets ? "Department, by the name the records show (a code asks the live API)" : "Department code"),
           budget_code: z.string().optional().describe("Budget code"),
           page: pageSchema,
-          page_size: pageSizeSchema,
+          page_size: budgets ? copyPageSizeSchema : pageSizeSchema,
           ...ifCopy(budgets, budgetCopyShape),
         }),
       },
@@ -2007,7 +2002,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           fund_class: z.string().optional().describe(budgets ? "Fund class, by the name the records show (a code asks the live API)" : "Fund class code"),
           funding_class: z.string().optional().describe(budgets ? "Funding class, by the name the records show (a code asks the live API)" : "Funding class code"),
           page: pageSchema,
-          page_size: pageSizeSchema,
+          page_size: budgets ? copyPageSizeSchema : pageSizeSchema,
           ...ifCopy(budgets, revenueCopyShape),
         }),
       },
@@ -2043,7 +2038,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             .describe(AGENCY_CODE),
           fiscal_year: z.string().describe("Fiscal year, e.g. '2024'"),
           page: pageSchema,
-          page_size: pageSizeSchema,
+          page_size: local ? copyPageSizeSchema : pageSizeSchema,
           ...liveShape,
         }),
       },
@@ -2100,7 +2095,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           "vendor, entity contract number, OGE agency code, award method, expense category, budget name, " +
           "commodity line, amount, and date ranges." + (contracts ? ` ${ENTITY_COPY_TIP.trim()}` : ""),
         inputSchema: strictSchema({
-          fiscal_year: fiscalYearSchema,
+          fiscal_year: contracts ? fiscalYearSchema.describe("Fiscal year in which the contract starts, e.g. '2024'") : fiscalYearSchema,
           vendor_name: z
             .string()
             .optional()
@@ -2114,7 +2109,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             .string()
             .optional()
             .describe("OGE agency code (identifies the other government entity)"),
-          award_method: z.string().optional().describe("Award method code"),
+          award_method: codeFilter("Award method", contracts),
           expense_category: z.string().optional().describe("Expense category code"),
           budget_name: z
             .string()
@@ -2129,7 +2124,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           end_date_from: z.string().optional().describe("End date range begin (YYYY-MM-DD)"),
           end_date_to: z.string().optional().describe("End date range end (YYYY-MM-DD)"),
           page: pageSchema,
-          page_size: pageSizeSchema,
+          page_size: contracts ? copyPageSizeSchema : pageSizeSchema,
           ...ifCopy(contracts, nycedcCopyShape),
         }),
       },
@@ -2161,7 +2156,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
               "without fiscal_year they carry no year or fiscal-year field. " + NYCHA_TOO_BROAD_RULE + " ") +
           "start_date, end_date, and approved_date are per record.",
         inputSchema: strictSchema({
-          fiscal_year: fiscalYearSchema,
+          fiscal_year: contracts ? fiscalYearSchema.describe("Calendar year of approval, e.g. '2024'") : fiscalYearSchema,
           vendor_name: z.string().optional().describe(`Vendor name (contains match). ${RESELLER_TIP}`),
           vendor_code: z.string().optional().describe("Vendor number / code"),
           contract_id: z.string().optional().describe("Contract ID"),
@@ -2191,7 +2186,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             .optional()
             .describe("Release approved date range end (YYYY-MM-DD)"),
           page: pageSchema,
-          page_size: pageSizeSchema,
+          page_size: contracts ? copyPageSizeSchema : pageSizeSchema,
           ...ifCopy(contracts, nychaCopyShape),
         }),
       },

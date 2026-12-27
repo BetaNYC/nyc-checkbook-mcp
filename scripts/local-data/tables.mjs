@@ -49,7 +49,8 @@ const NO_CODE = [
 /** A name in none of these stops the build: its records would be missing from the answers for its code. */
 const AGENCY_NAMES = [...AGENCIES.keys(), ...NO_CODE];
 /** One name for each code, the form's own, so an agency spelled two ways is one group. */
-const agencyName = (c) => `case ${agencyByName(c)} ${Object.entries(CODES.agency).filter(([k]) => k !== "128").map(([k, name]) => `when ${q(k)} then ${q(name)}`).join(" ")} else "${c}" end`;
+const agencyOfCode = (code, c) => `case ${code} ${Object.entries(CODES.agency).map(([k, name]) => `when ${q(k)} then ${q(name)}`).join(" ")} else "${c}" end`;
+const agencyName = (c) => agencyOfCode(agencyByName(c), c);
 const agencyByName = (c) => `case "${c}" ${[...AGENCIES].map(([name, k]) => `when ${q(name)} then ${q(k)}`).join(" ")} end`;
 /** NYCHA's note on what a purchase is for. On an agreement it is a title. On a purchase order staff type
  * anything there, and some notes name a tenant, so BetaNYC's copy leaves those out, and the email addresses and phone
@@ -119,6 +120,7 @@ export const TABLES = {
       contract_id: '"Prime Contract ID"',
       agency: text("Prime Contracting Agency"),
       agency_code: agencyCode("Prime Contract ID"),
+      agency_name: agencyOfCode(agencyCode("Prime Contract ID"), "Prime Contracting Agency"),
       vendor: bySub(text("Sub Vendor"), text("Prime Vendor")),
       mwbe_category: bySub(allOf(text("Sub Vendor M/WBE Category")), text("Prime Vendor M/WBE Category")),
       mwbe_category_code: bySub(allOf(code('"Sub Vendor M/WBE Category"', "mwbe_category")), code('"Prime Vendor M/WBE Category"', "mwbe_category")),
@@ -182,6 +184,7 @@ export const TABLES = {
       contract_id: '"Contract ID"',
       agency: text("Agency"),
       agency_code: agencyCode("Contract ID"),
+      agency_name: agencyOfCode(agencyCode("Contract ID"), "Agency"),
       vendor: text("Prime Vendor"),
       mwbe_category: text("Prime M/WBE Category"),
       mwbe_category_code: code('"Prime M/WBE Category"', "mwbe_category"),

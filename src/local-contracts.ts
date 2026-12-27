@@ -34,7 +34,7 @@ const vendorFilters = { vendor_name: contains("vendor"), vendor_name_exact: same
 // ─── City: registered ────────────────────────────────────────────────────────
 
 const CITY_LOOKUPS = {
-  agency: "agency_code", mwbe_category: "mwbe_category_code", contract_type: "contract_type_code", award_method: "award_method_code", industry: "industry_code",
+  agency: "agency_code", agency_name: "agency_code", mwbe_category: "mwbe_category_code", contract_type: "contract_type_code", award_method: "award_method_code", industry: "industry_code",
 };
 const cityFilters = {
   ...vendorFilters,
@@ -51,7 +51,7 @@ const cityFilters = {
 };
 const CITY_CODES = { agency_code: /^\d{3}$/, mwbe_category: /^[\d~]+$/, industry: /^\d+$/, contract_type: /^\d{2}$/, award_method: /^\w{1,4}$/ };
 const cityGroups = {
-  vendor: { sql: "vendor" }, agency: { sql: "agency" }, mwbe_category: { sql: "mwbe_category" }, industry: { sql: "industry" },
+  vendor: { sql: "vendor" }, agency: { sql: "agency_name" }, mwbe_category: { sql: "mwbe_category" }, industry: { sql: "industry" },
   award_method: { sql: "award_method" }, contract_type: { sql: "contract_type" },
 };
 
@@ -60,7 +60,7 @@ export const CITY_CONTRACTS: CopyTable = {
     name: "contracts",
     columns: {
       ...text(
-        "kind", "contract_id", "agency", "agency_code", "vendor", "mwbe_category", "mwbe_category_code", "purpose", "parent_contract_id", "contract_type", "contract_type_code",
+        "kind", "contract_id", "agency", "agency_code", "agency_name", "vendor", "mwbe_category", "mwbe_category_code", "purpose", "parent_contract_id", "contract_type", "contract_type_code",
         "award_method", "award_method_code", "expense_category", "industry", "industry_code", "contract_class", "pin", "apt_pin", "oca_number", "percent_covid_spending",
         "percent_other_spending", "includes_sub_vendors", "prime_vendor", "prime_purpose", "sub_contract_status", "sub_contract_reference_id"
       ),
@@ -98,7 +98,7 @@ export const CITY_PENDING: CopyTable = {
     name: "contracts-pending",
     columns: {
       ...text(
-        "kind", "contract_id", "agency", "agency_code", "vendor", "mwbe_category", "mwbe_category_code", "purpose", "original_or_modified", "parent_contract_id", "contract_type",
+        "kind", "contract_id", "agency", "agency_code", "agency_name", "vendor", "mwbe_category", "mwbe_category_code", "purpose", "original_or_modified", "parent_contract_id", "contract_type",
         "award_method", "industry", "industry_code", "pin", "apt_pin", "oca_number"
       ),
       ...each(DEC, "current_amount", "original_amount"),
@@ -231,6 +231,9 @@ const SUB_COLUMNS = [
   TEXT("industry", "sub_contract_industry"), TEXT("start_date", "sub_contract_start_date"), TEXT("end_date", "sub_contract_end_date"), TEXT("sub_contract_reference_id"),
   YES("woman_owned", "sub_woman_owned_business"), YES("emerging", "sub_emerging_business"), TEXT("agency", "prime_contracting_agency"), TEXT("prime_purpose", "prime_contract_purpose"),
 ].join(", ");
+
+/** What get_contract adds to a registered contract's record (#10): too seldom asked for to be in every list. */
+export const ONE_CONTRACT_COLUMNS = [TEXT("apt_pin", "prime_contract_apt_pin"), TEXT("oca_number", "prime_oca_number"), TEXT("percent_covid_spending"), TEXT("percent_other_spending")].join(", ");
 
 /** The columns and order for one City listing. */
 export function cityListing(records: CityRecords, category: Category, pending: boolean): { columns: string; order: string; says: string } {
