@@ -266,7 +266,8 @@ export type ReleaseTurn = () => void;
  *   let two requests reach the server less than a second apart when the first had to open a
  *   connection;
  * - once the process is locked (a 403, a 429 or the bot-check page), every waiting and later
- *   turn rejects with the locked error instead, and nothing is sent.
+ *   turn rejects with the locked error instead, and nothing is sent;
+ * - a request canceled while it waits rejects and leaves the queue: it adds no wait for the next.
  *
  * The caller MUST call the returned function exactly once (fetchWithRetry does, in finally).
  *
@@ -274,7 +275,7 @@ export type ReleaseTurn = () => void;
  * (the Comptroller's office, 2026-07-31), so two copies of this server on one
  * network can still exceed it together, and no in-process fix addresses that.
  */
-export function pace(): Promise<ReleaseTurn> {
+export function pace(canceled?: AbortSignal): Promise<ReleaseTurn> {
   const previous = paceTail;
   let endTurn!: () => void;
   const turnEnded = new Promise<void>((resolve) => (endTurn = resolve));
@@ -284,6 +285,7 @@ export function pace(): Promise<ReleaseTurn> {
     try {
       for (;;) {
         if (lock) throw lockedError();
+        canceled?.throwIfAborted();
         const wait = Math.max(lastStartedAt, lastFinishedAt) + MIN_REQUEST_INTERVAL_MS - clock.now();
         if (wait <= 0) break;
         // Loop rather than trust one timer: a timer can fire a millisecond early.
@@ -397,10 +399,13 @@ export interface RetryDeps {
   makeSignal: (ms: number) => AbortSignal | undefined;
   /** Rate pacer. Injected as a no-op in unit tests so they need no real sleeps. Resolves to
    * the function that ends the turn (or to nothing, for a no-op). */
-  paceImpl: () => Promise<ReleaseTurn | void>;
+  paceImpl: (canceled?: AbortSignal) => Promise<ReleaseTurn | void>;
   /** NOT a test seam: which upstream path this is. When set, a 2xx or 3xx reply's body is read
    * (from a copy) before the turn ends, and the bot-challenge page locks the process (#51). */
   botCheckOn: UpstreamPath;
+  /** NOT a test seam: the app canceled the question. Nothing more is sent for it; a request
+   * already sent is still read, so a refusal locks the process as always. */
+  canceled: AbortSignal;
 }
 
 function defaultSleep(ms: number): Promise<void> {
@@ -512,11 +517,12 @@ export async function fetchWithRetry(
     if (lock) throw lockedError();
     // Rate pacing applies to every attempt, not just the first: a retry is
     // still a request against the 1 req/sec budget. A locked pacer rejects here.
-    const endTurn = await paceImpl();
+    const endTurn = await paceImpl(deps.canceled);
     let response: Response | undefined;
     let pastDeadline = false;
     try {
       if (lock) throw lockedError(); // an injected pacer does not check the lock
+      deps.canceled?.throwIfAborted();
       // An attempt that waited in the queue past the call's budget is not sent (#51; bench
       // 2026-12-23: the first attempt too, since the caller has likely given up by then).
       const left = policy.deadlineMs - (now() - start);
@@ -771,7 +777,7 @@ function networkError(err: unknown): CheckbookApiError {
  * `{ total_records: 0, records: [] }`; only errors throw, so "no matches" and
  * "unreachable" are no longer conflated.
  */
-export async function callCheckbookApi(req: ApiRequest): Promise<ApiSuccess> {
+export async function callCheckbookApi(req: ApiRequest, canceled?: AbortSignal): Promise<ApiSuccess> {
   const body = buildRequestXml(req);
 
   let response: Response;
@@ -780,7 +786,7 @@ export async function callCheckbookApi(req: ApiRequest): Promise<ApiSuccess> {
       method: "POST",
       headers: { "Content-Type": "application/xml", "User-Agent": USER_AGENT },
       body,
-    }, DEFAULT_RETRY_POLICY, { botCheckOn: "api" });
+    }, DEFAULT_RETRY_POLICY, { botCheckOn: "api", canceled });
   } catch (err) {
     if (err instanceof CheckbookApiError) throw err; // locked (#51) or out of time (timeoutError)
     throw networkError(err);

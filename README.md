@@ -26,6 +26,7 @@ Vibe coded with [Claude](https://claude.ai) by [BetaNYC](https://beta.nyc).
 * [Installation](#installation)
 * [Claude Desktop configuration](#claude-desktop-configuration)
 * [Notes from BetaNYC](#notes-from-betanyc)
+* [BetaNYC's copy of the spending data](#betanycs-copy-of-the-spending-data)
 * [API notes and limits](#api-notes-and-limits)
 * [Getting help and the upstream project](#getting-help-and-the-upstream-project)
 * [Contributing](#contributing)
@@ -53,7 +54,7 @@ Note that the API is rate-limited to **one request per second**. This server enf
 
 ## What it does
 
-Exposes 13 tools over MCP. One of them, `smart_search`, is off unless the server is started with the environment variable `CHECKBOOK_ENABLE_SMART_SEARCH` set to `1` or `true`. While it is off, it sends nothing and answers that it is disabled, pointing to the structured tools.
+Exposes 13 tools over MCP. One of them, `smart_search`, is off unless the server is started with the environment variable `CHECKBOOK_ENABLE_SMART_SEARCH` set to `1` or `true`. While it is off, it sends nothing and answers that it is disabled, pointing to the structured tools. A server set up with [BetaNYC's copy of the spending data](#betanycs-copy-of-the-spending-data) has one more, `sum_spending`.
 
 | Tool | Description |
 |---|---|
@@ -71,7 +72,7 @@ Exposes 13 tools over MCP. One of them, `smart_search`, is off unless the server
 | `about_betanyc` | Who built this server, where to report a bug in this server or ask for a new feature, and BetaNYC's links |
 | `about_data` | Where each kind of data comes from, from [DATA-SOURCES.json](DATA-SOURCES.json): the publisher, whether it is an official record, how current it is, terms and credit line, where to check a figure and where to report an error (filter by topic or tool name) |
 
-Every answer names its source and publisher, links to the Checkbook NYC API page, and gives the time it was fetched (a `source` object and a line after the JSON). `about_data` says BetaNYC modified this data (it turns XML into JSON, asks for fewer fields and trims spaces from values), so that line says so too: "BetaNYC modified this data: … This copy should not be considered the official record. Fetched … Official record: …". Every list says which records it holds, of how many, and which `page` to ask for next (a `showing` sentence).
+Every answer names its source and publisher, links to the Checkbook NYC API page, and gives the time it was fetched (a `source` object and a line after the JSON). An answer from [BetaNYC's copy of the spending data](#betanycs-copy-of-the-spending-data) links to the data feeds page and gives the day of the download instead. `about_data` says BetaNYC modified this data (it turns XML into JSON, asks for fewer fields and trims spaces from values), so that line says so too: "BetaNYC modified this data: … This copy should not be considered the official record. Fetched … Official record: …". Every list says which records it holds, of how many, and which `page` to ask for next (a `showing` sentence).
 
 Every tool only reads data, and says so to your AI app: each declares MCP tool annotations (`readOnlyHint: true`; `openWorldHint: true` on the Checkbook tools, which call the live API).
 
@@ -165,12 +166,13 @@ Search NYC spending records (checks issued to vendors).
 | `issue_date_from` | string | no* | — | YYYY-MM-DD |
 | `issue_date_to` | string | no | — | YYYY-MM-DD |
 | `amount_min` | number | no | — | Minimum check amount |
-| `amount_max` | number | no | — | Maximum check amount |
+| `amount_max` | number | no | — | Maximum check amount. Without `amount_min` the range starts at 0, so negative checks (corrections) are left out |
 | `expense_category` | string | no | — | Expense category code |
 | `spending_category` | string | no | — | `"cc"` Capital Contracts, `"c"` Contracts, `"p"` Payroll, `"o"` Others, `"ta"` Trust & Agency. Omit for total spending. Any other value is refused. |
 | `mwbe_category` | string | no | — | M/WBE category code |
 | `page` | number | no | `1` | Pagination |
-| `page_size` | number | no | `50` | Results per page (max 20000) |
+| `page_size` | number | no | `50` | Results per page (max 20000; 1000 from [BetaNYC's copy](#betanycs-copy-of-the-spending-data)) |
+| `live` | boolean | no | — | Only on a server with BetaNYC's copy: `true` asks the live API |
 
 *Either `fiscal_year` or `issue_date_from` is required (enforced).
 
@@ -250,7 +252,8 @@ All spending for a specific agency in a fiscal year.
 | `agency_code` | string | yes | — | 3-digit agency code, e.g. `"858"` for OTI |
 | `fiscal_year` | string | yes | — | e.g. `"2025"` |
 | `page` | number | no | `1` | Pagination |
-| `page_size` | number | no | `50` | Results per page |
+| `page_size` | number | no | `50` | Results per page (max 20000; 1000 from [BetaNYC's copy](#betanycs-copy-of-the-spending-data)) |
+| `live` | boolean | no | — | Only on a server with BetaNYC's copy: `true` asks the live API |
 
 ```
 get_agency_spending("858", "2025")   // OTI/DoITT
@@ -431,6 +434,68 @@ The list is public: [BetaNYC/mcp-notices](https://github.com/BetaNYC/mcp-notices
 
 ---
 
+## BetaNYC's copy of the spending data
+
+A server can answer spending questions from a file instead of the live API. This is **off** unless `CHECKBOOK_LOCAL_DATA_DIR` is set, and nothing in this package downloads the file. When it is off, the only difference is that `about_data` lists the copy as not available on this server. Contracts, budget, revenue and payroll always come from the live API.
+
+With the file, `search_spending` and `get_agency_spending` answer from it, and one more tool is listed:
+
+| Tool | Description |
+|---|---|
+| `sum_spending` | Adds up checks: a total and a count for the same filters as `search_spending`, and with `group_by` the totals by `fiscal_year`, `issue_month`, `agency`, `payee_name`, `contract_id`, `spending_category`, `expense_category`, `mwbe_category` or `industry` (`limit` groups, 25 unless you say, at most 500) |
+
+What to know about the answers:
+
+* **Each one gives the day the data was downloaded.** It also names the fiscal years and months the file covers. A few records are dated outside those months, some of them years ahead and probably mistyped, so a list, newest first, can start with them. After 14 days it says the copy is old. `search_spending` and `get_agency_spending` take `live=true` to ask Checkbook NYC's live API instead; `sum_spending` does not, because the API cannot add up checks.
+* **The copy is not the official record.** BetaNYC reshaped the download and added agency codes. Each answer says so, and says how many downloads were joined to make the file. `about_data` with the topic `spending-copy` has the details.
+* **Sums can include checks dated after the download.** Checkbook NYC lists some checks a few days ahead. The answer says so.
+* **Sums leave out sub-vendor records**, because their money is already in the checks to the prime vendor. The answer shows how much was left out. `search_spending` lists them, marked `sub_vendor: "Yes"`.
+* **Pages hold at most 1,000 records**, newest first.
+* **Some codes and dates are not in the copy**, for example agency `826`, or days after the download. A search with one of those goes to the live API, and the answer says so; a sum says what to do instead. If the file is missing or damaged, searches go to the live API too.
+* **Amounts are in whole cents.** `amount_min=99.95` works; `amount_min=99.955` is refused, not rounded, with `live=true` too.
+* **When the server is busy, is still checking the file, or a question is too big, you get a plain error**, not a wrong or empty answer.
+
+### Settings
+
+| Variable | Normal | What it does |
+|---|---|---|
+| `CHECKBOOK_LOCAL_DATA_DIR` | not set | The folder with the data. The server only reads it |
+| `CHECKBOOK_LOCAL_MEMORY` | `128MB` | The query engine's memory limit. The whole process needs more: in a test with 40 questions at once it peaked about 120 to 155 MB above a server without the copy for sums and normal pages, and about 320 MB above for 1,000-record pages |
+| `CHECKBOOK_LOCAL_THREADS` | `1` | Threads for one question |
+
+The query engine, [DuckDB](https://duckdb.org/), is not installed with this package. Install both together, in a folder of your own:
+
+```bash
+npm install @betanyc/nyc-checkbook-mcp @duckdb/node-api@2.0.1-r.2
+```
+
+With `npm install -g`, name both the same way. If you unpacked the package yourself, into a folder named `package`, run these two in the folder **above** it:
+
+```bash
+(cd package && npm install --omit=dev --ignore-scripts)
+npm install @duckdb/node-api@2.0.1-r.2
+```
+
+Do not install the engine inside the package's own folder with `--omit=dev`: npm leaves it out and does not say so.
+
+If the server cannot use the copy, it says why in its log (stderr): the engine is missing, there is no file, or the file does not match its checksum. It checks when it starts, and again when spending questions come in, and writes each reason once. People who ask see only that the copy is not available.
+
+Two questions run at a time; up to 40 wait, at most 20 seconds each. A big question can use up to 256 MB in the system's temporary folder while it runs.
+
+### Building and replacing the file
+
+From a clone of this repository, after `npm install`:
+
+```bash
+node scripts/local-data/build-spending.mjs --input spending.parquet --out DATA_DIR --data-date 2026-12-26 --downloads 1
+```
+
+The input is Checkbook NYC's own [spending download](https://www.checkbooknyc.com/data-feeds), as CSV or Parquet. `--downloads` is how many downloads were joined to make it: 1 for a plain download. The script first checks every amount, date, year and category as Checkbook NYC wrote it, and stops at one it cannot read exactly. Then it checks the copy's records and dollars against the input, writes `DATA_DIR/spending/spending-<date>-<hash>.parquet`, and only then points `DATA_DIR/spending/current.json` at it. A running server notices within about five minutes of use, checks the new file in full, and switches without a restart. If the check fails it keeps the file it has. Point `CHECKBOOK_LOCAL_DATA_DIR` at the folder itself: if it is a link, moving the link has no effect until a restart. Never edit a data file in place: the server refuses a file that changed after it was checked. Leave the older file in place for a while, for questions still running.
+
+The script stops at an agency name it does not know. Add the name to `scripts/local-data/agency-codes.json`: under its code if you can confirm it, otherwise under `unresolved`.
+
+---
+
 ## API notes and limits
 
 ### Limits
@@ -545,6 +610,7 @@ Text several tools share (agency code examples, the fiscal year, vendor names, c
 - `src/index.ts` starts the server and registers tools
 - `src/checkbook.ts` holds the API client, request pacing, XML construction, and response parsing
 - `src/tools.ts` holds tool definitions, schemas, and criteria mapping
+- `src/local-store.ts` opens BetaNYC's local copy of a table, by name, and runs questions on it within fixed limits; `src/local-spending.ts` is the spending table: its filters and sums
 - `src/betanyc.ts` adds `whats_changed`, `about_betanyc` and `about_data`, the three tools BetaNYC adds to each of its MCP servers, from `src/betanyc-tools.ts`. That file, `scripts/whats_changed.py`, `scripts/tests/catalog_validate.py` and `scripts/mcp_shared/` are copies of shared files in BetaNYC's workspace: never edit them here
 - `DATA-SOURCES.json` says where each kind of data comes from; `about_data` answers from it. `data.json` is generated from it with `python3 scripts/whats_changed.py about-data catalog DATA-SOURCES.json`: never edit it by hand
 

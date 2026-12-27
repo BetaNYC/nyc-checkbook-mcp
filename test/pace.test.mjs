@@ -105,3 +105,17 @@ test("real clock: 1.1 s or more apart, measured on the monotonic clock, even whe
     Date.now = realDateNow;
   }
 });
+
+test("#32: a request canceled while it waits leaves the queue, and adds no wait for the next one", async () => {
+  const endFirst = await pace();
+  const stop = new AbortController();
+  const gone = assert.rejects(pace(stop.signal), { name: "AbortError" });
+  const next = pace();
+  stop.abort();
+  const finished = clock.now();
+  endFirst();
+  await gone;
+  (await next)();
+  const gap = clock.now() - finished;
+  assert.ok(gap >= MIN_INTERVAL_MS && gap < 2 * MIN_INTERVAL_MS, `the next request started ${gap} ms after the first finished`);
+});

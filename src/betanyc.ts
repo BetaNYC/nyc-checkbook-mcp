@@ -18,7 +18,7 @@
  *
  * WHATS-CHANGED.md, DATA-SOURCES.json and data.json ship in the npm package (package.json
  * `files`), one level above dist/. The tools read them locally; only the notes (#73) touch the network, in the background.
- * Every Checkbook source is fetched live, so no freshness hook is needed. smart_search is off
+ * Every Checkbook API source is fetched live. The local spending copy (#32) gives its date by a hook. smart_search is off
  * unless CHECKBOOK_ENABLE_SMART_SEARCH is set (#25); when it is off, about_data says its
  * source is not available on this server instead of "fetched when you ask" (added in module 1.3.6,
  * unavailableSources).
@@ -42,6 +42,19 @@ export const REPO_URL = "https://github.com/BetaNYC/nyc-checkbook-mcp";
 /** The DATA-SOURCES.json source behind smart_search, and why it is unavailable when off. */
 export const SMART_SEARCH_SOURCE = "smart-search";
 export const SMART_SEARCH_OFF_REASON = "smart search is off (CHECKBOOK_ENABLE_SMART_SEARCH is not set)";
+
+/** The DATA-SOURCES.json source behind BetaNYC's local spending copy (#32), and why it is
+ * unavailable when no copy is set up. Also the key of its freshness hook. */
+export const SPENDING_COPY_SOURCE = "spending-copy";
+export const SPENDING_COPY_OFF_REASON = "this server asks the live API for spending (CHECKBOOK_LOCAL_DATA_DIR is not set)";
+
+/** Settings the shared tools depend on. */
+export interface BetanycToolsOptions {
+  /** Whether smart_search is turned on (smartSearchEnabled()). */
+  smartSearch: boolean;
+  /** Set when this server has a local spending copy: its date, or null while none is usable. */
+  spendingCopyDate?: () => string | null;
+}
 
 /** Text several tools share, said once here instead of in each description (#59). Each agency
  * code is one Checkbook NYC itself returned for it (#37; test/agency-codes.test.mjs). */
@@ -69,15 +82,19 @@ export const SERVER_INSTRUCTIONS =
   BETANYC_INSTRUCTIONS;
 
 /** The shared tools for one server. Throws at startup if DATA-SOURCES.json does not describe
- * this server. `smartSearch` is whether smart_search is turned on (smartSearchEnabled()). */
-export function betanycTools(opts: { smartSearch: boolean }) {
+ * this server. */
+export function betanycTools(opts: BetanycToolsOptions) {
   return createBetanycTools({
     serverName: SERVER_NAME,
     version: VERSION,
     repoUrl: REPO_URL,
     whatsChangedPath: new URL("../WHATS-CHANGED.md", import.meta.url),
     dataSourcesPath: new URL("../DATA-SOURCES.json", import.meta.url),
-    ...(opts.smartSearch ? {} : { unavailableSources: { [SMART_SEARCH_SOURCE]: SMART_SEARCH_OFF_REASON } }),
+    unavailableSources: {
+      ...(opts.smartSearch ? {} : { [SMART_SEARCH_SOURCE]: SMART_SEARCH_OFF_REASON }),
+      ...(opts.spendingCopyDate ? {} : { [SPENDING_COPY_SOURCE]: SPENDING_COPY_OFF_REASON }),
+    },
+    ...(opts.spendingCopyDate ? { freshness: { [SPENDING_COPY_SOURCE]: opts.spendingCopyDate } } : {}),
   });
 }
 
@@ -124,7 +141,7 @@ export const BETANYC_INPUT_SCHEMAS = {
 
 /** Register the three tools on an McpServer, through registerTool. The titles, descriptions
  * (about_data's lists this server's topics) and annotations are the module's own. */
-export function registerBetanycTools(server: McpServer, opts: { smartSearch: boolean }): void {
+export function registerBetanycTools(server: McpServer, opts: BetanycToolsOptions): void {
   const shared = betanycTools(opts);
   for (const def of shared.tools) {
     const name = def.name as keyof typeof BETANYC_INPUT_SCHEMAS;

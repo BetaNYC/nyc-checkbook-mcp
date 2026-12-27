@@ -11,6 +11,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { registerTools } from "../dist/tools.js";
+import { LocalSpending, SPENDING_TABLE } from "../dist/local-spending.js";
+import { LocalStore } from "../dist/local-store.js";
 import {
   betanycTools,
   SERVER_INSTRUCTIONS,
@@ -25,9 +27,10 @@ import {
 const DS_TEXT = readFileSync(new URL("../DATA-SOURCES.json", import.meta.url), "utf8");
 const API_TOPICS = ["spending", "contracts", "budget", "payroll", "revenue", "nycedc-contracts", "nycha-contracts"];
 
+/** Every tool the server can have: sum_spending needs a local spending copy (#32). */
 async function listedToolNames() {
   const server = new McpServer({ name: "nyc-checkbook-mcp", version: "0" });
-  registerTools(server);
+  registerTools(server, new LocalSpending(new LocalStore("/nonexistent", [SPENDING_TABLE], { log: () => {} })));
   const client = new Client({ name: "about-data-test", version: "0" });
   const [ct, st] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(st), client.connect(ct)]);
@@ -56,7 +59,7 @@ test("every tool says where its data comes from, so a new tool cannot ship unexp
 test("every source names its source, publisher, link and whether it is official", () => {
   const r = ask({});
   assert.notEqual(r.isError, true);
-  assert.deepEqual(r.structuredContent.topics, [...API_TOPICS, "smart-search"]);
+  assert.deepEqual(r.structuredContent.topics, ["spending", "spending-copy", ...API_TOPICS.slice(1), "smart-search"]);
   for (const s of r.structuredContent.sources) {
     assert.equal(s.publisher, "Office of the New York City Comptroller", s.topic);
     assert.ok(s.source && s.source_url.startsWith("https://www.checkbooknyc.com/"), s.topic);
@@ -79,7 +82,7 @@ test("the API sources: the Comptroller's record, fetched live, modified by BetaN
 
 test("a tool name as the topic gives the sources behind that tool", () => {
   const r = ask({ topic: "get_agency_spending" });
-  assert.deepEqual(r.structuredContent.sources.map((s) => s.topic), ["spending"]);
+  assert.deepEqual(r.structuredContent.sources.map((s) => s.topic), ["spending", "spending-copy"]);
   const payroll = one(ask({ topic: "PAYROLL" }), "payroll");
   assert.ok(payroll.coverage.known_gaps.some((g) => /No employee names/.test(g)));
 });

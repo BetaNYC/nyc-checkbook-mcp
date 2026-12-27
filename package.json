@@ -56,7 +56,16 @@
     "fast-xml-parser": "^5.8.0",
     "zod": "^3.23.0"
   },
+  "peerDependencies": {
+    "@duckdb/node-api": "2.0.1-r.2"
+  },
+  "peerDependenciesMeta": {
+    "@duckdb/node-api": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@duckdb/node-api": "2.0.1-r.2",
     "@types/node": "^22.0.0",
     "typescript": "^5.5.0"
   },

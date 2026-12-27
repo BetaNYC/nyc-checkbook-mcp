@@ -371,3 +371,19 @@ test("#22 built index.js derives the version from ./version.js (no hardcoded lit
   assert.match(idx, /from ["']\.\/version\.js["']/, "imports the single-source VERSION");
   assert.doesNotMatch(idx, /version:\s*["']\d/, "no hardcoded 'version: \"x.y.z\"' literal remains");
 });
+
+test("#32: a question canceled while it waits its turn sends nothing, and the turn is given back", async () => {
+  const { fetchWithRetry } = await import("../dist/checkbook.js");
+  const stop = new AbortController();
+  let sent = 0;
+  let ended = 0;
+  await assert.rejects(
+    fetchWithRetry("https://example.invalid", {}, undefined, {
+      canceled: stop.signal,
+      paceImpl: async () => (stop.abort(), () => ended++),
+      fetchImpl: async () => (sent++, new Response("x")),
+    }),
+    { name: "AbortError" }
+  );
+  assert.deepEqual([sent, ended], [0, 1]);
+});
