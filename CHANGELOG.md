@@ -27,7 +27,8 @@ Moves to BetaNYC's shared module 1.6.0.
 - Contracts answers from local copies too (#77): registered and pending City contracts, NYCEDC and
   NYCHA contracts, each its own file. With them, `search_contracts`, `search_nycha_contracts` and
   `search_nycedc_contracts` search by vendor name (part of it or exact) and take `group_by` for counts
-  and totals; each contract is counted once (#38); sub-vendors can be searched, grouped by M/WBE
+  and totals; an answer to a search by name lists the names it counted, or the ones an exact match
+  left out; each contract is counted once (#38); sub-vendors can be searched, grouped by M/WBE
   category and listed beside their contract (#8); City contracts show the days from start to
   registration. Contracts, master agreements, delivery orders, revenue contracts and sub-vendor
   records are never added together. The files have no year, so `fiscal_year` is worked out from the

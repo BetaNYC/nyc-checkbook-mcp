@@ -270,7 +270,7 @@ export const NYCEDC_CONTRACTS: CopyTable = {
   },
   source: "nycedc-contracts-copy",
   title: "Checkbook NYC's NYCEDC contracts",
-  note: "One record is one commodity line of a contract. Each line carries amounts for about the whole contract, so do not add them up.",
+  note: "One record is one commodity line of a contract, or a master agreement. Each line carries amounts for about the whole contract, so do not add them up.",
   changes: "made a smaller file from a Checkbook NYC download; added category and method codes; no amounts changed",
   codes: { award_method: CITY_CODES.award_method },
   filters: {

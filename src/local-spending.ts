@@ -8,7 +8,7 @@
  */
 import type { Criteria } from "./checkbook.js";
 import { LocalStore, LocalStoreError, type LocalQuery, type LocalRow, type LocalTable, type LocalTableSpec } from "./local-store.js";
-import { amount, BadFilterError, copyAgeDays, fiscalYearOf, LOCAL_OLD_AFTER_DAYS, NotInCopyError, realDate } from "./local-tables.js";
+import { amount, BadFilterError, copyAgeDays, fiscalYearOf, LOCAL_OLD_AFTER_DAYS, namesMet, namesSql, NotInCopyError, realDate, withoutNames, type NamesMet } from "./local-tables.js";
 
 export const SPENDING_TABLE: LocalTableSpec = {
   name: "spending",
@@ -228,12 +228,21 @@ const RECORD_COLUMNS = [
   "case when is_sub_vendor then 'Yes' else 'No' end as sub_vendor",
 ].join(", ");
 
+/** Which names a payee_name filter met. */
+const payeeOf = (criteria: readonly Criteria[]) => criteria.find((c) => c.name === "payee_name" || c.name === "payee_name_exact")?.value;
+const payeeNames = (criteria: readonly Criteria[], known: Known, only: string, forSum: boolean): LocalQuery[] => {
+  const value = payeeOf(criteria);
+  return value ? [namesSql(whereClause(withoutNames(criteria), known, forSum), only, { column: "payee_name", value, count: "count(*)" })] : [];
+};
+
 export interface LocalSearch {
+  names?: NamesMet;
   table: LocalTable;
   total: number;
   records: LocalRow[];
 }
 export interface LocalSum {
+  names?: NamesMet;
   table: LocalTable;
   /** Dollars as text, to the cent, sub-vendor rows left out. */
   total: string;
@@ -293,18 +302,24 @@ export class LocalSpending {
             "order by t.issue_date desc, t.check_amount desc, t.row_no",
           values,
         },
+        ...payeeNames(criteria, knownIn(t), "true", false),
       ];
     }, signal);
-    const [[count], records] = results;
-    return { table, total: Number(count.n), records };
+    const [[count], records, names] = results;
+    return { table, total: Number(count.n), records, ...(names ? { names: namesMet(names) } : {}) };
   }
 
   /** The total of the matching checks, sub-vendor rows left out, and its largest groups. */
   async sum(criteria: readonly Criteria[], groupBy: SumGroup | undefined, limit: number, signal?: AbortSignal): Promise<LocalSum> {
-    const { table, results } = await this.store.ask(SPENDING_TABLE.name, (t) => sumQueries(whereClause(criteria, knownIn(t), true), groupBy, limit), signal);
-    const [[t], groups] = results;
+    const { table, results } = await this.store.ask(SPENDING_TABLE.name, (t) => [
+      ...sumQueries(whereClause(criteria, knownIn(t), true), groupBy, limit),
+      ...payeeNames(criteria, knownIn(t), "not is_sub_vendor", true),
+    ], signal);
+    const [[t]] = results;
+    const groups = groupBy ? results[1] : undefined;
+    const names = payeeOf(criteria) ? results[groupBy ? 2 : 1] : undefined;
     const total = String(t.a);
-    const out: LocalSum = { table, total, checks: Number(t.n), subVendor: { amount: String(t.sa), checks: Number(t.sn) } };
+    const out: LocalSum = { table, total, checks: Number(t.n), subVendor: { amount: String(t.sa), checks: Number(t.sn) }, ...(names ? { names: namesMet(names) } : {}) };
     if (groups) {
       const rows = groups.map((r) => ({ group: r.g === null ? "" : String(r.g), amount: String(r.a), checks: Number(r.n) }));
       const rest = rows.reduce((left, r) => left - cents(r.amount), cents(total));

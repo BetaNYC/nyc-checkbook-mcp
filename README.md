@@ -466,12 +466,12 @@ What to know about the answers:
 | Parameter | What it does |
 |---|---|
 | `entity` | `city` (normal), `nycedc` or `nycha`. This server cannot ask the live API for the last two |
-| `payee_match` | `contains` (normal) or `exact`: the whole payee name, in any case. For all three |
-| `keyword` | `nycedc` and `nycha` only: words in the purpose, budget name, expense category, funding source, responsibility center, program or project |
+| `payee_match` | `contains` (normal, and safer) or `exact`: the whole payee name, in any case. For all three. One payee can be under several names; each answer lists the names it counted, or the ones an exact match left out |
+| `keyword` | `nycedc` and `nycha` only: words in the expense category (`nycedc`: also the contract's purpose and budget name; `nycha`: also the funding source, responsibility center, program or project) |
 
 * **NYCEDC's payments are in the City's spending too.** Never add the two together. The file has fiscal years, and no dates.
 * **NYCHA's records are lines of an invoice.** `check_amount` is the whole check, repeated on each line; `amount_spent` is the line's own share, and the one added up. Checks that were voided are left out. NYCHA's fiscal year is the calendar year, and `s8` is its Section 8 rent.
-* **Names of people are left out of the NYCHA copy.** Checkbook NYC's file names some, such as tenants in a savings program, children in court settlements and paid workers. BetaNYC's copy names a payee only when it is paid on a contract, or when the name has a word only an organization has and nothing that points to a person. The others show as "Name left out by BetaNYC: may be a person". Their money is counted, and no search finds them by name. Notes on purchase orders and invoice numbers are left out too.
+* **Names of people are left out of the NYCHA copy.** Checkbook NYC's file names some, such as tenants in a savings program, children in court settlements and paid workers. BetaNYC's copy names a payee only when it is paid on a contract, when the name ends the way only an organization's does (`INC`, `LLC`, `HOUSING AUTHORITY`), or when it is on a short list of governments, unions and companies. A Section 8 landlord's company also needs a number or a word such as `REALTY` or `HOUSING` in its name, because many are the owner's own name with `LLC` after it. The others show as "Name left out by BetaNYC: may be a person". Their money is counted, and no search finds them by name. What each purchase was for and invoice numbers are left out too.
 
 ### Contracts
 
@@ -480,7 +480,7 @@ With the files, `search_contracts`, `get_contract`, `search_nycha_contracts` and
 | Parameter | Tools | What it does |
 |---|---|---|
 | `vendor_name` | the three searches | Part of the vendor's name, in any case. The live contracts API has nothing like it for City contracts |
-| `vendor_match` | the three searches | `contains` (normal) or `exact`: the whole name, in any case |
+| `vendor_match` | the three searches | `contains` (normal, and safer) or `exact`: the whole name, in any case. One vendor can be under several names, such as with and without `INC.`; when a search joins more than one name, the answer lists them (at most 10), and an exact match lists the names it left out |
 | `group_by` | the three searches | Counts and adds up instead of listing: by `vendor`, `agency`, `award_method`, `fiscal_year` and more. `page_size` is then how many groups |
 | `records` | `search_contracts` | `contracts` (normal), `delivery_orders` or `sub_vendors` |
 | `records` | `search_nycha_contracts` | `contracts` (normal), `releases` or `lines` |
