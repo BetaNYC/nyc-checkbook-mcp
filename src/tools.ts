@@ -23,7 +23,18 @@ import {
   type Criteria,
   type DataDomain,
 } from "./checkbook.js";
-import { registerBetanycTools } from "./betanyc.js";
+import { registerBetanycTools, SPENDING_COPY_SOURCE } from "./betanyc.js";
+import {
+  aboutCopy,
+  BadFilterError,
+  LOCAL_PAGE_MAX,
+  LocalStoreError,
+  localSpendingFromEnv,
+  NotInCopyError,
+  SUM_GROUPS,
+  type LocalSpending,
+  type SumGroup,
+} from "./local-spending.js";
 import { errorSummary, officialKind, parseDataSources, provenance, readOnlyAnnotations, toolError } from "./betanyc-tools.js";
 import { readFileSync } from "node:fs";
 
@@ -50,7 +61,12 @@ const API_CHANGES =
   "converted from XML to JSON; asks for fewer fields than the API offers; spaces trimmed from the ends of values; rows not dropped or reordered";
 const SMART_SEARCH_CHANGES =
   "fields picked out of the web page's text; results with no readable fields left out; only the first line of a value kept; a field name seen twice keeps its last value; total_results is this server's own count when the page shows no total";
+const SPENDING_COPY_CHANGES =
+  "joined two Checkbook NYC downloads into one file; added agency codes; left some fields out; sorted the records; no amounts changed";
+const SPENDING_SUM_CHANGES =
+  "added up the checks in a file joined from two Checkbook NYC downloads; left out sub-vendor records, which repeat money already in the prime vendor's checks";
 const CHANGES_BY_SOURCE: Record<string, string> = {
+  [SPENDING_COPY_SOURCE]: SPENDING_COPY_CHANGES,
   spending: API_CHANGES,
   contracts: API_CHANGES,
   budget: API_CHANGES,
@@ -65,27 +81,31 @@ const CHANGES_BY_SOURCE: Record<string, string> = {
  * source for it (assertEveryToolExplained in the tests keeps that from shipping). A source that
  * about_data says BetaNYC modified gets the same answer here: "BetaNYC modified this data: …
  * Official record: …" (module 1.5.2's changedByBetanyc), never a bare "Source: …". */
-export function answerProvenance(tool: string, now: Date = new Date()) {
-  const s = DATA_SOURCES?.sources.find((x) => x.valid && x.tools.includes(tool));
+export function answerProvenance(tool: string, now: Date = new Date(), copyDate?: string) {
+  // The local copy is its own source: an answer from it gives the copy's date, not "live" (#32).
+  const s = DATA_SOURCES?.sources.find(
+    (x) => x.valid && x.tools.includes(tool) && (x.id === SPENDING_COPY_SOURCE) === (copyDate !== undefined)
+  );
   if (!s?.source_name || !s.publisher?.name || !s.source_url) {
     throw new Error(`DATA-SOURCES.json has no usable source for ${tool}`);
   }
   const kind = officialKind(s.official === true, s.changes?.changed === true, s.changes?.steps ?? []);
   let changedByBetanyc: { kind: Exclude<typeof kind, "published-as-is">; detail: string } | undefined;
   if (kind !== "published-as-is") {
-    const detail = CHANGES_BY_SOURCE[s.id ?? ""];
+    const detail = tool === "sum_spending" ? SPENDING_SUM_CHANGES : CHANGES_BY_SOURCE[s.id ?? ""];
     if (!detail) throw new Error(`No one-line description of BetaNYC's changes for source ${s.id}`);
     changedByBetanyc = { kind, detail };
   }
   return provenance(
-    { sourceName: s.source_name, publisher: s.publisher.name, sourceUrl: s.source_url, kind: "live", changedByBetanyc },
+    { sourceName: s.source_name, publisher: s.publisher.name, sourceUrl: s.source_url, kind: copyDate ? "snapshot" : "live", asOf: copyDate, changedByBetanyc },
     now
   );
 }
 
-/** A data answer: the JSON (with its `source` object), then the source line and the disclaimer. */
-function textResult(tool: string, json: Record<string, unknown>): CallToolResult {
-  const p = answerProvenance(tool);
+/** A data answer: the JSON (with its `source` object), then the source line and the disclaimer.
+ * `copyDate` is the local copy's date, for an answer that came from it. */
+function textResult(tool: string, json: Record<string, unknown>, copyDate?: string): CallToolResult {
+  const p = answerProvenance(tool, new Date(), copyDate);
   return {
     content: [
       { type: "text", text: `${JSON.stringify({ ...json, source: p.provenance }, null, 2)}\n\n${p.text}${DISCLAIMER}` },
@@ -94,7 +114,7 @@ function textResult(tool: string, json: Record<string, unknown>): CallToolResult
 }
 
 /** One plain sentence on which records an answer holds and how to get the rest (#54). */
-export function showing(total: number, page: number, pageSize: number, returned: number): string {
+export function showing(total: number, page: number, pageSize: number, returned: number, max = MAX_RECORDS_PER_CALL): string {
   const n = (x: number) => x.toLocaleString("en-US");
   if (total === 0) return "No records match.";
   const from = (page - 1) * pageSize + 1;
@@ -105,7 +125,7 @@ export function showing(total: number, page: number, pageSize: number, returned:
   const to = from + returned - 1;
   const rest = total - to;
   return rest > 0
-    ? `Showing records ${n(from)} to ${n(to)} of ${n(total)}. For the next ${n(Math.min(pageSize, rest))}, call again with page=${n(page + 1)} (page_size up to 20,000).`
+    ? `Showing records ${n(from)} to ${n(to)} of ${n(total)}. For the next ${n(Math.min(pageSize, rest))}, call again with page=${n(page + 1)} (page_size up to ${n(max)}).`
     : `Showing records ${n(from)} to ${n(to)} of ${n(total)}, the last of them.`;
 }
 
@@ -137,6 +157,20 @@ function whatToTry(err: CheckbookApiError): string {
   }
 }
 
+/** What to say when the local copy did not answer. "unavailable" is said only by sum_spending:
+ * the other tools ask the live API instead. */
+const LOCAL_PROBLEMS: Record<LocalStoreError["problem"], string> = {
+  busy: "This server is busy: too many spending questions at once. Nothing is wrong with your question. Try again in a minute.",
+  "too-big":
+    "That question is too big for this server's memory limit. Make it smaller: add fiscal_year, agency_code or payee_name, use a shorter date range, or group by something with fewer values.",
+  "too-slow":
+    "That question took too long, so it was stopped. Make it smaller: add fiscal_year, agency_code or payee_name, or use a shorter date range.",
+  canceled: "The question was canceled.",
+  unavailable:
+    "BetaNYC's copy of the spending data is not available on this server right now, and Checkbook NYC's API cannot add up checks. " +
+    "Try again in a few minutes, or use search_spending to list the checks.",
+};
+
 /** Every failure, as an isError result: what went wrong, what to try, and the API's own
  * words cut to 500 characters (toolError from the shared module, #57). No stack traces, no
  * file paths: an error this server did not write itself gives only its first plain line
@@ -146,10 +180,11 @@ export function failure(err: unknown): CallToolResult {
     const msg = [err.message, whatToTry(err)].filter(Boolean).join(" ");
     return toolError(msg, { upstreamBody: err.upstream }) as CallToolResult;
   }
+  if (err instanceof LocalStoreError) return toolError(LOCAL_PROBLEMS[err.problem]) as CallToolResult;
   // Our own guidance (a refused input) is already a sentence that says what to do. Anything
   // else is a bug in this server.
   return toolError(
-    err instanceof GuidanceError
+    err instanceof GuidanceError || err instanceof BadFilterError
       ? err.message
       : `The tool failed: ${errorSummary(err).replace(/\.$/, "")}. Try again; if it keeps failing, report it at ${ISSUES_URL}`
   ) as CallToolResult;
@@ -244,6 +279,137 @@ export async function runSearch(
   });
 }
 
+// ─── Spending: BetaNYC's local copy, or the live API (#32) ───────────────────
+
+/** An issue-date or amount filter, for the spending tools. */
+function spendingCriteria(input: SpendingFilters): Criteria[] {
+  const criteria = valueCriteria(input as Record<string, unknown>, {
+    fiscal_year: "fiscal_year",
+    agency_code: "agency_code",
+    payee_name: "payee_name",
+    contract_id: "contract_id",
+    expense_category: "expense_category",
+    spending_category: "spending_category",
+    mwbe_category: "mwbe_category",
+  });
+  for (const range of [
+    rangeCriterion("issue_date", input.issue_date_from, input.issue_date_to, "1990-01-01", "2099-12-31"),
+    rangeCriterion("check_amount", input.amount_min, input.amount_max, "0", "99999999999"),
+  ]) {
+    if (range) criteria.push(range);
+  }
+  return criteria;
+}
+
+const ASK_LIVE = "For Checkbook NYC's live API instead, call again with live=true.";
+const SUB_VENDOR_NOTE =
+  'Records with sub_vendor "Yes" repeat money already in the prime vendor\'s checks: do not add them to the others.';
+
+/**
+ * One page of checks. With a local copy, from it, unless the caller asked for live. When the copy
+ * cannot answer (no usable file, or a code it does not have), from the live API, and the answer
+ * says so. A busy server or a question that is too big is an error, not a call to the API: sending
+ * those on would only move the load to Checkbook NYC.
+ */
+async function spendingPage(
+  local: LocalSpending | undefined,
+  tool: string,
+  criteria: Criteria[],
+  input: { page: number; page_size: number; live?: boolean },
+  signal: AbortSignal | undefined,
+  extra?: Record<string, unknown>
+): Promise<CallToolResult> {
+  const { page, page_size } = input;
+  const live = (note?: Record<string, unknown>) =>
+    runSearch(tool, "Spending", DEFAULT_COLUMNS["Spending"], criteria, page, page_size, { ...extra, ...note });
+  if (!local || input.live) return live();
+  let found;
+  try {
+    // Refused, not cut down without saying so: a caller counting pages by its own page_size would skip rows.
+    if (page_size > LOCAL_PAGE_MAX) {
+      await local.store.table("spending"); // no usable copy: the live API takes this page size
+      throw new GuidanceError(
+        `page_size can be at most ${LOCAL_PAGE_MAX.toLocaleString("en-US")} from BetaNYC's copy. Use page_size=${LOCAL_PAGE_MAX} and page through, use sum_spending for totals, or send live=true for Checkbook NYC's live API (up to 20,000).`
+      );
+    }
+    found = await local.search(criteria, page, page_size, signal);
+  } catch (err) {
+    if (err instanceof NotInCopyError) return live({ answered_by: `Checkbook NYC's live API: ${err.message}.` });
+    if (err instanceof LocalStoreError && err.problem === "unavailable") {
+      return live({ answered_by: "Checkbook NYC's live API: BetaNYC's copy of the spending data is not available on this server right now." });
+    }
+    throw err;
+  }
+  const { table, total, records } = found;
+  return textResult(
+    tool,
+    {
+      ...extra,
+      answered_by: aboutCopy(table, ASK_LIVE),
+      total_records: total,
+      page,
+      page_size,
+      has_more: total > page * page_size,
+      showing: showing(total, page, page_size, records.length, LOCAL_PAGE_MAX),
+      order: "newest first, then largest first",
+      ...(records.some((r) => r.sub_vendor === "Yes") ? { sub_vendor_note: SUB_VENDOR_NOTE } : {}),
+      records,
+    },
+    table.dataDate
+  );
+}
+
+/** Most groups one sum_spending answer lists. */
+const SUM_LIMIT_MAX = 500;
+
+async function spendingSum(
+  local: LocalSpending,
+  criteria: Criteria[],
+  groupBy: SumGroup | undefined,
+  limit: number,
+  signal: AbortSignal | undefined
+): Promise<CallToolResult> {
+  let sum;
+  try {
+    sum = await local.sum(criteria, groupBy, limit, signal);
+  } catch (err) {
+    if (err instanceof NotInCopyError) {
+      throw new GuidanceError(`${err.message}, and Checkbook NYC's API cannot add up checks. ${/agency code/.test(err.message) ? 'Leave agency_code out and use group_by="agency": the agency is listed there by name.' : "Leave that filter out, or use search_spending to list the checks."}`);
+    }
+    throw err;
+  }
+  const { table, groups } = sum;
+  const n = (x: number) => x.toLocaleString("en-US");
+  const hidden = groups ? groups.total - groups.rows.length : 0;
+  return textResult(
+    "sum_spending",
+    {
+      answered_by: aboutCopy(table, "Checkbook NYC's live API cannot add up checks; to see newer ones, use search_spending with live=true."),
+      total_amount: sum.total,
+      checks: sum.checks,
+      sub_vendor_records_left_out: {
+        checks: sum.subVendor.checks,
+        amount: sum.subVendor.amount,
+        why: "Their money is already in the checks to the prime vendor. Those checks can be outside this filter.",
+      },
+      coverage:
+        `Checks from about January 2010 to ${table.dataDate}. Fiscal year 2010 is only its second half, and the newest fiscal year is not over. ` +
+        "A few records carry mistyped years, such as 2003 or 2110.",
+      ...(groups && groupBy
+        ? {
+            group_by: groupBy,
+            showing:
+              hidden > 0
+                ? `Showing ${n(groups.rows.length)} of ${n(groups.total)} groups, ${SUM_GROUPS[groupBy].byTime ? "earliest" : "largest"} first. The other ${n(hidden)} add up to ${groups.restAmount}. For more, raise limit (up to ${SUM_LIMIT_MAX}) or add a filter.`
+                : `Showing all ${n(groups.total)} groups.`,
+            groups: groups.rows.map((g) => ({ [groupBy]: g.group, amount: g.amount, checks: g.checks })),
+          }
+        : {}),
+    },
+    table.dataDate
+  );
+}
+
 // ─── Shared schema fragments ─────────────────────────────────────────────────
 
 // Bounded, not clamped. #19 established that this server rejects bad input rather
@@ -285,6 +451,40 @@ const agencyCodeSchema = z.string().optional().describe(AGENCY_CODE);
  * which read as "no spending" (test bench, 2026-12-23). "ts" (Total) is left out: the API docs
  * say to omit the criterion for total spending. */
 export const SPENDING_CATEGORY_CODES = ["cc", "c", "p", "o", "ta"] as const;
+
+const liveSchema = z.boolean().optional().describe("true: ask Checkbook NYC's live API, not BetaNYC's copy");
+/** Said on search_spending when the server has a local copy. */
+const COPY_TIP = `Answers come from BetaNYC's copy (page_size up to ${LOCAL_PAGE_MAX}) unless live=true.`;
+
+/** The filters search_spending and sum_spending share. */
+const spendingFilters = {
+  fiscal_year: fiscalYearSchema,
+  agency_code: agencyCodeSchema,
+  payee_name: z
+    .string()
+    .optional()
+    .describe("Payee (vendor) name. The way to find a vendor's contracts: read contract_id from the checks."),
+  contract_id: z.string().optional().describe("Filter spending by contract ID"),
+  issue_date_from: z
+    .string()
+    .optional()
+    .describe("Check issue date range start (YYYY-MM-DD)"),
+  issue_date_to: z
+    .string()
+    .optional()
+    .describe("Check issue date range end (YYYY-MM-DD)"),
+  amount_min: z.number().optional().describe("Minimum check amount"),
+  amount_max: z.number().optional().describe("Maximum check amount"),
+  expense_category: z.string().optional().describe("Expense category code"),
+  spending_category: z
+    .enum(SPENDING_CATEGORY_CODES)
+    .optional()
+    .describe(
+      "cc Capital Contracts, c Contracts, p Payroll, o Others, ta Trust & Agency; omit for all"
+    ),
+  mwbe_category: z.string().optional().describe("M/WBE category code"),
+};
+type SpendingFilters = { [K in keyof typeof spendingFilters]?: z.infer<(typeof spendingFilters)[K]> };
 
 // ─── Contracts criteria (exported for tests) ─────────────────────────────────
 
@@ -767,15 +967,23 @@ export function nychaContractsCriteria(input: NychaContractsInput): Criteria[] {
  * about_data is told whether smart_search is on, so it does not describe an off tool's
  * source as "fetched when you ask".
  */
-export function registerTools(server: McpServer): void {
-  registerCheckbookTools(server);
-  registerBetanycTools(server, { smartSearch: smartSearchEnabled() });
+export function registerTools(server: McpServer, local: LocalSpending | undefined = localSpendingFromEnv()): void {
+  registerCheckbookTools(server, local);
+  registerBetanycTools(server, {
+    smartSearch: smartSearchEnabled(),
+    ...(local ? { spendingCopyDate: () => local.store.peek("spending")?.dataDate ?? null } : {}),
+  });
+  // Check the file now, so the first question does not wait for it. Problems go to stderr, and
+  // the questions then go to the live API.
+  local?.store.table("spending").catch(() => undefined);
 }
 
 // Every Checkbook tool only reads, and calls the live Checkbook NYC API, so each one is
 // readOnlyHint: true, openWorldHint: true (#50). smart_search too: when it is turned on, it
 // calls the checkbooknyc.com website. test/annotations.test.mjs fails on a tool without them.
-function registerCheckbookTools(server: McpServer): void {
+function registerCheckbookTools(server: McpServer, local: LocalSpending | undefined): void {
+  // `live` is a parameter only where there is a copy to choose against; elsewhere every answer is live.
+  const liveShape = (local ? { live: liveSchema } : {}) as { live: typeof liveSchema };
   server.registerTool(
     "smart_search",
     {
@@ -1037,58 +1245,21 @@ function registerCheckbookTools(server: McpServer): void {
       annotations: readOnlyAnnotations(true, "Search spending"),
       description:
         "Search NYC spending (check) records. Filter by agency, payee, contract, date range, amount, or expense category. " +
-        "Either fiscal_year or issue_date_from is required.",
+        "Either fiscal_year or issue_date_from is required." +
+        (local ? ` ${COPY_TIP} For totals, use sum_spending.` : ""),
       inputSchema: strictSchema({
-        fiscal_year: fiscalYearSchema,
-        agency_code: agencyCodeSchema,
-        payee_name: z
-          .string()
-          .optional()
-          .describe("Payee (vendor) name. The way to find a vendor's contracts: read contract_id from the checks."),
-        contract_id: z.string().optional().describe("Filter spending by contract ID"),
-        issue_date_from: z
-          .string()
-          .optional()
-          .describe("Check issue date range start (YYYY-MM-DD)"),
-        issue_date_to: z
-          .string()
-          .optional()
-          .describe("Check issue date range end (YYYY-MM-DD)"),
-        amount_min: z.number().optional().describe("Minimum check amount"),
-        amount_max: z.number().optional().describe("Maximum check amount"),
-        expense_category: z.string().optional().describe("Expense category code"),
-        spending_category: z
-          .enum(SPENDING_CATEGORY_CODES)
-          .optional()
-          .describe(
-            "cc Capital Contracts, c Contracts, p Payroll, o Others, ta Trust & Agency; omit for all"
-          ),
-        mwbe_category: z.string().optional().describe("M/WBE category code"),
+        ...spendingFilters,
         page: pageSchema,
         page_size: pageSizeSchema,
+        ...liveShape,
       }),
     },
-    async (input) =>
+    async (input, { signal }) =>
       guard(() => {
         if (!input.fiscal_year && !input.issue_date_from) {
           throw new GuidanceError("Either fiscal_year or issue_date_from is required. Give one, for example fiscal_year=\"2026\".");
         }
-        const criteria = valueCriteria(input, {
-          fiscal_year: "fiscal_year",
-          agency_code: "agency_code",
-          payee_name: "payee_name",
-          contract_id: "contract_id",
-          expense_category: "expense_category",
-          spending_category: "spending_category",
-          mwbe_category: "mwbe_category",
-        });
-        for (const range of [
-          rangeCriterion("issue_date", input.issue_date_from, input.issue_date_to, "1990-01-01", "2099-12-31"),
-          rangeCriterion("check_amount", input.amount_min, input.amount_max, "0", "99999999999"),
-        ]) {
-          if (range) criteria.push(range);
-        }
-        return runSearch("search_spending", "Spending", DEFAULT_COLUMNS["Spending"], criteria, input.page, input.page_size);
+        return spendingPage(local, "search_spending", spendingCriteria(input), input, signal);
       })
   );
 
@@ -1238,24 +1409,45 @@ function registerCheckbookTools(server: McpServer): void {
         fiscal_year: z.string().describe("Fiscal year, e.g. '2024'"),
         page: pageSchema,
         page_size: pageSizeSchema,
+        ...liveShape,
       }),
     },
-    async ({ agency_code, fiscal_year, page, page_size }) =>
-      guard(() =>
-        runSearch(
+    async (input, { signal }) =>
+      guard(() => {
+        const { agency_code, fiscal_year } = input;
+        return spendingPage(
+          local,
           "get_agency_spending",
-          "Spending",
-          DEFAULT_COLUMNS["Spending"],
           [
             { name: "agency_code", type: "value", value: agency_code },
             { name: "fiscal_year", type: "value", value: fiscal_year },
           ],
-          page,
-          page_size,
+          input,
+          signal,
           { agency_code, fiscal_year }
-        )
-      )
+        );
+      })
   );
+
+  // Only with a local copy: the live API lists checks but cannot add them up.
+  if (local) {
+    server.registerTool(
+      "sum_spending",
+      {
+        annotations: readOnlyAnnotations(false, "Add up spending"),
+        description:
+          "Add up NYC checks: the total and the number of checks for any mix of filters, and, with group_by, " +
+          "the totals by year, month, agency, payee, contract or category. Sub-vendor records are left out, so no money is counted twice. " +
+          "Use this for any 'how much' or 'who got the most' question. From BetaNYC's copy of Checkbook NYC; each answer gives its date.",
+        inputSchema: strictSchema({
+          ...spendingFilters,
+          group_by: z.enum(Object.keys(SUM_GROUPS) as [SumGroup, ...SumGroup[]]).optional().describe("Break the total down by this"),
+          limit: z.number().int().min(1).max(SUM_LIMIT_MAX).optional().default(25).describe(`Groups to list (default: 25, max: ${SUM_LIMIT_MAX})`),
+        }),
+      },
+      async (input, { signal }) => guard(() => spendingSum(local, spendingCriteria(input), input.group_by, input.limit, signal))
+    );
+  }
 
   server.registerTool(
     "search_nycedc_contracts",

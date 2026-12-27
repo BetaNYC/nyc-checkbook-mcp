@@ -10,10 +10,10 @@ To report a bug in this server or ask for a new feature, [open an issue on GitHu
 ## Unreleased: The server can show short notes from BetaNYC
 
 - **Tags:** MCP
-- **What changed:** This tool can show short notes from BetaNYC. Urgent notes tell you when a data source is down, when maintenance is planned, or when there is a newer version. We recommend keeping these on. Without them, you may not know an answer is out of date. News notes are limited. They share BetaNYC events and calls to take part, like NYC Open Data Week. To turn off news, set BETANYC_NOTICES to "urgent". To turn off everything, set it to "off". The tool only downloads our list of notes. It never sends us your question.
-- **Who it affects:** Anyone who runs this server on their own computer.
+- **What changed:** This tool can show short notes from BetaNYC. Urgent notes tell you when a data source is down, when maintenance is planned, or when there is a newer version. We recommend keeping these on. Without them, you may not know an answer is out of date. News notes are limited. They share BetaNYC events and calls to take part, like NYC Open Data Week. To turn off news, set BETANYC_NOTICES to "urgent". To turn off everything, set it to "off". The tool only downloads our list of notes. It never sends us your question. Also new: a server can answer spending questions from BetaNYC's copy of Checkbook NYC's checks, from 2010 on. Answers are faster, and a new tool adds up checks by year, agency, payee or category. Each answer gives the day the copy was made, says that BetaNYC changed the data, and links to the official record. You can still ask for the live data. Sums leave out payments to sub-vendors, because that money is already in the checks to the main vendor, and they show how much was left out. Contracts, budget, revenue and payroll still come from Checkbook NYC when you ask.
+- **Who it affects:** The notes: anyone who runs this server on their own computer. The spending copy: people who use a server that has been set up with it. Other servers answer spending questions as before.
 - **MCP version:** [nyc-checkbook-mcp 1.10.0](CHANGELOG.md)
-- **More detail:** [How the notes work](README.md#notes-from-betanyc) · [The issue](https://github.com/BetaNYC/nyc-checkbook-mcp/issues/73)
+- **More detail:** [How the notes work](README.md#notes-from-betanyc) · [The issue](https://github.com/BetaNYC/nyc-checkbook-mcp/issues/73) · [How the spending copy works](README.md#betanycs-copy-of-the-spending-data) · [Its issue](https://github.com/BetaNYC/nyc-checkbook-mcp/issues/32)
 
 ## 2026-12-23: The spending search listed the wrong category codes
 

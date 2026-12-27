@@ -1,0 +1,484 @@
+{
+ "about": "Checkbook NYC's 3-digit agency codes for the agency names in its spending download, which has names only. A code is listed only when the file's own contract and purchase order numbers show it (the 3 digits after CT1, DO1, PON1, POD and so on), or NYC's Expense Budget on NYC Open Data (mwzb-yiwb) does (850, 856), or, for the 59 community boards, the numbering by borough that every board's own contracts agree with. Names under 'unresolved' get no code, so a question about those codes goes to the live API. A name in neither list stops the build.",
+ "codes": {
+  "002": [
+   "Mayoralty"
+  ],
+  "003": [
+   "Board of Elections"
+  ],
+  "004": [
+   "Campaign Finance Board"
+  ],
+  "008": [
+   "Office of the Actuary"
+  ],
+  "010": [
+   "Borough President - Manhattan"
+  ],
+  "011": [
+   "Borough President - Bronx"
+  ],
+  "012": [
+   "Borough President - Brooklyn"
+  ],
+  "013": [
+   "Borough President - Queens"
+  ],
+  "014": [
+   "Borough President - Staten Island"
+  ],
+  "015": [
+   "Office of the Comptroller"
+  ],
+  "017": [
+   "Department of Emergency Management"
+  ],
+  "021": [
+   "Office of Administrative Tax Appeals"
+  ],
+  "025": [
+   "Law Department"
+  ],
+  "030": [
+   "Department of City Planning"
+  ],
+  "038": [
+   "Brooklyn Public Library"
+  ],
+  "039": [
+   "Queens Borough Public Library"
+  ],
+  "040": [
+   "Department of Education"
+  ],
+  "042": [
+   "City University of New York"
+  ],
+  "043": [
+   "City University Construction Fund"
+  ],
+  "044": [
+   "SCHOOL CONSTRUCTION AUTHORITY"
+  ],
+  "054": [
+   "Civilian Complaint Review Board"
+  ],
+  "056": [
+   "Police Department"
+  ],
+  "057": [
+   "Fire Department"
+  ],
+  "063": [
+   "DEPARTMENT OF VETERANS' SERVICES",
+   "Department of Veterans' Services"
+  ],
+  "068": [
+   "Administration for Children's Services"
+  ],
+  "069": [
+   "Department of Social Services"
+  ],
+  "071": [
+   "Department of Homeless Services"
+  ],
+  "072": [
+   "Department of Correction"
+  ],
+  "073": [
+   "Board of Correction"
+  ],
+  "101": [
+   "Public Advocate"
+  ],
+  "102": [
+   "City Council"
+  ],
+  "103": [
+   "City Clerk"
+  ],
+  "125": [
+   "Department for the Aging"
+  ],
+  "126": [
+   "Department of Cultural Affairs"
+  ],
+  "127": [
+   "Financial Information Services Agency"
+  ],
+  "130": [
+   "Department of Juvenile Justice"
+  ],
+  "131": [
+   "Office of Payroll Administration"
+  ],
+  "132": [
+   "Independent Budget Office"
+  ],
+  "133": [
+   "Equal Employment Practices Commission"
+  ],
+  "134": [
+   "Civil Service Commission"
+  ],
+  "136": [
+   "Landmarks Preservation Commission"
+  ],
+  "156": [
+   "NYC Taxi and Limousine Commission"
+  ],
+  "213": [
+   "OFFICE OF RACIAL EQUITY"
+  ],
+  "215": [
+   "COMMISSION ON RACIAL EQUITY"
+  ],
+  "226": [
+   "Commission on Human Rights"
+  ],
+  "260": [
+   "Department of Youth and Community Development"
+  ],
+  "312": [
+   "Conflicts of Interest Board"
+  ],
+  "313": [
+   "Office of Collective Bargaining"
+  ],
+  "341": [
+   "Manhattan Community Board # 1",
+   "Manhattan Community Board #1"
+  ],
+  "342": [
+   "Manhattan Community Board # 2",
+   "Manhattan Community Board #2"
+  ],
+  "343": [
+   "Manhattan Community Board # 3",
+   "Manhattan Community Board #3"
+  ],
+  "344": [
+   "Manhattan Community Board # 4",
+   "Manhattan Community Board #4"
+  ],
+  "345": [
+   "Manhattan Community Board # 5",
+   "Manhattan Community Board #5"
+  ],
+  "346": [
+   "Manhattan Community Board # 6",
+   "Manhattan Community Board #6"
+  ],
+  "347": [
+   "Manhattan Community Board # 7",
+   "Manhattan Community Board #7"
+  ],
+  "348": [
+   "Manhattan Community Board # 8",
+   "Manhattan Community Board #8"
+  ],
+  "349": [
+   "Manhattan Community Board # 9",
+   "Manhattan Community Board #9"
+  ],
+  "350": [
+   "Manhattan Community Board # 10",
+   "Manhattan Community Board #10"
+  ],
+  "351": [
+   "Manhattan Community Board # 11",
+   "Manhattan Community Board #11"
+  ],
+  "352": [
+   "Manhattan Community Board # 12",
+   "Manhattan Community Board #12"
+  ],
+  "381": [
+   "Bronx Community Board # 1",
+   "Bronx Community Board #1"
+  ],
+  "382": [
+   "Bronx Community Board # 2",
+   "Bronx Community Board #2"
+  ],
+  "383": [
+   "Bronx Community Board # 3",
+   "Bronx Community Board #3"
+  ],
+  "384": [
+   "Bronx Community Board # 4",
+   "Bronx Community Board #4"
+  ],
+  "385": [
+   "Bronx Community Board # 5",
+   "Bronx Community Board #5"
+  ],
+  "386": [
+   "Bronx Community Board # 6",
+   "Bronx Community Board #6"
+  ],
+  "387": [
+   "Bronx Community Board # 7",
+   "Bronx Community Board #7"
+  ],
+  "388": [
+   "Bronx Community Board # 8",
+   "Bronx Community Board #8"
+  ],
+  "389": [
+   "Bronx Community Board # 9",
+   "Bronx Community Board #9"
+  ],
+  "390": [
+   "Bronx Community Board # 10",
+   "Bronx Community Board #10"
+  ],
+  "391": [
+   "Bronx Community Board # 11",
+   "Bronx Community Board #11"
+  ],
+  "392": [
+   "Bronx Community Board # 12",
+   "Bronx Community Board #12"
+  ],
+  "431": [
+   "Queens Community Board # 1",
+   "Queens Community Board #1"
+  ],
+  "432": [
+   "Queens Community Board # 2",
+   "Queens Community Board #2"
+  ],
+  "433": [
+   "Queens Community Board # 3",
+   "Queens Community Board #3"
+  ],
+  "434": [
+   "Queens Community Board # 4",
+   "Queens Community Board #4"
+  ],
+  "435": [
+   "Queens Community Board # 5",
+   "Queens Community Board #5"
+  ],
+  "436": [
+   "Queens Community Board # 6",
+   "Queens Community Board #6"
+  ],
+  "437": [
+   "Queens Community Board # 7",
+   "Queens Community Board #7"
+  ],
+  "438": [
+   "Queens Community Board # 8",
+   "Queens Community Board #8"
+  ],
+  "439": [
+   "Queens Community Board # 9",
+   "Queens Community Board #9"
+  ],
+  "440": [
+   "Queens Community Board # 10",
+   "Queens Community Board #10"
+  ],
+  "441": [
+   "Queens Community Board # 11",
+   "Queens Community Board #11"
+  ],
+  "442": [
+   "Queens Community Board # 12",
+   "Queens Community Board #12"
+  ],
+  "443": [
+   "Queens Community Board # 13",
+   "Queens Community Board #13"
+  ],
+  "444": [
+   "Queens Community Board # 14",
+   "Queens Community Board #14"
+  ],
+  "471": [
+   "Brooklyn Community Board # 1",
+   "Brooklyn Community Board #1"
+  ],
+  "472": [
+   "Brooklyn Community Board # 2",
+   "Brooklyn Community Board #2"
+  ],
+  "473": [
+   "Brooklyn Community Board # 3",
+   "Brooklyn Community Board #3"
+  ],
+  "474": [
+   "Brooklyn Community Board # 4",
+   "Brooklyn Community Board #4"
+  ],
+  "475": [
+   "Brooklyn Community Board # 5",
+   "Brooklyn Community Board #5"
+  ],
+  "476": [
+   "Brooklyn Community Board # 6",
+   "Brooklyn Community Board #6"
+  ],
+  "477": [
+   "Brooklyn Community Board # 7",
+   "Brooklyn Community Board #7"
+  ],
+  "478": [
+   "Brooklyn Community Board # 8",
+   "Brooklyn Community Board #8"
+  ],
+  "479": [
+   "Brooklyn Community Board # 9",
+   "Brooklyn Community Board #9"
+  ],
+  "480": [
+   "Brooklyn Community Board # 10",
+   "Brooklyn Community Board #10"
+  ],
+  "481": [
+   "Brooklyn Community Board # 11",
+   "Brooklyn Community Board #11"
+  ],
+  "482": [
+   "Brooklyn Community Board # 12",
+   "Brooklyn Community Board #12"
+  ],
+  "483": [
+   "Brooklyn Community Board # 13",
+   "Brooklyn Community Board #13"
+  ],
+  "484": [
+   "Brooklyn Community Board # 14",
+   "Brooklyn Community Board #14"
+  ],
+  "485": [
+   "Brooklyn Community Board # 15",
+   "Brooklyn Community Board #15"
+  ],
+  "486": [
+   "Brooklyn Community Board # 16",
+   "Brooklyn Community Board #16"
+  ],
+  "487": [
+   "Brooklyn Community Board # 17",
+   "Brooklyn Community Board #17"
+  ],
+  "488": [
+   "Brooklyn Community Board # 18",
+   "Brooklyn Community Board #18"
+  ],
+  "491": [
+   "Staten Island Community Board # 1",
+   "Staten Island Community Board #1"
+  ],
+  "492": [
+   "Staten Island Community Board # 2",
+   "Staten Island Community Board #2"
+  ],
+  "493": [
+   "Staten Island Community Board # 3",
+   "Staten Island Community Board #3"
+  ],
+  "781": [
+   "Department of Probation"
+  ],
+  "801": [
+   "Department of Small Business Services"
+  ],
+  "806": [
+   "Housing Preservation and Development"
+  ],
+  "810": [
+   "Department of Buildings"
+  ],
+  "816": [
+   "Department of Health and Mental Hygiene"
+  ],
+  "819": [
+   "Health and Hospitals Corporation"
+  ],
+  "820": [
+   "Office of Administrative Trials & Hearings",
+   "Office of Administrative Trials and Hearings"
+  ],
+  "827": [
+   "Department of Sanitation"
+  ],
+  "829": [
+   "Business Integrity Commission"
+  ],
+  "836": [
+   "Department of Finance"
+  ],
+  "841": [
+   "Department of Transportation"
+  ],
+  "846": [
+   "Department of Parks and Recreation"
+  ],
+  "850": [
+   "Department of Design and Construction"
+  ],
+  "856": [
+   "Department of Citywide Administrative Services"
+  ],
+  "858": [
+   "Department of Information Technology and Telecommunications"
+  ],
+  "860": [
+   "Department of Records and Information Services"
+  ],
+  "866": [
+   "DEPT OF CONSUMER & WORKER PROTECTION",
+   "Department of Consumer & Worker Protection",
+   "Department of Consumer Affairs",
+   "Dept of Consumer & Worker Protection"
+  ],
+  "941": [
+   "Public Administrator-New York County"
+  ],
+  "942": [
+   "Public Administrator-Bronx County"
+  ],
+  "943": [
+   "Public Administrator-Kings County"
+  ],
+  "998": [
+   "TRANSIT AUTHORITY - CAPITAL",
+   "Transit Authority"
+  ]
+ },
+ "unresolved": {
+  "<Unknown Agency>": "no agency given",
+  "CRIMINAL JUSTICE COORDINATOR": "may share 128",
+  "DCASDIVISION OF MUNICIPAL SUPPLY SERVICE": "may be 856 or 857",
+  "DISTRICTING COMMISSION": "025 is the Law Department",
+  "Debt Service": "contracts are numbered under the Comptroller, 015",
+  "Department of Environmental Protection": "826, but WATER SUPPLY may belong to it",
+  "Department of Investigation": "no contract numbers to go by",
+  "District Attorney - Bronx County": "no contract numbers to go by",
+  "District Attorney - New York County": "no contract numbers to go by",
+  "District Attorney - Queens County": "no contract numbers to go by",
+  "District Attorney -Kings County": "no contract numbers to go by",
+  "District Attorney -Richmond County": "no contract numbers to go by",
+  "Districting Commission": "too few contracts",
+  "HEALTH PAYMENTS": "contract numbers name other agencies",
+  "MAYOR'S OFFICE OF EQUITY": "no contract numbers to go by",
+  "Miscellaneous": "contract numbers name other agencies",
+  "New York Public Library": "035 or 037",
+  "New York Research Libraries": "035 or 037",
+  "OFFICE OF COMMUNITY SAFETY": "no contract numbers to go by",
+  "OFFICE OF CRIMINAL JUSTICE": "128, but 42 rows of a second name may belong to it",
+  "Office of Prosecution - Special Narcotics": "no contract numbers to go by",
+  "Pension Contributions": "contract numbers name other agencies",
+  "Public Administrator-Queens County": "no contract numbers to go by",
+  "Public Administrator-Richmond County": "no contract numbers to go by",
+  "SCA AGENCY FOR BOE DECREASES": "no contract numbers to go by",
+  "SUPREME COURT - 1ST JUD DIST": "no contract numbers to go by",
+  "SUPREME COURT - APPELLATE DIV": "no contract numbers to go by",
+  "WATER SUPPLY": "may be 826"
+ }
+}

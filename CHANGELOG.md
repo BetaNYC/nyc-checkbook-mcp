@@ -17,6 +17,16 @@ Moves to BetaNYC's shared module 1.6.0.
   on the first answer after the list has been read, and in `about_betanyc`. `BETANYC_NOTICES` is `all` (the
   default), `urgent` or `off`; `off` makes no request. The list is read in the background, at
   most once an hour. `structuredContent` and the data text are unchanged.
+- Spending answers from a local copy of the data (#32), off unless `CHECKBOOK_LOCAL_DATA_DIR` is
+  set. With it, `search_spending` and `get_agency_spending` answer from the copy, with its date, and
+  take `live=true` for the live API; `sum_spending` adds up checks, sub-vendor records left out. A
+  missing or damaged file, or a code the copy lacks, sends the search to the live API, and the
+  answer says so. A new file is checked and taken without a restart. Without the setting, the
+  tools, their parameters and the requests are as before.
+- `src/local-store.ts`, which opens a table by name and knows nothing about spending, so other
+  tables can follow. DuckDB (`@duckdb/node-api`) is an optional peer dependency, not installed
+  by default.
+- `scripts/local-data/build-spending.mjs` builds and checks the file from Checkbook NYC's download.
 
 ## [1.9.0] - 2026-12-23
 

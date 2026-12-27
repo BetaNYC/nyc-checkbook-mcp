@@ -26,6 +26,7 @@ Vibe coded with [Claude](https://claude.ai) by [BetaNYC](https://beta.nyc).
 * [Installation](#installation)
 * [Claude Desktop configuration](#claude-desktop-configuration)
 * [Notes from BetaNYC](#notes-from-betanyc)
+* [BetaNYC's copy of the spending data](#betanycs-copy-of-the-spending-data)
 * [API notes and limits](#api-notes-and-limits)
 * [Getting help and the upstream project](#getting-help-and-the-upstream-project)
 * [Contributing](#contributing)
@@ -53,7 +54,7 @@ Note that the API is rate-limited to **one request per second**. This server enf
 
 ## What it does
 
-Exposes 13 tools over MCP. One of them, `smart_search`, is off unless the server is started with the environment variable `CHECKBOOK_ENABLE_SMART_SEARCH` set to `1` or `true`. While it is off, it sends nothing and answers that it is disabled, pointing to the structured tools.
+Exposes 13 tools over MCP. One of them, `smart_search`, is off unless the server is started with the environment variable `CHECKBOOK_ENABLE_SMART_SEARCH` set to `1` or `true`. While it is off, it sends nothing and answers that it is disabled, pointing to the structured tools. A server set up with [BetaNYC's copy of the spending data](#betanycs-copy-of-the-spending-data) has one more, `sum_spending`.
 
 | Tool | Description |
 |---|---|
@@ -431,6 +432,49 @@ The list is public: [BetaNYC/mcp-notices](https://github.com/BetaNYC/mcp-notices
 
 ---
 
+## BetaNYC's copy of the spending data
+
+A server can answer spending questions from a file instead of the live API. This is **off** unless `CHECKBOOK_LOCAL_DATA_DIR` is set, and nothing in this package downloads the file. Contracts, budget, revenue and payroll always come from the live API.
+
+With the file, `search_spending` and `get_agency_spending` answer from it, and one more tool is listed:
+
+| Tool | Description |
+|---|---|
+| `sum_spending` | Adds up checks: a total and a count for the same filters as `search_spending`, and with `group_by` the totals by `fiscal_year`, `issue_month`, `agency`, `payee_name`, `contract_id`, `spending_category`, `expense_category`, `mwbe_category` or `industry` (`limit` groups, 25 unless you say, at most 500) |
+
+What to know about the answers:
+
+* **Each one gives the day the data was downloaded.** After 14 days it also says the copy is old. Send `live=true` to ask Checkbook NYC's live API instead.
+* **The copy is not the official record.** BetaNYC joined two downloads into one file and added agency codes. `about_data` with the topic `spending-copy` has the details.
+* **Sums leave out sub-vendor records**, because their money is already in the checks to the prime vendor. The answer shows how much was left out. `search_spending` lists them, marked `sub_vendor: "Yes"`.
+* **Pages hold at most 1,000 records**, newest first.
+* **Some codes are not in the copy**, for example agency `826`. A search with one of those goes to the live API, and the answer says so. If the file is missing or damaged, searches do the same.
+* **When the server is busy or a question is too big, you get a plain error**, not a wrong or empty answer.
+
+### Settings
+
+| Variable | Normal | What it does |
+|---|---|---|
+| `CHECKBOOK_LOCAL_DATA_DIR` | not set | The folder with the data. The server only reads it |
+| `CHECKBOOK_LOCAL_MEMORY` | `128MB` | The query engine's memory limit. The whole process needs more: in a test with 40 questions at once it peaked about 125 to 145 MB above a server without the copy for sums and normal pages, and about 310 MB above for 1,000-record pages |
+| `CHECKBOOK_LOCAL_THREADS` | `1` | Threads for one question |
+
+The query engine, [DuckDB](https://duckdb.org/), is not installed with this package. Install it beside it: `npm install @duckdb/node-api@2.0.1-r.2`. Two questions run at a time; up to 40 wait, at most 20 seconds each. A big question can use up to 256 MB in the system's temporary folder while it runs.
+
+### Building and replacing the file
+
+From a clone of this repository, after `npm install`:
+
+```bash
+node scripts/local-data/build-spending.mjs --input spending.parquet --out DATA_DIR --data-date 2026-12-26
+```
+
+The input is Checkbook NYC's own [spending download](https://www.checkbooknyc.com/data-feeds), as CSV or Parquet. The script checks the copy's records and dollars against the input, writes `DATA_DIR/spending/spending-<date>-<hash>.parquet`, and only then points `DATA_DIR/spending/current.json` at it. A running server notices within about five minutes of use, checks the new file in full, and switches without a restart. If the check fails it keeps the file it has. Leave the older file in place for a while, for questions still running.
+
+The script stops at an agency name it does not know. Add the name to `scripts/local-data/agency-codes.json`: under its code if you can confirm it, otherwise under `unresolved`.
+
+---
+
 ## API notes and limits
 
 ### Limits
@@ -545,6 +589,7 @@ Text several tools share (agency code examples, the fiscal year, vendor names, c
 - `src/index.ts` starts the server and registers tools
 - `src/checkbook.ts` holds the API client, request pacing, XML construction, and response parsing
 - `src/tools.ts` holds tool definitions, schemas, and criteria mapping
+- `src/local-store.ts` opens BetaNYC's local copy of a table, by name, and runs questions on it within fixed limits; `src/local-spending.ts` is the spending table: its filters and sums
 - `src/betanyc.ts` adds `whats_changed`, `about_betanyc` and `about_data`, the three tools BetaNYC adds to each of its MCP servers, from `src/betanyc-tools.ts`. That file, `scripts/whats_changed.py`, `scripts/tests/catalog_validate.py` and `scripts/mcp_shared/` are copies of shared files in BetaNYC's workspace: never edit them here
 - `DATA-SOURCES.json` says where each kind of data comes from; `about_data` answers from it. `data.json` is generated from it with `python3 scripts/whats_changed.py about-data catalog DATA-SOURCES.json`: never edit it by hand
 
