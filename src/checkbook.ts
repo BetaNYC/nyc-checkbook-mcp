@@ -25,6 +25,10 @@ const xmlParser = new XMLParser({
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+// The API's own ceiling. Note the practical limit for an MCP response is the
+// caller's context window, not this number, which is why the default stays 50.
+export const MAX_RECORDS_PER_CALL = 20_000;
+
 export type DataDomain =
   | "Contracts"
   | "Contracts_OGE"
