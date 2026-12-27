@@ -25,7 +25,7 @@ const SOURCE = `${REPO}/blob/HEAD/WHATS-CHANGED.md`;
 // Dated entries only: the tool leaves out an "## Unreleased:" entry (the version waiting for its tag).
 const entryCount = (whatsChanged.match(/^## [0-9]{4}-[0-9]{2}-[0-9]{2}: /gm) ?? []).length;
 const unreleased = (whatsChanged.match(/^## Unreleased: /gm) ?? []).length;
-const CHECKBOOK_TOOLS = 10; // registered by registerCheckbookTools, smart_search included
+const CHECKBOOK_TOOLS = 10; // listed by checkbookTools, smart_search included
 
 const textOf = (r) => r.content[0].text;
 

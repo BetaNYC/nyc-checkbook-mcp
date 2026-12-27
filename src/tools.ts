@@ -591,9 +591,7 @@ const VENDOR_ALIAS_HINT =
  * zod strips unknown keys by default, so an invented parameter vanished silently
  * and the tool answered a different question with real, correctly formatted data
  * — undetectable by the calling model. `.strict()` makes it a parse error, which
- * the SDK raises before the handler runs. Passing a full ZodObject (rather than a
- * raw shape) is supported: the SDK's getZodSchemaObject returns a schema instance
- * unchanged and only wraps bare raw shapes.
+ * parseArgs raises before the tool's own code runs.
  *
  * `aliases` maps a guess we have actually observed to guidance naming the real
  * parameter, so the caller lands on the fix rather than a bare unrecognized-key error.
