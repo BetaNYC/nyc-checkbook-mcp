@@ -187,6 +187,8 @@ export const PEOPLE = [
   ["PAT ROE DBA HOMES INC", SECTION_8], ["PAT ROE FAMILY TRUST", SECTION_8], ["12 MAIN REALTY CO LLC, PAT ROE PTR", SECTION_8], ["PAT ROE REALTY", SECTION_8], ["PAT ROE LLC", SECTION_8], ["ROE, PAT INC.", SECTION_8], ["PAT J ROE REALTY LLC", SECTION_8], ["PAT ROE HOMES LLC", SECTION_8], ["PAT ROE & 12 MAIN REALTY LLC", SECTION_8], ["JP MORGAN CHASE BANK FBO PAT ROE", {}], ["PAT ROE LLC", { "Section 8": "Y" }], ["NYC AND PAT ROE", { "Expense Category": "ACCRUED CONTINGENCY LIABILITY" }], ["NEW YORK CITY MARSHAL PAT ROE", {}],
   // An initial beside a surname, and a full name after a number.
   ["P ROE PROPERTIES LLC", SECTION_8], ["P.J. ROE REALTY CORP.", SECTION_8], ["PAT R. REALTY CORP.", SECTION_8], ["12 PAT ROE PARTNERS LLC", SECTION_8], ["12 P ROE REALTY LLC", SECTION_8], ["PAT NG REALTY LLC", SECTION_8],
+  // A full name before a slash, or with a number stuck to it, and somebody who works alone.
+  ["PAT T ROE/ROE BUSINESS CONSULTING, LLC", {}], ["PAT ROE ARBITRATOR, INC", {}], ["NYS LANDLORD FUND CORP.", { "Expense Category": "FAM SELF SUFF CREDITS RESERVE", ...SECTION_8 }], ["PAT ROE2 LLC", SECTION_8], ["PAT2 ROE REALTY LLC", SECTION_8],
   // After the start of a listed organization's name: only a whole listed name is one.
   ["NYC PAT ROE LLC", SECTION_8], ["VERIZON PAT ROE", {}], ["NYC PAT ROE", {}], ["PITNEY BOWES PAT ROE INDIVIDUALLY", { "Expense Category": "ACCRUED CONTINGENCY LIABILITY" }],
 ];

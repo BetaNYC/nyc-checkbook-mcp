@@ -91,10 +91,12 @@ export const NYCHA_SPENDING: SimpleTable = {
   },
   columns: `case when name_left_out then '${NAME_LEFT_OUT}' else coalesce(payee_name, '') end as payee_name, ` + ["contract_id", "amount_spent", "check_amount", "issue_date", "document_id", "check_status", "spending_category", "expense_category", "industry", "funding_source", "responsibility_center", "program", "project", "purchase_order_type", "release_number", "fiscal_year"].map((c) => TEXT(c)).join(", "),
   order: "t.issue_date desc, t.amount_spent desc nulls last",
+  day: "t.issue_date",
   says: "newest first, then largest first",
   sums: ["amount_spent"],
   blank: "amount_spent is null",
-  adding: () => `Totals add up amount_spent. The payee "${NAME_LEFT_OUT}" is many different payees, not one; BetaNYC left those names out. "N/A" and "N/A(Privacy/Security)" are different: Checkbook NYC itself does not give those names. amount_min and amount_max look at amount_spent, the line's share, not the whole check. records counts lines, not checks. Some lines are negative and lower the total, such as TENANT RENT lines in Section 8. records_without_an_amount, where shown, counts lines whose share Checkbook NYC left blank: they add nothing to the total.`,
+  // The file has 6 voided checks in 2018 and a steady number of them only from July 2019 on.
+  adding: (table) => `${(table.facts[0] ?? []).some((r) => r.k === "fiscal_year" && Number(r.n) < 2020) ? "Checkbook NYC's file marks almost no check as voided before July 2019, so sums for earlier dates can include checks that were voided. " : ""}Totals add up amount_spent. The payee "${NAME_LEFT_OUT}" is many different payees, not one; BetaNYC left those names out. "N/A" and "N/A(Privacy/Security)" are different: Checkbook NYC itself does not give those names. amount_min and amount_max look at amount_spent, the line's share, not the whole check. records counts lines, not checks. Some lines are negative and lower the total, such as TENANT RENT lines in Section 8. records_without_an_amount, where shown, counts lines whose share Checkbook NYC left blank: they add nothing to the total.`,
 };
 
 export const OTHER_SPENDING_TABLES: readonly SimpleTable[] = [NYCEDC_SPENDING, NYCHA_SPENDING];

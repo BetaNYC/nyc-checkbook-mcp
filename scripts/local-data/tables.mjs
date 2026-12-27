@@ -105,13 +105,13 @@ const bySub = (sub, prime) => `case when "Vendor Record Type" = 'Sub Vendor' the
  */
 const ORGANIZATION_ENDING =
   "\\b(INC|INCORPORATED|LLC|L[.]L[.]C|L L C|CORP|CORPORATION|LTD|LIMITED|LLP|L[.]?P|COMPANY|HDFC|ASSOCIATION|AUTHORITY|FOUNDATION)[., ]*$";
-/** Governments, unions and companies whose name has no such ending, or a word that would hide it: whole names, read one by one in the 2023 to 2026
+/** Governments, unions and companies whose name has no such ending, or a word that would hide it: whole names, read one by one in the 2018 to 2026
  * files. Never how a name starts: a person's name could come after it. Add one only after reading it. */
 const KNOWN_ORGANIZATIONS = JSON.parse(readFileSync(new URL("./nycha-organizations.json", import.meta.url), "utf8"));
-/** Signs of a person, or of a payment to more than one payee. */
+/** Signs of a person, or of a payment to more than one payee. The last two: somebody's full name before a slash and a company, and somebody who works as an arbitrator. */
 const PERSON =
   "[A-Z]/N/G|\\bN/G\\b|INFANT|\\bINF\\b|\\bMINOR\\b|J/W/O|GUARDIAN|BENEFIT OF|ESTATE OF|DECEASED|ADMINISTRAT(OR|RIX)|EXECUT(OR|RIX)|INDIVIDUALLY|C/O|F/?B/?O|A/K/A|ATTORNEY|ATTYS?\\b|\\bESQ|\\b(MR|MRS|MS|MISS|DR)[. ]|" +
-  "\\b(AS|AND|OR|MBR|MEMBER|MGR|MANAGER|OWNER|TRUSTEE|TRUST|PRES|PRESIDENT|AGENT|SOLE|PROP|PROPRIETOR|HUSBAND|WIFE|DBA|PTR|PTRS|ET AL|FAMILY|MARSHAL|SHERIFF)\\b|D/B/A|&.*\\b(LLP|PLLC|P[.]?C)\\b";
+  "\\b(AS|AND|OR|MBR|MEMBER|MGR|MANAGER|OWNER|TRUSTEE|TRUST|PRES|PRESIDENT|AGENT|SOLE|PROP|PROPRIETOR|HUSBAND|WIFE|DBA|PTR|PTRS|ET AL|FAMILY|MARSHAL|SHERIFF)\\b|D/B/A|&.*\\b(LLP|PLLC|P[.]?C)\\b|^[A-Z'-]+( [A-Z][.]?)? [A-Z'-]+ ?/ ?[A-Z]|\\bARBITRATOR\\b";
 /** Kinds of payment that go to people: no payee of these is named, whatever the name says. */
 const TO_PEOPLE = "^(ACCRUED CONTINGENCY LIABILITY|TEMPORARY STAFF|FAM(ILY)? SELF SUFF|LOCAL CARFARE)";
 /** Section 8 pays many small landlords whose company is their own name with REALTY LLC after it, or only LLC. So one
@@ -131,18 +131,20 @@ const PLACE =
   "\\b(BEACH CHANNEL|WHITE PLAINS|MORRIS PARK|CASTLE HILL|GUN HILL|KINGS HIGHWAY|REGO PARK|VAN CORTLANDT|VAN DUZER|VAN SICLEN|VAN BUREN|VAN PELT|(SAINT|ST) (MARKS|MARYS)|DE SALES|DE REIMER|LA SALLE|FOREST HILLS|PORT RICHMOND|MARBLE HILL|MOUNT HOPE|HUTCHINSON RIVER|" +
   "FRESH POND|MARCUS GARVEY|GUY R BREWER|BED STUY|FORT WASHINGTON|OZONE PARK|SILVER LAKE|SEA BREEZE|OVAL|DRIVE|LANE|LN|WAY|PARK|PKWY|HIGHWAY|UNIT|STUDIOS|COMPLEX|RESIDENTS?|SI|E|W|N|S)\\b";
 const without = (sql, words) => `regexp_replace(${sql}, ${q(words)}, ' ', 'g')`;
-const nameWords = without(without(without(`upper("Vendor")`, "'S\\b"), BUSINESS_WORD), NOT_A_NAME);
+/** The name with numbers taken off the end of words: "ROE2" is the word ROE. */
+const apart = `regexp_replace(upper("Vendor"), '([A-Z]{2,})[0-9]+', '\\1 ', 'g')`;
+const nameWords = without(without(without(apart, "'S\\b"), BUSINESS_WORD), NOT_A_NAME);
 /** A word that could be read aloud, so part of a name, and an initial: two of the first, or one of each, can be somebody. */
 const WORD = "\\b([A-Z]+[AEIOUY]|[A-Z]*[AEIOUY][A-Z]+|NG)\\b";
 const SOMEBODY = `${WORD}.*${WORD}|\\b[A-Z]\\b.*${WORD}|${WORD}.*\\b[A-Z]\\b`;
 const businessOnly =
-  `(regexp_matches(upper("Vendor"), ${q("[0-9]|" + BUSINESS_WORD)}) and not regexp_matches(case when regexp_matches("Vendor", '^ *[0-9]') then ${without(without(without(`upper("Vendor")`, PLACE), BUSINESS_WORD), NOT_A_NAME)} else ${nameWords} end, ${q(SOMEBODY)}))`;
+  `(regexp_matches(upper("Vendor"), ${q("[0-9]|" + BUSINESS_WORD)}) and not regexp_matches(case when regexp_matches("Vendor", '^ *[0-9]') then ${without(without(without(apart, PLACE), BUSINESS_WORD), NOT_A_NAME)} else ${nameWords} end, ${q(SOMEBODY)}))`;
 const vendor = `upper("Vendor")`;
 const nychaNamed =
   `"Spending Category" = 'Contracts' or "Vendor" in ('N/A', 'N/A(Privacy/Security)') ` +
   `or trim(${vendor}) in (${KNOWN_ORGANIZATIONS.map(q).join(", ")}) ` +
-  // Of the payments that go to people, only a public body's own.
-  `and (not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}) or regexp_matches(${vendor}, '^(NEW YORK CITY|NYC|NEW YORK STATE|NYS|BRIDGES AND TUNNELS)( |$)')) ` +
+  // Of the payments that go to people, only a public body's own, and nobody paid from a tenant's savings or a stipend.
+  `and (not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}) or not regexp_matches(upper("Expense Category"), 'SELF SUFF|STIPEND') and regexp_matches(${vendor}, '^(NEW YORK CITY|NYC|NEW YORK STATE|NYS|BRIDGES AND TUNNELS)( |$)')) ` +
   `or not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}) and regexp_matches(${vendor}, ${q(ORGANIZATION_ENDING)}) and not regexp_matches(${vendor}, ${q(PERSON)}) ` +
   `and ("Spending Category" <> 'Section 8' and "Section 8" <> 'Y' or ${businessOnly})`;
 /** For a NYCHA line: whether its order's lines add up to the order's own amount, give or take a dollar of rounding.
@@ -554,9 +556,10 @@ export const TABLES = {
       "no name of a person got through":
         "spending_category <> 'Contracts' and payee_name is not null and not starts_with(payee_name, 'N/A') and (regexp_matches(upper(payee_name), 'INFANT|GUARDIAN|ESTATE OF|ATTORNEY|/N/G|J/W/O|C/O') " +
         "or regexp_matches(upper(payee_name), '[^A-Z](PTR|MBR|ET AL|TRUST|MARSHAL)([^A-Z]|$)') and not regexp_matches(upper(payee_name), 'TRUST FUND|^NYC RETIREMENT SYSTEMS TRUST') or regexp_matches(expense_category, 'STIPEND|SELF SUFF') or name_left_out)",
-      // Each check is the sum of its lines, or a line's share is not what it says.
+      // Each check is the sum of its lines, or a line's share is not what it says. Five numbers of 2018 and 2019 are on two payments each, of
+      // two amounts, to one payee on one day: so by number and amount.
       "a check is not the sum of its lines":
-        "not is_void and document_id not in ('N/A') and document_id in (select document_id from read_parquet(FILE) where not is_void and document_id not in ('N/A') group by 1 having coalesce(sum(amount_spent), 0) <> max(check_amount) or min(check_amount) <> max(check_amount))",
+        "not is_void and document_id not in ('N/A') and (document_id, check_amount) in (select (document_id, check_amount) from read_parquet(FILE) where not is_void and document_id not in ('N/A') group by document_id, check_amount having coalesce(sum(amount_spent), 0) <> check_amount)",
     },
   },
 };

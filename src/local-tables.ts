@@ -350,6 +350,8 @@ export interface PageRequest {
   columns: string;
   /** With `t.` before each column: a record's own columns are text, and text sorts another way. */
   order: string;
+  /** The column `order` starts with, newest first, when it is a date that is never blank: a deep page then sorts only its own days. */
+  day?: string;
   page: number;
   pageSize: number;
   /** Aggregates for `counts`, grouped by `kind`. */
@@ -369,13 +371,24 @@ function offsetOf(page: number, pageSize: number): number {
   return offset;
 }
 
+/** From this record on, a page is far down. */
+const DEEP = 20_000;
 /** One page of records, and how many of each kind match. */
 export async function copyPage(store: LocalStore, def: CopyTable, r: PageRequest, signal?: AbortSignal): Promise<CopyPage> {
   const offset = offsetOf(r.page, r.pageSize);
   const { table, results } = await store.ask(def.spec.name, (t) => {
     const { where, values } = whereOf(def, t, r.criteria);
     // Two steps, as in spending: pick the page by its narrow sort columns, then read the wide rows.
-    const page = `select row_no${r.more ? ", contract_id" : ""} from t where ${where} and ${r.only} order by ${r.order}, t.row_no limit ${r.pageSize} offset ${offset}`;
+    const some = `where ${where} and ${r.only}`;
+    const pick = (more: string, skip: string) => `select row_no${r.more ? ", contract_id" : ""} from t ${some}${more} order by ${r.order}, t.row_no limit ${r.pageSize} offset ${skip}`;
+    // Sorting every record of a big table for a page far down needs more disk space than a question may use.
+    // So count the records of each day first, and sort only the days the page is in.
+    const deep = r.day !== undefined && offset >= DEEP;
+    const page = deep
+      ? `with days as (select ${r.day} as d, count(*) as n from t ${some} group by 1), ends as (select d, n, sum(n) over (order by d desc) as upto from days), ` +
+        `own as materialized (select min(d) as first, max(d) as last, min(upto - n)::bigint as before from ends where upto > ${offset} and upto - n < ${offset + r.pageSize}) ` +
+        pick(` and ${r.day} between (select first from own) and (select last from own)`, `(select ${offset} - coalesce(before, 0) from own)`)
+      : pick("", String(offset));
     return [
       { sql: `select ${r.kind} as kind, count(*) as n, ${r.measures} from ${matching(def, where)} group by 1 order by 1`, values },
       ...(r.countsOnly ? [] : [{

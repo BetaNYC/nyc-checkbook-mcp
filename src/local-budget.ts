@@ -20,6 +20,8 @@ const names = (column: string, what: string) => codeOrName(column, null, what);
 export interface SimpleTable extends CopyTable {
   columns: string;
   order: string;
+  /** See PageRequest. */
+  day?: string;
   says: string;
   /** The columns that may be added up. */
   sums: readonly string[];

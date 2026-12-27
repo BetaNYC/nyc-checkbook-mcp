@@ -40,11 +40,11 @@ test("NYCEDC: totals, groups and records, and a warning that the City's spending
 test("NYCHA: each line's own share is added up, once, and voided checks are left out", async () => {
   await withCopies(dir, async ({ ask, calls }) => {
     const all = (await ask("sum_spending", { entity: "nycha" })).json;
-    assert.deepEqual(all.totals, { records: 46, amount_spent: "157.00" }); // 10 + 20 + 70 + 39 people + 3 + 4 + 5 + 6
-    assert.deepEqual((await ask("sum_spending", { entity: "nycha", group_by: "spending_category" })).json.groups.map((g) => [g.spending_category, g.amount_spent]), [["Payroll", "70.00"], ["Contracts", "36.00"], ["Section 8", "32.00"], ["Other", "19.00"]]);
+    assert.deepEqual(all.totals, { records: 51, amount_spent: "162.00" }); // 10 + 20 + 70 + 44 people + 3 + 4 + 5 + 6
+    assert.deepEqual((await ask("sum_spending", { entity: "nycha", group_by: "spending_category" })).json.groups.map((g) => [g.spending_category, g.amount_spent]), [["Payroll", "70.00"], ["Contracts", "36.00"], ["Section 8", "35.00"], ["Other", "21.00"]]);
     assert.deepEqual((await ask("sum_spending", { entity: "nycha", group_by: "issue_month" })).json.groups.map((g) => g.issue_month), ["2024-01", "2025-03"]);
     for (const [args, n] of [
-      [{ fiscal_year: "2025" }, 45], [{ issue_date_from: "2024-01-01", issue_date_to: "2024-12-31" }, 1], [{ spending_category: "s8" }, 25], [{ spending_category: "p" }, 1], [{ payee_name: "edison" }, 1], [{ contract_id: "PO1000002" }, 3], [{ keyword: "red hook", amount_min: 20 }, 2], [{ issue_date_from: "2025-01-01" }, 45],
+      [{ fiscal_year: "2025" }, 50], [{ issue_date_from: "2024-01-01", issue_date_to: "2024-12-31" }, 1], [{ spending_category: "s8" }, 28], [{ spending_category: "p" }, 1], [{ payee_name: "edison" }, 1], [{ contract_id: "PO1000002" }, 3], [{ keyword: "red hook", amount_min: 20 }, 2], [{ issue_date_from: "2025-01-01" }, 50],
     ]) assert.equal((await ask("search_spending", { entity: "nycha", ...args })).json.total_records, n, JSON.stringify(args));
     assert.equal(calls.length, 0);
   });
@@ -102,7 +102,7 @@ test("NYCHA: no person's name is in the file or an answer", async () => {
     assert.match(r.json.answered_by, /left out payee names that may be a person's/);
     assert.match(r.json.note, /many different payees, not one; BetaNYC left those names out\. "N\/A" and "N\/A\(Privacy\/Security\)" are different: Checkbook NYC itself does not give those names/);
     const g = (await ask("sum_spending", { entity: "nycha", group_by: "payee_name", spending_category: "s8" })).json.groups;
-    assert.deepEqual(g.map((x) => [x.payee_name, x.records]), [["Name left out by BetaNYC: may be a person", 23], ["TWSP HOUSING AUTHORITY", 1], ["N/A(Privacy/Security)", 1]]);
+    assert.deepEqual(g.map((x) => [x.payee_name, x.records]), [["Name left out by BetaNYC: may be a person", 26], ["TWSP HOUSING AUTHORITY", 1], ["N/A(Privacy/Security)", 1]]);
     // A payee on a contract is named: that is a vendor.
     assert.equal((await ask("search_spending", { entity: "nycha", payee_name: "pat smith" })).json.total_records, 2);
     assert.equal((await ask("search_spending", { entity: "nycha", payee_name: "roofco" })).json.total_records, 1);
@@ -210,4 +210,50 @@ test("a filter by payee name says which names it met, and an exact one which it 
     assert.doesNotMatch((await ask("sum_spending", { entity: "nycha", payee_name: "a" })).text, /robin|jones|\bdoe\b|\broe\b|landlord/i);
     assert.equal(calls.length, 0);
   });
+});
+
+test("the same records in another order make the same file, and a new range of years needs no change", async () => {
+  const d = newDir();
+  try {
+    // Alike in every column the file is sorted by first.
+    const rows = ["1", "2", "3", "4"].map((n) => nychaCheck({ Year: "2010", "Issue Date": "2010-05-06", "Amount Spent": `${n}.00`, "Check Amount": "10.00", "Expense Category": `CATEGORY ${n}` }));
+    const next = nychaCheck({ "Document ID": "D9", Year: "2011", "Issue Date": "2011-05-06", "Amount Spent": "30.00" });
+    const hash = (list) => (buildTable(d, "spending-nycha", list), JSON.parse(readFileSync(join(d, "spending-nycha", "current.json"), "utf8")).sha256);
+    assert.equal(hash([...rows, next]), hash([next, ...rows.toReversed()]));
+    await withCopies(d, async ({ ask }) => {
+      const r = (await ask("sum_spending", { entity: "nycha" })).json;
+      assert.deepEqual(r.totals, { records: 5, amount_spent: "40.00" });
+      assert.match(r.answered_by, /2010 to 2011/);
+      assert.match(r.note, /marks almost no check as voided before July 2019/);
+    });
+    await withCopies(dir, async ({ ask }) => assert.doesNotMatch((await ask("sum_spending", { entity: "nycha" })).json.note, /July 2019/));
+    // One check number on two payments of two amounts, each the sum of its lines.
+    const two = [["1", "4.00", "4.00"], ["1", "6.00", "9.00"], ["2", "3.00", "9.00"]].map(([line, spent, check]) => nychaCheck({ "Line Number": line, "Amount Spent": spent, "Check Amount": check }));
+    buildTable(d, "spending-nycha", two);
+    assert.throws(() => buildTable(d, "spending-nycha", two.slice(0, 2)), (e) => /a check is not the sum of its lines/.test(String(e.stderr)));
+  } finally {
+    removeDir(d);
+  }
+});
+
+test("NYCHA: a page far down has the records a plain sort has there", async () => {
+  const d = newDir();
+  try {
+    const rows = Array.from({ length: 20_300 }, (_, i) => {
+      const spent = `${(i * 7919) % 1000}.00`;
+      return nychaCheck({ "Document ID": `D${i}`, "Issue Date": `2025-01-${String(1 + (i % 9)).padStart(2, "0")}`, "Amount Spent": spent, "Check Amount": spent });
+    });
+    buildTable(d, "spending-nycha", rows);
+    const want = rows.map((r) => [r["Issue Date"], Number(r["Amount Spent"])]).sort((a, b) => b[0].localeCompare(a[0]) || b[1] - a[1]);
+    await withCopies(d, async ({ ask }) => {
+      const seen = new Set();
+      for (const [page, page_size] of [[199, 100], [201, 100], [202, 100], [203, 100], [204, 100], [41, 500]]) {
+        const { records } = (await ask("search_spending", { entity: "nycha", page, page_size })).json;
+        assert.deepEqual(records.map((r) => [r.issue_date, Number(r.amount_spent)]), want.slice((page - 1) * page_size, page * page_size), `page ${page} of ${page_size}`);
+        if (page_size === 100) for (const r of records) assert.ok(!seen.has(r.document_id) && seen.add(r.document_id), "no record is on two pages");
+      }
+    });
+  } finally {
+    removeDir(d);
+  }
 });

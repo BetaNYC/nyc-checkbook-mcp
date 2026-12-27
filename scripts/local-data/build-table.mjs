@@ -94,8 +94,10 @@ try {
   }
 
   const tmp = join(work, "table.parquet");
+  // Records that tie are sorted by every other column too, so the same download always makes the same file.
+  const order = [def.order, ...Object.keys(def.select).filter((k) => !def.order.split(", ").includes(k))].join(", ");
   await c.run(`copy (select ${Object.entries(def.select).map(([name, sql]) => `${sql} as ${name}`).join(",\n      ")}
-    from ${from} order by ${def.order})
+    from ${from} order by ${order})
     to ${q(tmp)} (format parquet, compression zstd, row_group_size 122880)`);
 
   // Every money column, by kind of row: once from the download as text, once from the new file.

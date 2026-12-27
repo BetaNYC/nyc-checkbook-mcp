@@ -605,7 +605,7 @@ async function simpleFromCopy(store: LocalStore, def: SimpleTable, tool: string,
   const base = { criteria: [...openEnds(criteria, { ...input }), ...valueCriteria({ keyword: input.keyword }, { keyword: "keyword" })], only: "true", page, pageSize, measures: sumsOf(def), kind: "'record'", ...payeeAsked(criteria) };
   const found = by
     ? await copyGroups(store, def, { ...base, by, groupMeasures: `count(*) as records, ${sumsOf(def)}`, largest: largestOf(def) }, signal)
-    : await copyPage(store, def, { ...base, columns: def.columns, order: def.order, countsOnly: totalsOnly }, signal);
+    : await copyPage(store, def, { ...base, columns: def.columns, order: def.order, day: def.day, countsOnly: totalsOnly }, signal);
   const { kind: _kind, n, ...totals } = noBlanks(found.counts[0] ?? {});
   if ("groups" in found) found.groups = found.groups.map(noBlanks);
   const note = def.adding(found.table);
