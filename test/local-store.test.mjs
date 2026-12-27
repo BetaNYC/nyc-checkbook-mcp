@@ -230,7 +230,7 @@ test("a file replaced between its hash and its first read is refused", () =>
       return query(...a);
     };
     await assert.rejects(store.table("spending"), problem("unavailable"));
-    assert.match(log.join(), /could not be read/);
+    assert.match(log.join(), /no usable copy: the file changed after it was checked/);
     other.remove();
   }));
 
@@ -393,4 +393,61 @@ test("final review of #75: a second try after a touched file gets only the time 
     assert.equal(tries, 2);
     assert.ok(performance.now() - second < 700, "not a whole new second");
     assert.equal(store.running, 0);
+  }));
+
+test("staging test of #75: the log says why there is no usable copy, once for each cause, and says it again after a recovery", () =>
+  withStore({ dir: newDir() }, async ({ store, dir, log, later }) => {
+    const ask = async () => {
+      later();
+      return store.table("spending").then((t) => t.rows, (e) => {
+        assert.ok(problem("unavailable")(e));
+        assert.equal(e.message, "no usable copy was found", "no path, no detail");
+      });
+    };
+    const twice = async () => (await ask(), await ask());
+    await twice(); // no file
+    build(dir);
+    const good = readCurrent(dir);
+    writeCurrent(dir, { ...good, sha256: "0".repeat(64), file: good.file.replace(/[0-9a-f]{8}\.parquet$/, "00000000.parquet") });
+    copyFileSync(join(dir, "spending", good.file), join(dir, "spending", readCurrent(dir).file));
+    await twice(); // wrong checksum
+    unlinkSync(join(dir, "spending", "current.json"));
+    await twice(); // the first cause again: already said
+    assert.equal(log.length, 2, log.join("\n"));
+    assert.match(log[0], /no usable copy: ENOENT.*current\.json/);
+    assert.match(log[1], /no usable copy: .* does not match its sha256/);
+    writeCurrent(dir, good);
+    assert.equal(await ask(), ROWS.length);
+    assert.match(log[2], /using spending-/);
+    store.slots.get("spending").table = undefined;
+    unlinkSync(join(dir, "spending", "current.json"));
+    await twice();
+    assert.equal(log.length, 4, "it worked in between, so it is said once more");
+  }));
+
+test("staging test of #75: with the engine missing, the log names it, once", () =>
+  withStore({}, async ({ store, log, later }) => {
+    // What Node throws when the package is not installed; the real one was tried from the packed package.
+    store.start = async () => {
+      throw Object.assign(new Error("Cannot find package '@duckdb/node-api' imported from /srv/dist/local-store.js"), { code: "ERR_MODULE_NOT_FOUND" });
+    };
+    for (let i = 0; i < 3; i++) {
+      await assert.rejects(store.table("spending"), problem("unavailable"));
+      later();
+    }
+    assert.equal(log.length, 1, log.join("\n"));
+    assert.match(log[0], /no usable copy: Cannot find package '@duckdb\/node-api'/);
+  }));
+
+test("staging test of #75: a file that opens but cannot be read is logged once, not at every question", () =>
+  withStore({}, async ({ store, log }) => {
+    const query = store.query.bind(store);
+    const mine = [{ sql: "select 1" }];
+    store.query = async (table, queries, run) => {
+      if (queries === mine) throw new LocalStoreError("unavailable", "the copy could not be read", { cause: new Error("IO Error: disk") });
+      return query(table, queries, run);
+    };
+    for (let i = 0; i < 3; i++) await assert.rejects(store.ask("spending", () => mine), problem("unavailable"));
+    assert.equal(log.filter((l) => /could not be read: IO Error: disk/.test(l)).length, 1);
+    assert.equal(log.length, 2, log.join("\n"));
   }));

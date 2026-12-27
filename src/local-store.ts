@@ -120,6 +120,9 @@ const isDate = (s: unknown): s is string =>
 /** The first line of an error, for stderr only: it can hold a file path. */
 const firstLine = (e: unknown) => String(e instanceof Error ? e.message : e).split("\n")[0].slice(0, 300);
 
+/** What went wrong, for the log: the cause when there is one, since our own message is made for the answer. */
+const reason = (e: unknown) => firstLine(e instanceof Error && e.cause ? e.cause : e);
+
 /** current.json, checked. Throws with a plain reason. */
 export function parseCurrent(text: string, table: string, today: Date = new Date()): LocalTable {
   const j = JSON.parse(text) as Record<string, unknown> | null;
@@ -144,6 +147,8 @@ interface Slot {
   checkedAt?: number;
   checking?: Promise<void>;
   problem?: string;
+  /** The log lines written since the copy last changed or recovered: each is written once. */
+  said: Set<string>;
   /** The last check ran out of time: nothing is known to be wrong with the file. */
   unfinished?: boolean;
 }
@@ -165,7 +170,7 @@ export class LocalStore {
     opts: { limits?: Partial<LocalLimits>; now?: () => number; log?: (line: string) => void } = {}
   ) {
     this.limits = { ...DEFAULT_LOCAL_LIMITS, ...opts.limits };
-    this.slots = new Map(specs.map((spec) => [spec.name, { spec }]));
+    this.slots = new Map(specs.map((spec) => [spec.name, { spec, said: new Set<string>() }]));
     this.now = opts.now ?? (() => performance.now());
     // stdout is the protocol's.
     this.log = opts.log ?? ((line) => void process.stderr.write(`${line}\n`));
@@ -235,11 +240,11 @@ export class LocalStore {
       if (!(e instanceof LocalStoreError) || e.problem !== "unavailable") throw e;
       // The file broke or went away while in use: check it again on the next question.
       const slot = this.slot(table.name);
+      this.say(slot, `${table.file} could not be read: ${reason(e)}`);
       if (slot.table === table) {
         slot.table = undefined;
         slot.checkedAt = undefined;
       }
-      this.log(`Local ${table.name} data: ${table.file} could not be read: ${firstLine(e.cause)}`);
       throw e;
     }
   }
@@ -255,6 +260,14 @@ export class LocalStore {
     const slot = this.slots.get(name);
     if (!slot) throw new Error(`no local table named ${name}`);
     return slot;
+  }
+
+  /** One line for whoever runs the server, once, not at every question. */
+  private say(slot: Slot, line: string): void {
+    if (slot.said.has(line)) return;
+    if (slot.said.size >= 100) slot.said.clear(); // the engine's words can hold parts of a question
+    slot.said.add(line);
+    this.log(`Local ${slot.spec.name} data: ${line}`);
   }
 
   /** The data folder's real path, found once. Everything, the engine too, reads by this path: if
@@ -274,18 +287,16 @@ export class LocalStore {
       const same = now && next.file === now.file && next.sha256 === now.sha256 && next.rows === now.rows && next.downloads === now.downloads;
       if (!same) {
         slot.table = await this.verify(slot.spec, next);
-        this.log(`Local ${name} data: using ${next.file} (${next.rows} rows, downloaded ${next.dataDate})`);
+        if (slot.problem !== undefined) slot.said.clear(); // it works again: a later problem is news
+        this.say(slot, `using ${next.file} (${next.rows} rows, downloaded ${next.dataDate})`);
       }
       slot.problem = undefined;
       slot.unfinished = false;
     } catch (e) {
       slot.unfinished = e instanceof LocalStoreError && (e.problem === "busy" || e.problem === "too-slow");
       if (slot.unfinished && !slot.table) slot.checkedAt = undefined; // try again at the next question
-      const problem = firstLine(e);
-      if (problem !== slot.problem) {
-        this.log(`Local ${name} data: ${slot.table ? `kept ${slot.table.file}; the newer copy was refused` : "no usable copy"}: ${problem}`);
-      }
-      slot.problem = problem;
+      slot.problem = reason(e);
+      this.say(slot, `${slot.table ? `kept ${slot.table.file}; the newer copy was refused` : "no usable copy"}: ${slot.problem}`);
     }
   }
 
@@ -388,7 +399,7 @@ export class LocalStore {
         throw new LocalStoreError("unavailable", "the copy could not be read", { cause: e });
       }
       // A bug in this server. The engine's words can hold a file path, so they go to stderr only.
-      this.log(`Local ${table.name} data: a question failed: ${firstLine(e)}`);
+      this.say(this.slot(table.name), `a question failed: ${firstLine(e)}`);
       throw new Error(`the question to BetaNYC's ${table.name} copy failed`, { cause: e });
     } finally {
       run.onStop(undefined);
