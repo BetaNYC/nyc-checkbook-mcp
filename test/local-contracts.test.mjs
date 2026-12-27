@@ -568,6 +568,11 @@ const TITLES = [
   ["Hope Houses \u00e2\u0080\u0093 Fire Job \u00e2\u0080\u0093 Special Repair Projects:  Pat Roe \u00e2\u0080\u0093 MSA 1234567, REQ0012345", "Hope Houses \u00e2\u0080\u0093 Fire Job \u00e2\u0080\u0093 Special Repair Projects:  [name left out] \u00e2\u0080\u0093 MSA 1234567, REQ0012345"],
   ["Hope Houses\u00e2\u0080\u0093Special Repair Projects\u00e2\u0080\u0093Pat Roe-Doe\u00e2\u0080\u0093MSA 1234567\u00e2\u0080\u0093SNOW # 1", "Hope Houses\u00e2\u0080\u0093Special Repair Projects\u00e2\u0080\u0093[name left out]\u00e2\u0080\u0093MSA 1234567\u00e2\u0080\u0093SNOW # 1"],
   ["Plumbing Services_(ABCDEF012345 - C. .Roe)", "Plumbing Services_(ABCDEF012345 - [name left out])"],
+  // One surname, alone or with an initial, in brackets or by a code; a word of the work there stays.
+  ["Report (Roe_RFQ12345,1)", "Report ([name left out]_RFQ12345,1)"], ["Report (McRoe_RFQ-12345)", "Report ([name left out]_RFQ-12345)"], ["Svsc.(Roe_ABCDEF012345)", "Svsc.([name left out]_ABCDEF012345)"],
+  ["Work (P Roe_ABCDEF012345)", "Work ([name left out]_ABCDEF012345)"], ["Searches (P Roe ABC012345678)", "Searches ([name left out] ABC012345678)"], ["Services for Development_P Roe (REDD)", "Services for Development_[name left out] (REDD)"],
+  ["Review(N/A-Roe)", "Review(N/A-[name left out])"], ["Training (HR-Roe)", "Training (HR-[name left out])"], ["Boxes (Tech Srvs) P Roe", "Boxes (Tech Srvs) [name left out]"],
+  ...["Inspection (Tech_RFQ12345)", "Fuel (Energy_ENERGY012345)", "Claims (Tort_LAW012345)", "Cleaning (IT-Maintenance)", "Tiles, V/C Floor (Bronx)", "Hearing (NYCHA v. Roe) (LAW012345678)"].map((t) => [t, t]),
   // Two words that can be a name, where some titles have one: the whole title is left out.
   ...["Court Reporting (Pat Roe)", "Software - (Pat Roe Jr.)", "Space Analysis (ABC_N/A-Pat Roe)", "Sewer Line ( Pat Roe- Bronx Mgmt.)", "League (Pat Roe/Deputy Director, CityWide)", "ROOFING (WORDS#012345 - ROE PAT)", "Piping-012345-Pat Roe", "Kitchen Upgrade-Pat Roe",
     "UPGRADE-ROE, PAT", "Law Dept: Pat Roe", "Software - Pat Roe, Lease Housing", "Painting - Bronx Management/Pat Roe-Doe - MSA 1234567, ABCDEF012345", "Referee Consultant Pat Roe (AB_ABCDEF012345)", "Contracts-MSA- Pat Roe ABCDEF012345", "Litigation (Pat Roe,et al. v. X, 1)"].map((t) => [t, ""]),
@@ -594,7 +599,7 @@ test("names of NYCHA's staff are left out of titles and contract types, the same
   try {
     buildTable(d, "contracts-nycha", TITLES.map(([Purpose], i) => nycha("Agreement", { "Contract ID": `BA${i}`, Purpose, "Contract Type": "Roofing?? Created at the request of Jane Doe" })));
     await withTools(async ({ ask }) => {
-      const { json } = await ask("search_nycha_contracts", { page_size: 50 });
+      const { json } = await ask("search_nycha_contracts", { page_size: 100 });
       assert.deepEqual(json.records.map((x) => x.purpose).sort(), want);
       assert.deepEqual([...new Set(json.records.map((x) => x.contract_type))], ["Roofing"]);
       const row = ([purpose]) => `<transaction><purchase_order_type>BLANKET AGREEMENT</purchase_order_type><contract_type>Roofing?? Created at the request of Jane Doe</contract_type><purpose>${purpose.replaceAll("&", "&amp;")}</purpose></transaction>`;
