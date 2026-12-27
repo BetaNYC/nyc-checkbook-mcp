@@ -483,6 +483,7 @@ What to know about the answers:
 * **NYCEDC contracts are nearly all orders under a master agreement**; the few master agreements are counted apart. **Their amounts are not added up**, because each line of a contract carries amounts for about the whole contract.
 * **Codes or names.** Award methods, contract types, industries, agencies and M/WBE categories can be a code or the name the records show. NYCHA's can only be names. Vendor codes are not in the files, so a search with one goes to the live API.
 * **A contract the copy does not have** is looked up in the live API.
+* **Notes on NYCHA purchase orders are left out**, because some name a tenant or a worker. Agreements keep their titles, and lines their item descriptions.
 * **A name match is not proof** that two records are the same company or group.
 
 ### Budget and revenue

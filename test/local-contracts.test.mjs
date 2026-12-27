@@ -247,6 +247,9 @@ test("NYCHA: contracts, releases and lines are never added together", async () =
     assert.equal(r.records[1].contract_id, "PO1000002");
     assert.equal((await ask("search_nycha_contracts", { contract_id: "PO1000002" })).json.counts[0].current_amount, "5.00", "a purchase order the download repeats is counted once");
     assert.equal((await ask("search_nycha_contracts", { fiscal_year: "2027" })).json.total_records, 1, "a start after the download");
+    // Notes that can name people are not in the copy.
+    assert.deepEqual(r.records.map((x) => x.purpose), ["ROOF WORK - [email left out] [phone left out]", "", "SUPPLIES"]);
+    assert.equal((await ask("search_nycha_contracts", { purpose: "tenant" })).json.total_records, 0);
     for (const args of [{ responsibility_center: "RED HOOK EAST" }, { group_by: "funding_source" }]) assert.match((await ask("search_nycha_contracts", args)).text, /Only lines have a/);
     assert.equal((await ask("search_nycha_contracts", { records: "lines", responsibility_center: "red hook east" })).json.total_records, 2);
     const lines = (await ask("search_nycha_contracts", { records: "lines", vendor_name: "fastenal" })).json;
