@@ -436,8 +436,10 @@ export function withoutPrivateNotes(record: Record<string, unknown>): Record<str
 }
 /** Whether a search for `words` in titles met them only in what is left out of this record: to list it would say that they are there. */
 export function onlyInWhatIsLeftOut(record: Record<string, unknown>, words: string): boolean {
-  const shown = String(withoutPrivateNotes(record).purpose ?? "").toLowerCase();
-  return shown !== String(record.purpose ?? "").toLowerCase() && words.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => !shown.replaceAll("[name left out]", "").includes(w));
+  const plain = (text: unknown) => String(text ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+  // The words as one piece, as Checkbook NYC looks for them: apart, the pieces of a name can be in the rest of the title. Nothing is met across a mark, or in it.
+  const shown = plain(withoutPrivateNotes(record).purpose);
+  return shown !== plain(record.purpose) && !shown.split(/\[(?:name|email|phone) left out\]/).some((part) => part.includes(plain(words)));
 }
 export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too, and the names of borough managers in responsibility centers. A vendor that is a child, a guardian, an estate or a joint payee is left out, and no search by name or title finds one, so no match does not mean that there is none; a search by title does not find purchase orders, or words that were left out; every other vendor is named here as Checkbook NYC publishes it, also people whose name BetaNYC's own copy leaves out.";
 
