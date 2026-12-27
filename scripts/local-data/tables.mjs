@@ -31,6 +31,13 @@ const code = (sql, list) => `case ${sql} ${Object.entries(CODES[list]).map(([k, 
 /** The three digits of the agency are part of every citywide contract number. */
 const agencyCode = (c) => `regexp_extract("${c}", '^(CTR|MAR|[A-Z]+1)([0-9]{3})', 2)`;
 
+/** NYCHA's note on what a purchase is for. On an agreement it is a title. On a purchase order staff type
+ * anything there, and some notes name a tenant, so BetaNYC's copy leaves those out, and the email addresses and phone
+ * numbers from the rest. */
+const nychaPurpose = (c, type) =>
+  `case when "${type}" in ('BLANKET AGREEMENT', 'PLANNED AGREEMENT') and not regexp_matches(upper("${c}"), ${q("RELOCATION SERVICES DEP|\\bATTN\\b|\\bM(R|S|RS)[.] ")}) then ` +
+  `regexp_replace(regexp_replace(${text(c)}, ${q("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+")}, '[email left out]', 'g'), ${q("[(]?[0-9]{3}[)]?[-. ]+[0-9]{3}[-. ][0-9]{4}")}, '[phone left out]', 'g') end`;
+
 /** Kinds of citywide contract, from the document code. */
 const KINDS = { CT1: "contract", CTR: "contract", CTA1: "order", MA1: "master", MMA1: "master", MAR: "master", DO1: "delivery_order", RCT1: "revenue" };
 const kindOf = (c) => `case "${c}" ${Object.entries(KINDS).map(([k, v]) => `when ${q(k)} then ${q(v)}`).join(" ")} end`;
@@ -225,7 +232,7 @@ export const TABLES = {
       line_number: text("Line Number"),
       shipment_number: text("Shipment Number"),
       vendor: text("Vendor"),
-      purpose: text("Purpose"),
+      purpose: nychaPurpose("Purpose", "Purchase Order Type"),
       item_category: text("Item Category"),
       item_description: text("Item Description"),
       quantity_ordered: text("Quantity Ordered"),
@@ -255,6 +262,7 @@ export const TABLES = {
     repeats: [{ where: `"Record Type" = 'Agreement'`, by: ["Contract ID"], mayDiffer: [] }],
     unique: [{ where: `"Record Type" = 'Release'`, by: ["Contract ID", "Release Number"] }],
     rules: {
+      "no note of a purchase order, email address or phone number got through": "purpose is not null and (purchase_order_type = 'PURCHASE ORDER' or contains(purpose, '@') and regexp_matches(purpose, '@[A-Za-z]+[.]') or regexp_matches(purpose, '[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}'))",
       "every contract has its amount": "kind = 'contract' and current_amount is null",
     },
   },

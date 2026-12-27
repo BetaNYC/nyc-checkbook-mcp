@@ -691,7 +691,7 @@
           "filtered",
           "counted"
         ],
-        "detail": "BetaNYC marked what kind of record each row is and put each kind's amounts under one name in the file. One purchase order is in the download twice, and is used once. No amounts were changed. The server counts and adds up records of one kind at a time."
+        "detail": "BetaNYC marked what kind of record each row is and put each kind's amounts under one name in the file. One purchase order is in the download twice, and is used once. BetaNYC left out the free-text notes on purchase orders, because some name a tenant or a worker, and email addresses and phone numbers in the titles of agreements. No amounts were changed. The server counts and adds up records of one kind at a time."
       },
       "verify_at": "https://www.checkbooknyc.com/",
       "freshness": {

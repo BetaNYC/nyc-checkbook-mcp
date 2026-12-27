@@ -317,8 +317,8 @@ export const NYCHA_CONTRACTS: CopyTable = {
   },
   source: "nycha-contracts-copy",
   title: "Checkbook NYC's NYCHA contracts",
-  note: "Contracts, their releases and their lines are separate records of the same money, so never add one kind to another.",
-  changes: "made a smaller file from a Checkbook NYC download; marked the kind of each record; left out repeats of a record; no amounts changed",
+  note: "Contracts, their releases and their lines are separate records of the same money, so never add one kind to another. Purchase orders have no purpose here: BetaNYC left those notes out because some name people.",
+  changes: "made a smaller file from a Checkbook NYC download; marked the kind of each record; left out repeats of a record, and the notes on purchase orders, which can name people; no amounts changed",
   leaveOut: "is_repeat",
   codes: { purchase_order_type: NYCHA_CODE, responsibility_center: NYCHA_CODE, contract_type: NYCHA_CODE, award_method: NYCHA_CODE, industry: NYCHA_CODE },
   filters: {

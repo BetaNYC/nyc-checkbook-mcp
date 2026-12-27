@@ -1258,7 +1258,7 @@
       "provenance": [
         "BetaNYC modified this data: reshaped it, left some fields out, left some records out, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
         "BetaNYC downloaded all years of NYCHA contracts from Checkbook NYC's data feeds page and built one file from the download. The server answers from that file, and each answer gives the day of the download. The number of records in the file is the number the site gave.",
-        "Modified by BetaNYC: BetaNYC marked what kind of record each row is and put each kind's amounts under one name in the file. One purchase order is in the download twice, and is used once. No amounts were changed. The server counts and adds up records of one kind at a time."
+        "Modified by BetaNYC: BetaNYC marked what kind of record each row is and put each kind's amounts under one name in the file. One purchase order is in the download twice, and is used once. BetaNYC left out the free-text notes on purchase orders, because some name a tenant or a worker, and email addresses and phone numbers in the titles of agreements. No amounts were changed. The server counts and adds up records of one kind at a time."
       ],
       "page": [
         {
