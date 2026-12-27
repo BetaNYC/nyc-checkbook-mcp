@@ -467,7 +467,12 @@ async function copyOrLive(
   askApi: (note?: Record<string, unknown>) => Promise<CallToolResult>
 ): Promise<CallToolResult> {
   if (!local) return askApi();
-  // The copy takes names where the API takes codes only: a name is never sent there as a code.
+  // The copy takes names where the API takes codes only: a name is never sent there as a code. The
+  // names come from the copy, so wait for its first check.
+  if (Object.keys(def.codes ?? {}).some((k) => (input as Record<string, unknown>)[k])) {
+    await local.store.table(def.spec.name, signal).catch(() => undefined);
+    if (signal.aborted) throw new LocalStoreError("canceled", "the question was canceled");
+  }
   const named = namesGiven(def, input, local.store);
   const live = (note?: Record<string, unknown>) => {
     if (named.length) {
@@ -540,9 +545,9 @@ const groupFields = (by: string, total: number, page: number, page_size: number,
 });
 
 const CITY_YEAR_NOTE =
-  "Checkbook NYC's all-years file has no year column. Here fiscal_year is BetaNYC's own reading: contracts registered between July 1 and June 30 of that year. Checkbook NYC's own list for a year also has other versions of contracts, so its count differs; send live=true for it.";
+  "Checkbook NYC's all-years file has no year column. Here fiscal_year is BetaNYC's own reading: contracts registered between July 1 and June 30 of that year. Checkbook NYC's own list for a year also has other versions of contracts, so its count differs.";
 const MASTER_NOTE =
-  "Never add master agreements to the rest: a master agreement's amount is a ceiling, and what was spent on it is what was spent on the orders under it. For money paid, use sum_spending.";
+  "Never add master agreements to the rest: a master agreement's amount is a ceiling, and what was spent on it is mostly the same money as on the orders under it. For money paid, use sum_spending.";
 const NAME_NOTE = "A name match does not prove that two records are the same company or group.";
 const SUB_NOTE =
   "Sub-vendor amounts are part of the prime contract, so never add them to it. Sub-vendor records include ones the agency rejected or canceled: see sub_contract_status, or group_by it.";
@@ -568,26 +573,33 @@ interface CityInput extends ContractsSearchInput {
 /** Filters that rest on a date or an amount, which delivery orders do not have in the file. */
 const NOT_ON_DELIVERY_ORDERS = [
   "fiscal_year", "amount_min", "amount_max", "start_date_from", "start_date_to", "end_date_from", "end_date_to", "registration_date_from", "registration_date_to",
-  "award_method", "contract_type", "industry",
+  "award_method", "contract_type", "industry", "contract_includes_sub_vendors",
 ];
+
+/** Refuses filters the other status has: the request to the API would leave them out without a word. */
+function checkStatusFilters(input: ContractsSearchInput): void {
+  const pending = input.status === "pending";
+  const other = usedCopyOnly({ ...input }, pending ? ["registration_date_from", "registration_date_to", "contract_includes_sub_vendors"] : ["received_date_from", "received_date_to"]);
+  if (other.length) throw new GuidanceError(`${other.join(" and ")} ${other.length === 1 ? "is" : "are"} only for ${pending ? "registered" : "pending"} contracts. ${pending ? "Use received_date_from and received_date_to" : "Use registration_date_from and registration_date_to"}, or change status.`);
+}
 
 /** search_contracts from the copy. Undefined when a contract asked for by its number is not there. */
 async function cityFromCopy(store: LocalStore, input: CityInput, signal: AbortSignal): Promise<CallToolResult | undefined> {
   const pending = input.status === "pending";
   const def = pending ? CITY_PENDING : CITY_CONTRACTS;
-  const what = (input.records ?? "").replace("_", " ").replace("vendors", "vendor records");
+  const what = (input.records ?? "").replace("sub_vendors", "sub-vendor records").replace("_", " ");
   if (pending && input.records && input.records !== "contracts") throw new GuidanceError(`Pending contracts have no ${what} here. Leave out records.`);
   if (input.category === "revenue" && input.records && input.records !== "contracts") throw new GuidanceError(`Revenue contracts have no ${what}. Leave out category, or records.`);
-  const other = usedCopyOnly({ ...input }, pending ? ["registration_date_from", "registration_date_to", "contract_includes_sub_vendors"] : ["received_date_from", "received_date_to"]);
-  if (other.length) throw new GuidanceError(`${other.join(" and ")} ${other.length === 1 ? "is" : "are"} only for ${pending ? "registered" : "pending"} contracts. ${pending ? "Use received_date_from and received_date_to" : "Use registration_date_from and registration_date_to"}, or change status.`);
   // A contract number says what kind it is, so it is found without saying `records` or `category`.
   const id = input.contract_id || undefined;
-  if (id) checkCategory(id, input.category);
+  if (id && !pending) checkCategory(id, input.category);
   const records: CityRecords = input.records ?? (id?.startsWith("DO") ? "delivery_orders" : "contracts");
   const { category } = input;
-  const only = cityOnly(records, category);
+  // A pending contract asked for by its number: a few revenue ones do not start with RCT.
+  const only = cityOnly(records, pending && id && category === "expense" ? "all" : category);
   const noUse: string[] = records === "delivery_orders" ? usedCopyOnly({ ...input }, NOT_ON_DELIVERY_ORDERS) : [];
   if (records === "delivery_orders" && input.group_by && NOT_ON_DELIVERY_ORDERS.includes(input.group_by)) noUse.push(`group_by="${input.group_by}"`);
+  if (input.group_by === "sub_contract_status" && records !== "sub_vendors") throw new GuidanceError('Only sub-vendor records have a sub_contract_status. Call again with records="sub_vendors".');
   if (noUse.length) throw new GuidanceError(`Delivery orders have no dates, amounts, types or industries in this file, so ${noUse.join(" and ")} cannot be used with them. Use agency_code, vendor_name or parent_contract_id.`);
   const criteria = [
     ...openEnds(contractsCriteria(input), { ...input }).filter((c) => c.name !== "status" && c.name !== "category"),
@@ -604,7 +616,8 @@ async function cityFromCopy(store: LocalStore, input: CityInput, signal: AbortSi
     ? { ...(await copyGroups(store, def, { ...base, by, ...cityGroupMeasures(records, category, pending) }, signal)), records: [] as LocalRow[], more: [] as LocalRow[][] }
     : { ...(await copyPage(store, def, { ...base, columns: listing.columns, order: listing.order, ...(withSubs ? { more: (ids) => [subsOf(ids, SUBS_PER_CONTRACT)] } : {}) }, signal)), groups: [], total: 0 };
   const { total, matching, others } = countsOf(found.counts, kindsIn(only));
-  if (id && found.counts.length === 0 && !(await hasContract(store, def, id, signal))) return undefined;
+  // A sub-vendor's record alone is not the contract: the copy lacks it, so the live API is asked.
+  if (id && total === 0 && !(await hasContract(store, def, id, signal, "contract_id", records === "sub_vendors" ? "true" : "kind <> 'sub_vendor'"))) return undefined;
   const asked = new Set(found.counts.filter((r) => kindsIn(only).includes(String(r.kind))).map((r) => r.kind));
   const subsFor = (id: unknown) => found.more[0].filter((r) => r.of_contract === id);
   return textResult(
@@ -648,7 +661,7 @@ const SUBS_IN_ONE_CONTRACT = 50;
 
 /** get_contract from the copy. Undefined when it is not there. */
 async function oneFromCopy(store: LocalStore, contract_id: string, pending: boolean, asked: string, signal: AbortSignal): Promise<CallToolResult | undefined> {
-  checkCategory(contract_id, asked);
+  if (!pending) checkCategory(contract_id, asked);
   const def = pending ? CITY_PENDING : CITY_CONTRACTS;
   const kind: CityRecords = contract_id.startsWith("DO") ? "delivery_orders" : "contracts";
   const category = asked === "revenue" ? "revenue" : "expense";
@@ -696,9 +709,9 @@ async function oneFromCopy(store: LocalStore, contract_id: string, pending: bool
 }
 
 const NYCHA_YEAR_NOTE =
-  "Checkbook NYC's all-years file has no year column. Here fiscal_year is BetaNYC's own reading: the calendar year (NYCHA's fiscal year) in which the record was approved or, with no approval date, started. Send live=true for Checkbook NYC's own list, which can differ.";
+  "Checkbook NYC's all-years file has no year column. Here fiscal_year is BetaNYC's own reading: the calendar year (NYCHA's fiscal year) in which the record was approved or, with no approval date, started. Checkbook NYC's own list for a year can differ.";
 const NYCEDC_YEAR_NOTE =
-  "Checkbook NYC's all-years file has no year column. Here fiscal_year is BetaNYC's own reading: contracts that start between July 1 and June 30 of that year. Send live=true for Checkbook NYC's own list, which can differ.";
+  "Checkbook NYC's all-years file has no year column. Here fiscal_year is BetaNYC's own reading: contracts that start between July 1 and June 30 of that year. Checkbook NYC's own list for a year can differ.";
 
 type EntityInput = { contract_id?: string; entity_contract_number?: string; vendor_name?: string; vendor_match?: "contains" | "exact"; fiscal_year?: string; group_by?: string; page: number; page_size: number };
 
@@ -708,7 +721,7 @@ const NYCHA_LINES_ONLY = ["responsibility_center", "funding_source"];
 async function nychaFromCopy(store: LocalStore, input: EntityInput & { records?: NychaRecords; responsibility_center?: string }, criteria: Criteria[], signal: AbortSignal): Promise<CallToolResult | undefined> {
   const def = NYCHA_CONTRACTS;
   const records = input.records ?? "contracts";
-  const lineOnly = records === "lines" ? undefined : input.responsibility_center ? "responsibility_center" : NYCHA_LINES_ONLY.find((k) => k === input.group_by);
+  const lineOnly = records === "lines" ? undefined : input.responsibility_center && isKnownName(store.peek(def.spec.name), "responsibility_center", input.responsibility_center) ? "responsibility_center" : NYCHA_LINES_ONLY.find((k) => k === input.group_by);
   if (lineOnly) throw new GuidanceError(`Only lines have a ${lineOnly.replace("_", " ")}. Call again with records="lines".`);
   const { page, page_size: pageSize, group_by: by } = input;
   const base = { criteria: [...openEnds(criteria, { ...input }).filter((c) => c.name !== "vendor_name"), ...vendorCriteria(input)], only: NYCHA_RECORDS[records], page, pageSize, measures: NYCHA_MEASURES, kind: "kind" };
@@ -742,13 +755,13 @@ async function nycedcFromCopy(store: LocalStore, input: EntityInput, criteria: C
   const def = NYCEDC_CONTRACTS;
   const { page, page_size: pageSize, group_by: by } = input;
   // CTA1 is an order under a master agreement, MMA1 a master agreement: never one count.
-  const count = "count(distinct contract_id) filter (document_code <> 'MMA1') as contracts, count(distinct contract_id) filter (document_code = 'MMA1') as master_agreements";
+  const count = "count(distinct contract_id) filter (document_code <> 'MMA1') as contracts, count(distinct contract_id) filter (document_code = 'MMA1') as master_agreements, count(commodity_line) as lines";
   const base = {
     criteria: [...openEnds(criteria, { ...input }).filter((c) => !["status", "category", "prime_vendor"].includes(c.name)), ...vendorCriteria(input, "prime_vendor")],
     only: "true", page, pageSize, measures: count, kind: "'line'",
   };
   const found = by
-    ? await copyGroups(store, def, { ...base, by, groupMeasures: `${count}, count(*) as lines`, largest: "contracts desc, lines desc" }, signal)
+    ? await copyGroups(store, def, { ...base, by, groupMeasures: count, largest: "contracts desc, lines desc" }, signal)
     : await copyPage(store, def, { ...base, columns: NYCEDC_COLUMNS, order: "t.start_date desc, t.contract_id" }, signal);
   const [all] = found.counts;
   if (input.contract_id && !all && !(await hasContract(store, def, input.contract_id, signal))) return undefined;
@@ -757,7 +770,7 @@ async function nycedcFromCopy(store: LocalStore, input: EntityInput, criteria: C
     "search_nycedc_contracts",
     {
       answered_by: aboutTable(def, found.table, liveTip(def, input, store)),
-      counts: { contracts: Number(all?.contracts ?? 0), master_agreements: Number(all?.master_agreements ?? 0), commodity_lines: Number(all?.n ?? 0) },
+      counts: { contracts: Number(all?.contracts ?? 0), master_agreements: Number(all?.master_agreements ?? 0), commodity_lines: Number(all?.lines ?? 0) },
       notes: [
         "Nearly all of these are orders under a master agreement; the master agreements in the file are counted apart.",
         ...(input.fiscal_year || by === "fiscal_year" ? [NYCEDC_YEAR_NOTE] : []), ...(input.vendor_name || by === "vendor" ? [NAME_NOTE] : [])],
@@ -1756,7 +1769,8 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
       },
       async (args, { signal }) =>
         guard(() => {
-          const input = contracts ? { ...args, category: args.records ? args.category : categoryOf(args.contract_id, args.category) } : args;
+          const input = contracts ? { ...args, category: args.records && args.records !== "contracts" ? args.category : categoryOf(args.contract_id, args.category) } : args;
+          if (contracts) checkStatusFilters(input);
           return copyOrLive(
           contracts,
           input.status === "pending" ? CITY_PENDING : CITY_CONTRACTS,

@@ -190,9 +190,9 @@ export function cityGroupMeasures(records: CityRecords, category: Category, pend
 /** The counts of one answer: the kinds asked for, and the others that match, never added together. */
 export function countsOf(counts: readonly LocalRow[], asked: readonly string[]): { total: number; matching: Record<string, unknown>[]; others: Record<string, unknown>[] } {
   const named = (r: LocalRow) => {
-    const { kind, n, contracts, with_both_dates, registered_after_start, median_days_from_start_to_registration: median, ...sums } = r;
+    const { kind, n, contracts, without_invoiced_amount: without, with_both_dates, registered_after_start, median_days_from_start_to_registration: median, ...sums } = r;
     // Pending: `contracts` is how many contracts the records are versions of.
-    const count = { kind: KIND_NAMES[String(kind)] ?? String(kind), count: Number(contracts ?? n), ...(contracts === undefined ? {} : { pending_versions: Number(n) }), ...sums };
+    const count = { kind: KIND_NAMES[String(kind)] ?? String(kind), count: Number(contracts ?? n), ...(contracts === undefined ? {} : { pending_versions: Number(n) }), ...sums, ...(Number(without) > 0 ? { without_invoiced_amount: Number(without) } : {}) };
     return Number(with_both_dates) > 0 && ["contract", "order", "master", "revenue"].includes(String(kind))
       ? { ...count, with_start_and_registration_dates: Number(with_both_dates), registered_after_start: Number(registered_after_start), median_days_from_start_to_registration: median }
       : count;
@@ -317,8 +317,8 @@ export const NYCHA_CONTRACTS: CopyTable = {
   },
   source: "nycha-contracts-copy",
   title: "Checkbook NYC's NYCHA contracts",
-  note: "Contracts, their releases and their lines are separate records of the same money, so never add one kind to another.",
-  changes: "made a smaller file from a Checkbook NYC download; marked the kind of each record; left out one repeated record; no amounts changed",
+  note: "Contracts, their releases and their lines are separate records of the same money, so never add one kind to another. Purchase orders have no purpose here: BetaNYC left those notes out because some name people.",
+  changes: "made a smaller file from a Checkbook NYC download; marked the kind of each record; left out repeats of a record, and the notes on purchase orders, which can name people; no amounts changed",
   leaveOut: "is_repeat",
   codes: { purchase_order_type: NYCHA_CODE, responsibility_center: NYCHA_CODE, contract_type: NYCHA_CODE, award_method: NYCHA_CODE, industry: NYCHA_CODE },
   filters: {
@@ -344,7 +344,10 @@ export const NYCHA_CONTRACTS: CopyTable = {
 };
 export const NYCHA_RECORDS = { contracts: "kind = 'contract'", releases: "kind = 'release'", lines: "kind = 'line'" } as const;
 export type NychaRecords = keyof typeof NYCHA_RECORDS;
-export const NYCHA_MEASURES = `${SUM("current_amount")} as current_amount, ${SUM("invoiced_amount")} as invoiced_amount`;
+/** Some lines have no invoiced amount, which is not the same as $0: a sum of none is "", and each sum
+ * says how many records it leaves out. */
+export const NYCHA_MEASURES =
+  `${SUM("current_amount")} as current_amount, coalesce(sum(invoiced_amount)::decimal(38,2)::varchar, '') as invoiced_amount, count(*) filter (invoiced_amount is null) as without_invoiced_amount`;
 const nychaAmounts = (level: string) => [TEXT("current_amount", `${level}_current_amount`), TEXT("original_amount", `${level}_original_amount`), TEXT("invoiced_amount", `${level}_invoiced_amount`)];
 const NYCHA_ALL = [TEXT("contract_id"), TEXT("purchase_order_type"), TEXT("vendor"), TEXT("purpose")];
 const NYCHA_DAYS = [TEXT("start_date"), TEXT("end_date"), TEXT("approved_date"), TEXT("contract_type"), TEXT("award_method"), TEXT("industry"), TEXT("pin")];

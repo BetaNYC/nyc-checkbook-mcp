@@ -48,6 +48,7 @@ try {
   // Every file: DuckDB reads the first one's header and then goes by position.
   const files = (await all(o.input.map((g) => `select file from glob(${q(g)})`).join(" union ") + " order by 1")).map((r) => r.file);
   if (!files.length) fail("no input files");
+  if ((await all(o.input.map((g) => `select file from glob(${q(g)})`).join(" union all "))).length !== files.length) fail("a file is named by more than one --input");
   let header;
   for (const file of files) {
     const have = (await all(`select column_name from (describe select * from read_csv(${q(file)}, header=true, all_varchar=true))`)).map((r) => r.column_name);
@@ -68,6 +69,15 @@ try {
   const wrong = rules.flatMap((r, i) => (odd[`n${i}`] === "0" ? [] : [`${r.column}: ${odd[`n${i}`]} records, for example ${JSON.stringify(odd[`x${i}`])}`]));
   if (wrong.length) fail(`values this script does not know how to read: ${wrong.join("; ")}`);
 
+  if (def.yearly) {
+    const [{ n }] = await all(`select count(distinct "${def.yearly}") n from ${from}`);
+    if (n !== o.downloads) fail(`the files have ${n} different years in "${def.yearly}", and --downloads says ${o.downloads}: this table is one download per year`);
+  }
+  for (const { where, by } of def.unique ?? []) {
+    const keys = by.map((k) => `"${k}"`).join(", ");
+    const [bad] = await all(`select count(*) n, any_value(id) x from (select concat_ws(' ', ${keys}) id from ${from} where ${where} group by ${keys} having count(*) > 1)`);
+    if (bad.n !== "0") fail(`${bad.n} records are in the download more than once, for example ${bad.x}`);
+  }
   for (const { where, by, mayDiffer } of def.repeats ?? []) {
     const same = def.columns.filter((k) => !by.includes(k) && !mayDiffer.includes(k)).map((k) => `coalesce("${k}", '')`).join(", ");
     const [bad] = await all(`select count(*) n, any_value(id) x from (select concat_ws(' ', ${by.map((k) => `"${k}"`).join(", ")}) id from ${from} where ${where} group by ${by.map((k) => `"${k}"`).join(", ")} having count(*) > 1 and count(distinct (${same})) > 1)`);

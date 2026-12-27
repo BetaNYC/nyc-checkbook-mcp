@@ -103,7 +103,7 @@ export const codeOrName = (column: string, codeColumn: string | null, what: stri
   if (known.some((k) => k.name?.toUpperCase() === v.toUpperCase())) return `upper(${column}) = upper(${p(v)})`;
   throw new NotInCopyError(
     `BetaNYC's copy has no ${what} "${v.slice(0, 60)}"`,
-    `Write the ${what} ${codeColumn ? "code, or its name" : "name"} as the records show it, or leave it out${canGroup ? " and group by it to see them all" : ""}.`
+    `Write the ${what}${codeColumn ? " code, or its name," : ""} as the records show it, or leave it out${canGroup ? " and group by it to see them all" : ""}.`
   );
 };
 /** A year the file has. One it lacks is the live API's, and so is one before the first of `from`:
@@ -204,7 +204,7 @@ const matching = (def: CopyTable, where: string) => (def.over ? `(select *, ${de
 
 /** Whether the copy in use has this as a name in that column. */
 export const isKnownName = (table: LocalTable | undefined, column: string, value: string): boolean =>
-  (table?.facts[0] ?? []).some((r) => (r.k === column || r.k === `${column}_name`) && String(r.n).toUpperCase() === value.toUpperCase());
+  (table?.facts[0] ?? []).some((r) => (r.k === column || r.k === `${column}_name`) && r.n !== null && String(r.n).toUpperCase() === value.toUpperCase());
 
 /** Text of a column as an answer gives it: "" for none, as from the API. */
 export const TEXT = (column: string, as = column) => `coalesce(${column}::varchar, '') as ${as}`;
@@ -295,9 +295,9 @@ export async function copyGroups(
   return { table, counts, groups, total: Number(count.k) };
 }
 
-/** Whether the copy has a contract with this number, whatever the other filters are. */
-export async function hasContract(store: LocalStore, def: CopyTable, number: string, signal?: AbortSignal, column: "contract_id" | "entity_contract_number" = "contract_id"): Promise<boolean> {
-  const { results } = await store.ask(def.spec.name, () => [{ sql: `select count(*) n from t where ${column} = $1`, values: [number] }], signal);
+/** Whether the copy has a contract with this number, whatever the other filters are. `rows` narrows what counts as having it. */
+export async function hasContract(store: LocalStore, def: CopyTable, number: string, signal?: AbortSignal, column: "contract_id" | "entity_contract_number" = "contract_id", rows = "true"): Promise<boolean> {
+  const { results } = await store.ask(def.spec.name, () => [{ sql: `select count(*) n from t where ${column} = $1 and ${rows}`, values: [number] }], signal);
   return Number(results[0][0].n) > 0;
 }
 
