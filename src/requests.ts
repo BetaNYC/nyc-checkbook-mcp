@@ -297,8 +297,16 @@ export const FISCAL_YEAR_AMOUNTS_NOTE =
 
 /** The names of staff in NYCHA's titles, taken out in this order: the same list as TITLE_NAMES in scripts/local-data/tables.mjs. */
 const NAME_WORD = "[A-Za-z][A-Za-z'’.-]*";
+/** After a request number, words that are work and not a name ("#TECHNI002373-Boiler Welding"): kept when every word is one of these. */
+const WORK = [
+  "SP", "Dem", "GSD", "Man", "Boro", "Planning", "Capital", "Fund", "Funded-Lead", "DCAS", "DOITT", "DOIIT", "MSA", "ATT", "Manhattan", "Brooklyn", "Bronx", "Queens", "Backdrop", "Agreement", "Contract", "Single", "Source",
+  "Boiler", "Welding", "General", "Service", "Services", "Unarmed", "Uniform", "Security", "Cablevision", "Internet", "Circuits", "Elevator", "Roof", "Roofing", "Plumbing", "Heating", "Electrical", "Asbestos", "Painting", "Cleaning",
+  "Repair", "Repairs", "Replacement", "Installation", "Maintenance", "Inspection", "Testing", "Training", "Consulting", "Equipment", "Supplies", "Software", "Hardware", "Emergency", "Citywide",
+].flatMap((w) => [w, w.toUpperCase()]).join("|");
 export const TITLE_NAMES: readonly (readonly [string, string])[] = [
+  [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*[^A-Za-z0-9]{1,6})((${WORK})( (${WORK})){0,2}[.]? *([)/&,;]|$))`, "$10\u0001$2"],
   [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*)([^A-Za-z0-9]{1,6})${NAME_WORD}( ${NAME_WORD}){0,2} *([)/&,;]|$)`, "$1$2[name left out]$4"],
+  ["0\u0001", ""],
   ["( [-–] *)[A-Z][a-z]+ [A-Z][.] [A-Z][a-z]+$", "$1[name left out]"],
   ["\\b([A-Z])[.]( ?)(Brighton|BRIGHTON|Jamaica|JAMAICA|Garvey|GARVEY|River|RIVER|Tremont|TREMONT|Robinson|ROBINSON|Hook|HOOK|Hood|Floor|Duty|Exhaust|THOMPSON|Ops|Office|COP|BK)\\b", "$1\u0001$2$3"],
   ["(^|[^A-Za-z.&'’])[A-Z][.] ?([A-Z]['’])?[A-Z][A-Za-z'’]+(-[A-Z][a-z]+)?", "$1[name left out]"],

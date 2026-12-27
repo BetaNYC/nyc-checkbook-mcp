@@ -23,6 +23,7 @@ import { BETANYC_INPUT_SCHEMAS, betanycTools, SPENDING_COPY_SOURCE } from "./bet
 import { localSpendingFromEnv, SUM_GROUPS, type LocalSpending, type SumGroup } from "./local-spending.js";
 import { CITY_BUDGET, CITY_REVENUE, NYCHA_BUDGET, NYCHA_REVENUE } from "./local-budget.js";
 import { NYCHA_SPENDING } from "./local-other-spending.js";
+import { checkLiveRanges, checkValues, liveLimits } from "./local-tables.js";
 import { CITY_CONTRACTS, CITY_PENDING, NYCEDC_CONTRACTS, NYCHA_CONTRACTS } from "./local-contracts.js";
 import { readOnlyAnnotations, type ToolAnnotations } from "./betanyc-tools.js";
 import { textResult, showing, GuidanceError, guard } from "./answers.js";
@@ -169,6 +170,8 @@ export function registerTools(server: Server, local: LocalSpending | undefined =
   for (const name of names) local?.store.table(name).catch(() => undefined);
 }
 
+/** The most a payroll amount range asks for when amount_max is left out. */
+const PAYROLL_MOST = 99999999;
 /** Every local copy this server knows, from the folder CHECKBOOK_LOCAL_DATA_DIR names. */
 export const localCopiesFromEnv = (env: NodeJS.ProcessEnv = process.env) => localSpendingFromEnv(env, OTHER_COPIES.map((t) => t.spec));
 
@@ -535,11 +538,18 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           page_size: pageSizeSchema,
         }),
       },
-      async (input) =>
+      async (input, { signal }) =>
         guard(() => {
           if (!input.fiscal_year && !input.calendar_year) {
             throw new GuidanceError("Either fiscal_year or calendar_year is required. Give one, for example fiscal_year=\"2026\".");
           }
+          // Payroll has no copy. A server with copies checks it as it does the other searches: a wrong value is never sent.
+          if (local) {
+            checkValues(input);
+            checkLiveRanges(input, PAYROLL_MOST);
+            if (input.agency_code && !/^\d{3}$/.test(input.agency_code)) throw new GuidanceError('search_payroll takes agency_code only as a code, not a name, for example "056". Use the code, or leave it out.');
+          }
+          const limits = local && liveLimits(input, PAYROLL_MOST);
           const criteria = valueCriteria(input, {
             fiscal_year: "fiscal_year",
             calendar_year: "calendar_year",
@@ -549,9 +559,9 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           });
           const payDate = rangeCriterion("pay_date", input.pay_date_from, input.pay_date_to, "1990-01-01", "2099-12-31");
           if (payDate) criteria.push(payDate);
-          const amount = rangeCriterion("amount", input.amount_min, input.amount_max, "0", "99999999");
+          const amount = rangeCriterion("amount", input.amount_min, input.amount_max, "0", String(PAYROLL_MOST));
           if (amount) criteria.push(amount);
-          return runSearch("search_payroll", "Payroll", DEFAULT_COLUMNS["Payroll"], criteria, input.page, input.page_size);
+          return runSearch("search_payroll", "Payroll", DEFAULT_COLUMNS["Payroll"], criteria, input.page, input.page_size, limits ? { live_limits: limits } : undefined, local && signal);
         })
     ),
 

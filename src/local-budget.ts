@@ -46,7 +46,7 @@ export const CITY_BUDGET: SimpleTable = {
   title: "Checkbook NYC's City budget",
   note: "It has fiscal years {years}, one or more records per budget line.",
   changes: "joined one Checkbook NYC download per year into one file; added agency codes; no amounts changed",
-  codes: { agency_code: /^\d{3}$/, department_code: SHORT_CODE },
+  codes: { agency_code: /^\d{3}$/, department_code: SHORT_CODE, budget_code: /^[a-z0-9]{4}$/i },
   filters: {
     year: yearIn("fiscal_year"),
     agency_code: codeOrName("agency", "agency_code", "agency"),

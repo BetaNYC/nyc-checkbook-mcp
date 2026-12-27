@@ -56,8 +56,16 @@ const agencyByName = (c) => `case "${c}" ${[...AGENCIES].map(([name, k]) => `whe
  * taken out, in this order: after a request number; first name, initial and surname at the end; an initial and a surname.
  * Places written that way ("W. Brighton") are set aside first. The same list is in src/requests.ts, for the live API. */
 const NAME_WORD = "[A-Za-z][A-Za-z'’.-]*";
+/** After a request number, words that are work and not a name ("#TECHNI002373-Boiler Welding"): kept when every word is one of these. */
+const WORK = [
+  "SP", "Dem", "GSD", "Man", "Boro", "Planning", "Capital", "Fund", "Funded-Lead", "DCAS", "DOITT", "DOIIT", "MSA", "ATT", "Manhattan", "Brooklyn", "Bronx", "Queens", "Backdrop", "Agreement", "Contract", "Single", "Source",
+  "Boiler", "Welding", "General", "Service", "Services", "Unarmed", "Uniform", "Security", "Cablevision", "Internet", "Circuits", "Elevator", "Roof", "Roofing", "Plumbing", "Heating", "Electrical", "Asbestos", "Painting", "Cleaning",
+  "Repair", "Repairs", "Replacement", "Installation", "Maintenance", "Inspection", "Testing", "Training", "Consulting", "Equipment", "Supplies", "Software", "Hardware", "Emergency", "Citywide",
+].flatMap((w) => [w, w.toUpperCase()]).join("|");
 export const TITLE_NAMES = [
+  [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*[^A-Za-z0-9]{1,6})((${WORK})( (${WORK})){0,2}[.]? *([)/&,;]|$))`, "$10\u0001$2"],
   [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*)([^A-Za-z0-9]{1,6})${NAME_WORD}( ${NAME_WORD}){0,2} *([)/&,;]|$)`, "$1$2[name left out]$4"],
+  ["0\u0001", ""],
   ["( [-–] *)[A-Z][a-z]+ [A-Z][.] [A-Z][a-z]+$", "$1[name left out]"],
   ["\\b([A-Z])[.]( ?)(Brighton|BRIGHTON|Jamaica|JAMAICA|Garvey|GARVEY|River|RIVER|Tremont|TREMONT|Robinson|ROBINSON|Hook|HOOK|Hood|Floor|Duty|Exhaust|THOMPSON|Ops|Office|COP|BK)\\b", "$1\u0001$2$3"],
   ["(^|[^A-Za-z.&'’])[A-Z][.] ?([A-Z]['’])?[A-Z][A-Za-z'’]+(-[A-Z][a-z]+)?", "$1[name left out]"],
@@ -534,6 +542,8 @@ export const TABLES = {
     order: "fiscal_year, spending_category, payee_name, issue_date, document_id",
     yearly: "Year",
     input: {
+      // Whoever is paid on a contract is named; Section 8's landlords have a stricter rule.
+      "a line is both a contract's and Section 8's": `"Spending Category" = 'Contracts' and "Section 8" = 'Y'`,
       "a check is dated in another year than its file's": `year("Issue Date"::date) <> "Year"::integer`,
       "another column repeats a name that is left out": `not coalesce(${nychaNamed}, false) and length("Vendor") > 4 and contains(upper(concat_ws('|', "Contract ID", "Industry", "Funding Source", "Responsibility Center", "Expense Category", "Program", "Project", "Purchase Order Type")), ${vendor})`,
       "a payroll line has only its check's amount": `"Spending Category" = 'Payroll' and coalesce("Amount Spent", '-') not in ('-', '')`,

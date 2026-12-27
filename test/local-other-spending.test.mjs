@@ -143,6 +143,7 @@ test("the build stops at a check status or category it does not know", () => {
     for (const none of ["N/A", "-", ""]) refuses([nychaCheck({ "Document ID": none })], /every line but payroll's has its check's number/);
     refuses([nychaCheck({ "Amount Spent": "30.00" }), nychaCheck({ "Document ID": "D9", "Amount Spent": "30.00", Year: "2023", "Issue Date": "2023-01-02" })], /a year is missing in "Year"/);
     refuses([nychaCheck({ "Spending Category": "Payroll", "Document ID": "N/A", "Check Amount": "100.00", "Amount Spent": "60.00" })], /a payroll line has only its check's amount/);
+    refuses([nychaCheck({ "Amount Spent": "30.00", "Section 8": "Y" })], /a line is both a contract's and Section 8's/);
     refuses([nychaCheck({ "Amount Spent": "30.00", "Issue Date": "2023-01-02" })], /a check is dated in another year than its file's/);
     refuses([nychaCheck({ "Amount Spent": "30.00", "Spending Category": "Other", Vendor: "PAT ROE", Project: "Work by Pat Roe" })], /another column repeats a name that is left out/);
     assert.throws(() => buildTable(d, "spending-nycedc", [nycedcCheck({ "Other Government Entities": "TRUST FOR GOVERNORS ISLAND" })]), (e) => /does not know how to read/.test(String(e.stderr)));

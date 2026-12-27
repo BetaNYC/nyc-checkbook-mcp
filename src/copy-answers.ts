@@ -6,7 +6,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { DEFAULT_COLUMNS, type Criteria } from "./checkbook.js";
 import { aboutCopy, LOCAL_PAGE_MAX, LocalStoreError, NotInCopyError, SUM_GROUPS, checkFilters, coverage, type LocalSpending, type SumGroup } from "./local-spending.js";
 import type { LocalRow, LocalStore } from "./local-store.js";
-import { aboutNames, aboutTable, copyGroups, copyPage, checkLiveRanges, checkValues, hasContract, isKnownName, openEnds, type CopyTable, type NamesMet } from "./local-tables.js";
+import { aboutNames, aboutTable, copyGroups, copyPage, checkLiveRanges, checkValues, hasContract, isKnownName, liveLimits, openEnds, type CopyTable, type NamesMet } from "./local-tables.js";
 import { BLANK, BUDGET_TABLES, largestOf, sumsOf, type SimpleTable } from "./local-budget.js";
 import { NYCEDC_SPENDING, NYCHA_SPENDING, OTHER_SPENDING_TABLES } from "./local-other-spending.js";
 import {
@@ -209,7 +209,8 @@ export async function copyOrLive(
       throw new GuidanceError(`${why}${why ? "the" : "The"} live API takes ${named.join(" and ")} only as a code, not a name. Use the code, or leave it out.${named.includes("vendor_code") ? " For a name, use vendor_name." : ""}`);
     }
     checkLiveRanges({ ...input });
-    return askApi(note);
+    const limits = liveLimits({ ...input });
+    return askApi(limits ? { ...note, live_limits: limits } : note);
   };
   const [one, only] = [copyOnly.length === 1, copyOnly.join(" and ")];
   if (input.live) {

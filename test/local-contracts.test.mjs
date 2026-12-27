@@ -359,7 +359,7 @@ test("a question canceled while it waits for its turn at the live API sends noth
     await ask("search_contracts", { vendor_code: "0001" }); // the next request must wait a second for its turn
     assert.equal(calls.length, 1);
     for (const [name, args] of [
-      ["search_contracts", { vendor_code: "0002" }], ["get_contract", { contract_id: "CT105620279999999" }], ["search_nycha_contracts", { vendor_code: "9" }], ["search_nycedc_contracts", { expense_category: "1" }],
+      ["search_contracts", { vendor_code: "0002" }], ["get_contract", { contract_id: "CT105620279999999" }], ["search_nycha_contracts", { vendor_code: "9" }], ["search_nycedc_contracts", { expense_category: "1" }], ["search_payroll", { fiscal_year: "2025" }],
     ]) {
       const c = new AbortController();
       const p = client.callTool({ name, arguments: args }, undefined, { signal: c.signal });
@@ -567,6 +567,9 @@ const TITLES = [
   ["ROOF WORK-094049-C. DOE", "ROOF WORK-094049-[name left out]"],
   ["Tiles (J. O'Doe) (SAFETY049260 - R. Roe)", "Tiles ([name left out]) (SAFETY049260 - [name left out])"],
   ["Hearing Officer Services - Jane Q. Doe", "Hearing Officer Services - [name left out]"],
+  ["Var BK/ Mov #ABCDEF012345-Boiler Welding & Repairs", "Var BK/ Mov #ABCDEF012345-Boiler Welding & Repairs"],
+  ["Floor tiles (ABCDEF012345_SP) (RITM0236730)  General Services", "Floor tiles (ABCDEF012345_SP) (RITM0236730)  General Services"],
+  ["Roof (ABCDEF012345 - Jane Boiler) (ABCDEF012346 - SP Roe)", "Roof (ABCDEF012345 - [name left out]) (ABCDEF012346 - [name left out])"],
   ["W. Brighton Plaza, M. Garvey CC, L.E.S. Rehab, Queens & S.I. Developments, U.S. Communities #16154", "W. Brighton Plaza, M. Garvey CC, L.E.S. Rehab, Queens & S.I. Developments, U.S. Communities #16154"],
 ];
 test("names of NYCHA's staff are left out of titles and contract types, the same in the copy and from the API", async () => {
@@ -600,6 +603,9 @@ test("a question the live API cannot be asked is refused, and nothing is sent", 
       ["search_contracts", { vendor_code: "Acme Company" }, /vendor_code only as a code.*For a name, use vendor_name/], ["search_nycha_contracts", { vendor_code: "ACME", live: true }, /vendor_code only as a code/],
       ["search_contracts", { amount_max: -1, live: true }, /from \$0 when amount_min is left out.*Add amount_min/], ["search_contracts", { registration_date_to: "1989-12-31", live: true }, /Add registration_date_from/],
       ["search_nycha_contracts", { approved_date_from: "2100-01-01", live: true }, /Add approved_date_to/],
+      ["search_budget", { budget_code: "PERSONAL SERVICES" }, /budget_code only as a code/],
+      ["search_payroll", { fiscal_year: "2025", agency_code: "Police Department" }, /agency_code only as a code/], ["search_payroll", { fiscal_year: "2025", amount_max: -5 }, /Add amount_min/],
+      ["search_payroll", { calendar_year: "25" }, /calendar_year must be a 4-digit year/], ["search_payroll", { fiscal_year: "2025", pay_date_from: "2025-02-01", pay_date_to: "2025-01-01" }, /pay_date_from is after pay_date_to/],
       ["search_contracts", { contract_id: "DO185820252009241", category: "revenue", live: true }, /not a revenue contract/], ["get_contract", { contract_id: "DO185820252009241", category: "revenue", live: true }, /not a revenue contract/],
     ]) {
       const r = await ask(tool, args);
@@ -608,6 +614,16 @@ test("a question the live API cannot be asked is refused, and nothing is sent", 
     }
     assert.equal(calls.length, 0);
     assert.equal((await ask("search_contracts", { amount_max: -1 })).error, false, "the copy has no such limit");
+  });
+});
+
+test("a live answer says which last or first value was sent for an end left out", async () => {
+  await withTools(async ({ ask }) => {
+    const said = async (tool, args) => (await ask(tool, { ...args, ...(tool === "search_payroll" ? {} : { live: true }) })).json.live_limits;
+    assert.match(await said("search_contracts", { end_date_from: "2099-01-01", amount_max: 5 }), /asked for amounts from \$0 and end_date up to 2099-12-31\./);
+    assert.match(await said("search_nycha_contracts", { approved_date_to: "2025-01-01" }), /approved_date from 1990-01-01/);
+    assert.match(await said("search_payroll", { fiscal_year: "2025", amount_min: 5 }), /amounts up to \$99,999,999\./);
+    assert.equal(await said("search_contracts", { end_date_from: "2025-01-01", end_date_to: "2120-01-01" }), undefined);
   });
 });
 

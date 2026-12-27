@@ -187,7 +187,7 @@ export function openEnds(criteria: readonly Criteria[], input: Readonly<Record<s
 /** Refuses values that are wrong for any side, whether or not a copy can be opened: they are never sent on. */
 export function checkValues(input: Readonly<Record<string, unknown>>): void {
   const given = (k: string) => (input[k] === undefined || input[k] === "" ? undefined : String(input[k]));
-  for (const k of ["fiscal_year", "budget_fiscal_year"]) if (given(k) !== undefined && !/^\d{4}$/.test(given(k)!)) throw new BadFilterError(`${k} must be a 4-digit year, for example "2025".`);
+  for (const k of ["fiscal_year", "budget_fiscal_year", "calendar_year"]) if (given(k) !== undefined && !/^\d{4}$/.test(given(k)!)) throw new BadFilterError(`${k} must be a 4-digit year, for example "2025".`);
   for (const from of Object.keys(input).filter((k) => /_(from|to)$/.test(k) && given(k) !== undefined)) realDate(given(from)!);
   for (const from of Object.keys(input).filter((k) => k.endsWith("_from"))) {
     const [a, b, to] = [given(from), given(from.replace(/from$/, "to")), from.replace(/from$/, "to")];
@@ -199,17 +199,29 @@ export function checkValues(input: Readonly<Record<string, unknown>>): void {
 }
 /** Refuses a range the live API cannot be asked for: with one end left out, this server sends the API a first or last
  * value for it, and the end that was given is beyond that. The copy has no such limits. */
-export function checkLiveRanges(input: Readonly<Record<string, unknown>>): void {
+export function checkLiveRanges(input: Readonly<Record<string, unknown>>, most = 99999999999): void {
   const given = (k: string) => (input[k] === undefined || input[k] === "" ? undefined : String(input[k]));
   const say = (k: string, limit: string, other: string) => new BadFilterError(`Checkbook NYC's live API is asked for ${limit}, so ${k}="${given(k)!.slice(0, 20)}" alone finds nothing there. Add ${other}.`);
   if (given("amount_min") === undefined && Number(given("amount_max") ?? 0) < 0) throw say("amount_max", "amounts from $0 when amount_min is left out", "amount_min");
-  if (given("amount_max") === undefined && Number(given("amount_min") ?? 0) > 99999999999) throw say("amount_min", "amounts up to $99,999,999,999 when amount_max is left out", "amount_max");
+  if (given("amount_max") === undefined && Number(given("amount_min") ?? 0) > most) throw say("amount_min", `amounts up to $${most.toLocaleString("en-US")} when amount_max is left out`, "amount_max");
   for (const k of Object.keys(input)) {
     if (given(k) === undefined) continue;
     const [from, to] = [k.replace(/_to$/, "_from"), k.replace(/_from$/, "_to")];
     if (k.endsWith("_to") && given(from) === undefined && given(k)! < "1990-01-01") throw say(k, `dates from 1990-01-01 when ${from} is left out`, from);
     if (k.endsWith("_from") && given(to) === undefined && given(k)! > "2099-12-31") throw say(k, `dates up to 2099-12-31 when ${to} is left out`, to);
   }
+}
+/** What a live answer says when a range had one end left out: the first or last value this server sent for it. "" for none. */
+export function liveLimits(input: Readonly<Record<string, unknown>>, most = 99999999999): string {
+  const given = (k: string) => input[k] !== undefined && input[k] !== "";
+  const said = Object.keys(input).filter(given).flatMap((k) => {
+    if (k === "amount_max") return given("amount_min") ? [] : ["amounts from $0"];
+    if (k === "amount_min") return given("amount_max") ? [] : [`amounts up to $${most.toLocaleString("en-US")}`];
+    const name = k.replace(/_(from|to)$/, "");
+    if (k.endsWith("_from")) return given(`${name}_to`) ? [] : [`${name} up to 2099-12-31`];
+    return k.endsWith("_to") && !given(`${name}_from`) ? [`${name} from 1990-01-01`] : [];
+  });
+  return said.length ? `The live API needs both ends of a range, so this server asked for ${said.join(" and ")}. Records beyond that are not in this answer. To get them, give both ends.` : "";
 }
 /** A year the file does not have, worked out by BetaNYC from a date: `sql` is that year. The table's
  * lookups have its first and last ones. */
