@@ -210,7 +210,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           // Hard-gate (issue #25): do not touch the unsupported endpoint unless the
           // operator has explicitly opted in. Fail fast BEFORE any network call.
           if (!smartSearchEnabled()) {
-            throw new GuidanceError(SMART_SEARCH_DISABLED_MESSAGE);
+            throw new GuidanceError(contracts ? SMART_SEARCH_DISABLED_MESSAGE.replace("by vendor_code / agency_code", "by vendor_name / agency_code") : SMART_SEARCH_DISABLED_MESSAGE);
           }
           const result = await smartSearch(query, limit ?? 25);
           if (!result.available) {

@@ -619,3 +619,7 @@ test("City vendor names are counted by kind, never in one number", async () => {
     for (const [k, kind] of [["contracts", "contracts"], ["orders", "orders under a master agreement"], ["master_agreements", "master agreements"]]) assert.equal(sum(k), counts.find((c) => c.kind === kind)?.count ?? 0, k);
   });
 });
+
+test("smart_search, turned off, sends people to vendor_name where a copy has it", async () => {
+  await withTools(async ({ ask }) => assert.match((await ask("smart_search", { query: "acme" })).text, /search_contracts \(by vendor_name \/ agency_code\)/));
+});
