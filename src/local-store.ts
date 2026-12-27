@@ -180,7 +180,7 @@ export class LocalStore {
 
   /** The table to answer from. The first call checks the file and waits for that; later calls
    * return at once and look for a newer file in the background. */
-  async table(name: string, signal?: AbortSignal): Promise<LocalTable> {
+  async table(name: string, signal?: AbortSignal, waitedMs = 0): Promise<LocalTable> {
     const slot = this.slot(name);
     if (signal?.aborted) throw canceled();
     const due = slot.checkedAt === undefined || this.now() - slot.checkedAt >= this.limits.recheckMs;
@@ -191,7 +191,7 @@ export class LocalStore {
     if (!slot.table && slot.checking) {
       let stop = () => {};
       const stopped = new Promise<void>((resolve) => (stop = resolve));
-      const timer = setTimeout(stop, this.limits.waitMs);
+      const timer = setTimeout(stop, Math.max(0, this.limits.waitMs - waitedMs));
       signal?.addEventListener("abort", stop, { once: true });
       await Promise.race([slot.checking, stopped]);
       clearTimeout(timer);
@@ -206,25 +206,31 @@ export class LocalStore {
   }
 
   /** One question: waits for the table, then for its turn, then runs the queries `make` gives for
-   * that table. Both waits share one limit. What `make` throws is thrown before any waiting in line. */
+   * that table. All its waits share one limit, and so do its runs. What `make` throws is thrown before any waiting in line. */
   async ask(name: string, make: (table: LocalTable) => readonly LocalQuery[], signal?: AbortSignal): Promise<{ table: LocalTable; results: LocalRow[][] }> {
-    const from = performance.now();
-    const table = await this.table(name, signal);
+    const used: Used = { waitMs: 0, runMs: 0 };
+    const find = async () => {
+      const from = performance.now();
+      const table = await this.table(name, signal, used.waitMs);
+      used.waitMs += performance.now() - from;
+      return table;
+    };
+    const table = await find();
     const queries = make(table);
     try {
-      return { table, results: await this.read(table, queries, signal, performance.now() - from) };
+      return { table, results: await this.read(table, queries, signal, used) };
     } catch (e) {
       if (!(e instanceof LocalStoreError) || e.problem !== "unavailable") throw e;
-      // The file was touched or replaced: check what is there now, and ask once more.
-      const again = await this.table(name, signal);
-      return { table: again, results: await this.read(again, make(again), signal, performance.now() - from) };
+      // The file was touched or replaced: check what is there now, and ask once more, in the time left.
+      const again = await find();
+      return { table: again, results: await this.read(again, make(again), signal, used) };
     }
   }
 
   /** Runs the queries one after another on one file of the table, as one question in the line. */
-  async read(table: LocalTable, queries: readonly LocalQuery[], signal?: AbortSignal, waitedMs = 0): Promise<LocalRow[][]> {
+  async read(table: LocalTable, queries: readonly LocalQuery[], signal?: AbortSignal, used?: Used): Promise<LocalRow[][]> {
     try {
-      return await this.inLine((run) => this.query(table, queries, run), signal, waitedMs);
+      return await this.inLine((run) => this.query(table, queries, run), signal, used);
     } catch (e) {
       if (!(e instanceof LocalStoreError) || e.problem !== "unavailable") throw e;
       // The file broke or went away while in use: check it again on the next question.
@@ -390,9 +396,10 @@ export class LocalStore {
     }
   }
 
-  /** Waits for a free lane, then runs the job, with a limit on each. */
-  private async inLine<T>(job: (run: Run) => Promise<T>, signal?: AbortSignal, waitedMs = 0): Promise<T> {
+  /** Waits for a free lane, then runs the job, with a limit on each. Adds the time to `used`. */
+  private async inLine<T>(job: (run: Run) => Promise<T>, signal?: AbortSignal, used: Used = { waitMs: 0, runMs: 0 }): Promise<T> {
     if (signal?.aborted) throw canceled();
+    const from = performance.now();
     if (this.running >= this.limits.lanes) {
       if (this.waiting.length >= this.limits.line) throw new LocalStoreError("busy", "too many questions are waiting");
       await new Promise<void>((resolve, reject) => {
@@ -402,7 +409,7 @@ export class LocalStore {
           reject(e);
         };
         const onAbort = () => leave(canceled());
-        const timer = setTimeout(() => leave(new LocalStoreError("busy", "the wait in line was too long")), Math.max(0, this.limits.waitMs - waitedMs));
+        const timer = setTimeout(() => leave(new LocalStoreError("busy", "the wait in line was too long")), Math.max(0, this.limits.waitMs - used.waitMs));
         const done = () => {
           clearTimeout(timer);
           signal?.removeEventListener("abort", onAbort);
@@ -415,14 +422,17 @@ export class LocalStore {
     } else {
       this.running++;
     }
+    const started = performance.now();
+    used.waitMs += started - from;
     const run = new Run();
     const onAbort = () => run.stop(canceled());
     signal?.addEventListener("abort", onAbort, { once: true });
     if (signal?.aborted) onAbort();
-    const timer = setTimeout(() => run.stop(new LocalStoreError("too-slow", "the question took too long")), this.limits.runMs);
+    const timer = setTimeout(() => run.stop(new LocalStoreError("too-slow", "the question took too long")), Math.max(0, this.limits.runMs - used.runMs));
     try {
       return await job(run);
     } finally {
+      used.runMs += performance.now() - started;
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
       run.onStop(undefined);
@@ -431,6 +441,12 @@ export class LocalStore {
       else this.running--;
     }
   }
+}
+
+/** The time one question has used so far, over all its tries. */
+interface Used {
+  waitMs: number;
+  runMs: number;
 }
 
 /** One running question, which can be stopped from outside. */

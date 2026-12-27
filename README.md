@@ -252,7 +252,8 @@ All spending for a specific agency in a fiscal year.
 | `agency_code` | string | yes | — | 3-digit agency code, e.g. `"858"` for OTI |
 | `fiscal_year` | string | yes | — | e.g. `"2025"` |
 | `page` | number | no | `1` | Pagination |
-| `page_size` | number | no | `50` | Results per page |
+| `page_size` | number | no | `50` | Results per page (max 20000; 1000 from [BetaNYC's copy](#betanycs-copy-of-the-spending-data)) |
+| `live` | boolean | no | — | Only on a server with BetaNYC's copy: `true` asks the live API |
 
 ```
 get_agency_spending("858", "2025")   // OTI/DoITT
@@ -445,12 +446,13 @@ With the file, `search_spending` and `get_agency_spending` answer from it, and o
 
 What to know about the answers:
 
-* **Each one gives the day the data was downloaded.** It also names the fiscal years and months the file covers. After 14 days it says the copy is old. `search_spending` and `get_agency_spending` take `live=true` to ask Checkbook NYC's live API instead; `sum_spending` does not, because the API cannot add up checks.
+* **Each one gives the day the data was downloaded.** It also names the fiscal years and months the file covers. A few records are dated outside those months, some of them years ahead and probably mistyped, so a list, newest first, can start with them. After 14 days it says the copy is old. `search_spending` and `get_agency_spending` take `live=true` to ask Checkbook NYC's live API instead; `sum_spending` does not, because the API cannot add up checks.
 * **The copy is not the official record.** BetaNYC reshaped the download and added agency codes. Each answer says so, and says how many downloads were joined to make the file. `about_data` with the topic `spending-copy` has the details.
+* **Sums can include checks dated after the download.** Checkbook NYC lists some checks a few days ahead. The answer says so.
 * **Sums leave out sub-vendor records**, because their money is already in the checks to the prime vendor. The answer shows how much was left out. `search_spending` lists them, marked `sub_vendor: "Yes"`.
 * **Pages hold at most 1,000 records**, newest first.
 * **Some codes and dates are not in the copy**, for example agency `826`, or days after the download. A search with one of those goes to the live API, and the answer says so; a sum says what to do instead. If the file is missing or damaged, searches go to the live API too.
-* **Amounts are in whole cents.** `amount_min=99.95` works; `amount_min=99.955` is refused, not rounded.
+* **Amounts are in whole cents.** `amount_min=99.95` works; `amount_min=99.955` is refused, not rounded, with `live=true` too.
 * **When the server is busy, is still checking the file, or a question is too big, you get a plain error**, not a wrong or empty answer.
 
 ### Settings

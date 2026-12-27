@@ -4,7 +4,7 @@ This page lists the changes to nyc-checkbook-mcp that a reader would notice: new
 
 - **History begins:** 2026-05-21, the first release. Corrections made before this date may be missing.
 - **Data refresh:** None to list. Every answer asks the Checkbook NYC API, run by the NYC Comptroller's office, at the time of the question.
-- **Spending copy:** Except on a server that has been set up with BetaNYC's copy of the spending data: it answers spending questions from the copy, and each answer gives the day of the download.
+- **Spending copy:** This is the one exception. A server that has been set up with BetaNYC's copy of the spending data answers spending questions from the copy, and each answer gives the day of the download.
 
 To report a bug in this server or ask for a new feature, [open an issue on GitHub](https://github.com/BetaNYC/nyc-checkbook-mcp/issues).
 

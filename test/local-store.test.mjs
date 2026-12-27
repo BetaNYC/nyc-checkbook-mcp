@@ -372,3 +372,25 @@ test("Neon's review of #75: an error of the engine's own never shows a file path
     });
     assert.match(log.at(-1), /a question failed: Binder Error/);
   }));
+
+test("final review of #75: a second try after a touched file gets only the time the first one left", () =>
+  withStore({ limits: { runMs: 1000 } }, async ({ store, dir }) => {
+    const t = await store.table("spending");
+    const query = store.query.bind(store);
+    let tries = 0;
+    let second;
+    store.query = async (table, queries, run) => {
+      if (queries !== SLOW) return query(table, queries, run);
+      if (++tries === 1) {
+        await new Promise((r) => setTimeout(r, 800));
+        chmodSync(join(dir, "spending", t.file), 0o444);
+        return query(table, [{ sql: "select 1" }], run); // refused: the file was touched
+      }
+      second = performance.now();
+      return query(table, queries, run);
+    };
+    await assert.rejects(store.ask("spending", () => SLOW), problem("too-slow"));
+    assert.equal(tries, 2);
+    assert.ok(performance.now() - second < 700, "not a whole new second");
+    assert.equal(store.running, 0);
+  }));

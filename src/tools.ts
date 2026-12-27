@@ -32,6 +32,7 @@ import {
   localSpendingFromEnv,
   NotInCopyError,
   SUM_GROUPS,
+  checkFilters,
   coverage,
   type LocalSpending,
   type SumGroup,
@@ -328,7 +329,9 @@ async function spendingPage(
   const { page, page_size } = input;
   const live = (note?: Record<string, unknown>) =>
     runSearch(tool, "Spending", DEFAULT_COLUMNS["Spending"], criteria, page, page_size, { ...extra, ...note }, local && signal);
-  if (!local || input.live) return live();
+  if (!local) return live();
+  checkFilters(criteria); // before choosing a side: a value that is wrong on both is never sent on
+  if (input.live) return live();
   let found;
   try {
     // Refused, not cut down without saying so: a caller counting pages by its own page_size would skip rows.

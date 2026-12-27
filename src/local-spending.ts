@@ -102,6 +102,8 @@ export interface Known {
   strayYears: number[];
   /** The months (YYYY-MM) of issue the copy covers, in order. */
   months: string[];
+  /** Whether a few records are dated in other months. */
+  strayMonths: boolean;
   /** The last day of issue in those months. It can be after dataDate: some checks are dated ahead. */
   lastDay: string;
   dataDate: string;
@@ -124,6 +126,7 @@ export function knownIn(table: LocalTable): Known {
     years: covered,
     strayYears: years.map((r) => Number(r.c)).filter((y) => !covered.includes(y)),
     months: realMonths.map((r) => String(r.c)),
+    strayMonths: realMonths.length < months.length,
     lastDay: String(realMonths.at(-1)?.d),
     dataDate: table.dataDate,
   };
@@ -134,8 +137,8 @@ const fiscalYearOf = (day: string) => Number(day.slice(0, 4)) + (Number(day.slic
 const monthName = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 const OTHER_TIME = "Ask about a time the copy covers, or use search_spending to list the checks.";
 
-/** What the copy covers, in words: "fiscal years 2010 to 2027, with checks dated January 2010 to December 2026". */
-function covers({ years, months }: Known): string {
+/** What the copy covers, in words: "fiscal years 2010 to 2027, with almost all checks dated January 2010 to December 2026". */
+function covers({ years, months, strayMonths }: Known): string {
   const runs: [number, number][] = [];
   for (const y of years) {
     const last = runs.at(-1);
@@ -143,7 +146,7 @@ function covers({ years, months }: Known): string {
     else runs.push([y, y]);
   }
   const [first, last] = [monthName(months[0]), monthName(months.at(-1)!)];
-  return `fiscal year${years.length > 1 ? "s" : ""} ${runs.map(([x, y]) => (x === y ? `${x}` : `${x} to ${y}`)).join(", ")}, with checks dated ${first === last ? first : `${first} to ${last}`}`;
+  return `fiscal year${years.length > 1 ? "s" : ""} ${runs.map(([x, y]) => (x === y ? `${x}` : `${x} to ${y}`)).join(", ")}, with ${strayMonths ? "almost all " : ""}checks dated ${first === last ? first : `${first} to ${last}`}`;
 }
 
 /** The same with what is partial or odd, for a sum. */
@@ -156,23 +159,41 @@ export function coverage(table: LocalTable): string {
     // A fiscal year starts in July.
     first.endsWith("-07") ? "" : `Fiscal year ${fiscalYearOf(first)} is not complete: it starts in ${monthName(first)}.`,
     k.years.includes(now) ? `Fiscal year ${now} was not over when it was downloaded.` : "",
+    k.lastDay > k.dataDate ? `Some checks are dated after the download, up to ${k.lastDay}; sums include them.` : "",
+    k.strayMonths ? "A few records are dated outside those months; sums that do not filter by date include them." : "",
     k.strayYears.length ? `A few records carry other years, probably mistyped: ${k.strayYears.join(", ")}.` : "",
   ].filter(Boolean).join(" ");
+}
+
+/** Refuses a value that is wrong on both sides. Needs no copy, so it runs before one is chosen. */
+export function checkFilters(criteria: readonly Criteria[]): void {
+  for (const c of criteria) {
+    if (c.name === "fiscal_year" && !/^\d{4}$/.test(c.value ?? "")) {
+      throw new BadFilterError('fiscal_year must be a 4-digit year, for example "2025".');
+    }
+    if (c.name === "issue_date" && realDate(c.start ?? "") > realDate(c.end ?? "")) {
+      throw new BadFilterError("issue_date_from is after issue_date_to. Swap them.");
+    }
+    if (c.name === "check_amount" && Number(amount(c.start ?? "")) > Number(amount(c.end ?? ""))) {
+      throw new BadFilterError("amount_min is more than amount_max. When left out, amount_min is 0 and amount_max is 99,999,999,999.");
+    }
+  }
 }
 
 /** The where clause for a set of API criteria. Every value is a parameter. A value that is wrong
  * everywhere is refused before one that only this copy lacks, so it is never sent on. */
 export function whereClause(criteria: readonly Criteria[], known: Known, forSum = false): { where: string; values: string[] } {
+  checkFilters(criteria);
   const parts: string[] = [];
   const values: string[] = [];
-  let lacks: NotInCopyError | undefined;
-  const notInCopy = (message: string, advice?: string) => void (lacks ??= new NotInCopyError(message, advice));
+  const notInCopy = (message: string, advice?: string): never => {
+    throw new NotInCopyError(message, advice);
+  };
   const p = (v: string) => `$${values.push(v)}`;
   for (const c of criteria) {
     const v = c.value ?? "";
     switch (c.name) {
       case "fiscal_year":
-        if (!/^\d{4}$/.test(v)) throw new BadFilterError('fiscal_year must be a 4-digit year, for example "2025".');
         if (!known.years.includes(Number(v))) notInCopy(`BetaNYC's copy does not cover fiscal year ${v}`, OTHER_TIME);
         parts.push(`fiscal_year = ${p(v)}::smallint`);
         break;
@@ -186,11 +207,7 @@ export function whereClause(criteria: readonly Criteria[], known: Known, forSum 
         break;
       case "spending_category": {
         const name = Object.hasOwn(SPENDING_CATEGORY_NAMES, v) ? SPENDING_CATEGORY_NAMES[v] : undefined;
-        if (!name) {
-          notInCopy(`BetaNYC's copy cannot look up spending category ${v.slice(0, 20)}`);
-          break;
-        }
-        parts.push(`spending_category = ${p(name)}`);
+        parts.push(`spending_category = ${p(name ?? notInCopy(`BetaNYC's copy cannot look up spending category ${v.slice(0, 20)}`))}`);
         break;
       }
       case "payee_name":
@@ -204,8 +221,7 @@ export function whereClause(criteria: readonly Criteria[], known: Known, forSum 
         parts.push(`expense_category_code = ${p(v)}`);
         break;
       case "issue_date": {
-        const [from, to] = [realDate(c.start ?? ""), realDate(c.end ?? "")];
-        if (from > to) throw new BadFilterError("issue_date_from is after issue_date_to. Swap them.");
+        const [from, to] = [c.start ?? "", c.end ?? ""];
         if (from > known.lastDay) notInCopy(`BetaNYC's copy has no checks dated after ${known.lastDay}`, OTHER_TIME);
         // Some checks are dated ahead. The copy can add those up, but the live API's list is fuller.
         else if (from > known.dataDate && !forSum) notInCopy(`BetaNYC's copy was downloaded on ${known.dataDate}, before those dates`);
@@ -215,18 +231,14 @@ export function whereClause(criteria: readonly Criteria[], known: Known, forSum 
         parts.push(`issue_date between ${p(from)}::date and ${p(to)}::date`);
         break;
       }
-      case "check_amount": {
-        const [min, max] = [amount(c.start ?? ""), amount(c.end ?? "")];
-        if (Number(min) > Number(max)) throw new BadFilterError("amount_min is more than amount_max. When left out, amount_min is 0 and amount_max is 99,999,999,999.");
-        parts.push(`check_amount between ${p(min)}::decimal(18,2) and ${p(max)}::decimal(18,2)`);
+      case "check_amount":
+        parts.push(`check_amount between ${p(c.start ?? "")}::decimal(18,2) and ${p(c.end ?? "")}::decimal(18,2)`);
         break;
-      }
       default:
         // Never drop a filter without saying so (#19).
         notInCopy(`BetaNYC's copy cannot filter by ${c.name}`);
     }
   }
-  if (lacks) throw lacks;
   return { where: parts.length ? parts.join(" and ") : "true", values };
 }
 

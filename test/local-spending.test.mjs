@@ -421,3 +421,49 @@ test("Neon's review of #75: the fiscal year the download fell in counts as cover
     removeDir(d);
   }
 });
+
+test("final review of #75: a value that is wrong everywhere is refused with no usable copy, and with live=true", async () => {
+  const empty = newDir();
+  try {
+    for (const [d, extra] of [[empty, {}], [dir, { live: true }]]) {
+      await withTools(local(d), async ({ ask, calls }) => {
+        for (const [args, why] of [
+          [{ fiscal_year: "2025", expense_category: "999999", amount_min: 10.005 }, /whole cents/],
+          [{ fiscal_year: "2025", amount_min: 5, amount_max: 4 }, /more than amount_max/],
+          [{ issue_date_from: "2025-02-30" }, /not a real date/],
+          [{ issue_date_from: "2025-03-02", issue_date_to: "2025-03-01" }, /Swap them/],
+        ]) {
+          const r = await ask("search_spending", { ...args, ...extra });
+          assert.equal(r.error, true, JSON.stringify(args));
+          assert.match(r.text, why);
+        }
+        assert.equal(calls.length, 0);
+        assert.equal((await ask("search_spending", { fiscal_year: "2025", amount_min: 10.05, ...extra })).error, false);
+        assert.equal(calls.length, 1);
+      });
+    }
+  } finally {
+    removeDir(empty);
+  }
+});
+
+test("final review of #75: the coverage does not deny the few records dated outside it, or dated ahead", async () => {
+  const d = newDir();
+  try {
+    build(d, { date: "2026-12-20", rows: [
+      ...Array.from({ length: 1500 }, () => row({ "Fiscal year": "2027", "Issue Date": "2026-12-10" })),
+      row({ "Fiscal year": "2027", "Issue Date": "2026-12-31" }),
+      row({ "Fiscal year": "2027", "Issue Date": "2029-03-30" }),
+    ] });
+    await withTools(local(d), async ({ ask }) => {
+      const { coverage } = (await ask("sum_spending", {})).json;
+      assert.match(coverage, /with almost all checks dated December 2026\./);
+      assert.match(coverage, /dated after the download, up to 2026-12-31; sums include them\. A few records are dated outside those months/);
+      const s = (await ask("search_spending", { issue_date_from: "2026-01-01" })).json;
+      assert.equal(s.records[0].issue_date, "2029-03-30");
+      assert.match(s.answered_by, /almost all checks dated/);
+    });
+  } finally {
+    removeDir(d);
+  }
+});
