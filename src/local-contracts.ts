@@ -6,13 +6,13 @@
  *  - City: contracts, orders under a master agreement, master agreements, delivery orders (5.6 million,
  *    nearly all the Department of Education's), revenue contracts, and sub-vendors' subcontracts.
  *  - NYCHA: contracts, their releases, and their lines.
- *  - NYCEDC: one record per commodity line. Every line repeats about the whole contract's amount,
- *    so amounts there are never added up.
+ *  - NYCEDC: one record per commodity line. Each line carries amounts for about the whole contract, so
+ *    amounts there are never added up.
  */
 import type { Criteria } from "./checkbook.js";
 import type { LocalRow, LocalTableSpec } from "./local-store.js";
 import {
-  amounts, codeOrName, contains, days, exact, fiscalYearOf, lookupFacts, sameText, TEXT, yearFrom, YES,
+  amounts, codeOrName, contains, days, exact, lookupFacts, NotInCopyError, oneOfSeveral, sameText, TEXT, yearFrom, YES,
   type CopyTable, type Filter,
 } from "./local-tables.js";
 
@@ -24,7 +24,11 @@ const fiscalYearSql = (day: string) => `(year(${day}) + (month(${day}) >= 7)::in
 /** NYCHA's fiscal year is the calendar year. */
 const NYCHA_YEAR = "year(coalesce(approved_date, start_date))";
 
-const subVendorFlag: Filter = (c, { p }) => `(coalesce(includes_sub_vendors, '') = 'Yes') = (${p(c.value ?? "")}::integer = 1)`;
+/** 1 is "Yes". What the API's other numbers mean is not published, so those go to it. */
+const subVendorFlag: Filter = (c) => {
+  if (c.value !== "1") throw new NotInCopyError(`BetaNYC's copy knows only contract_includes_sub_vendors=1`, "Use 1, or leave it out.");
+  return "includes_sub_vendors = 'Yes'";
+};
 const vendorFilters = { vendor_name: contains("vendor"), vendor_name_exact: sameText("vendor") };
 
 // ─── City: registered ────────────────────────────────────────────────────────
@@ -36,14 +40,16 @@ const cityFilters = {
   ...vendorFilters,
   agency_code: codeOrName("agency", "agency_code", "agency"),
   contract_id: exact("contract_id"),
-  mwbe_category: codeOrName("mwbe_category", "mwbe_category_code", "M/WBE category"),
+  mwbe_category: oneOfSeveral("mwbe_category", "mwbe_category_code", "M/WBE category"),
   industry: codeOrName("industry", "industry_code", "industry"),
   current_amount: amounts("current_amount"),
   start_date: days("start_date", "start_date"),
   end_date: days("end_date", "end_date"),
   purpose: contains("purpose"),
   pin: exact("pin"),
+  parent_contract_id: exact("parent_contract_id"),
 };
+const CITY_CODES = { agency_code: /^\d{3}$/, mwbe_category: /^[\d~]+$/, industry: /^\d+$/, contract_type: /^\d{2}$/, award_method: /^\w{1,4}$/ };
 const cityGroups = {
   vendor: { sql: "vendor" }, agency: { sql: "agency" }, mwbe_category: { sql: "mwbe_category" }, industry: { sql: "industry" },
   award_method: { sql: "award_method" }, contract_type: { sql: "contract_type" },
@@ -63,21 +69,21 @@ export const CITY_CONTRACTS: CopyTable = {
       ...each("BOOLEAN", "woman_owned", "emerging", "is_repeat"),
       version: "INTEGER",
     } satisfies LocalTableSpec["columns"],
-    facts: lookupFacts(CITY_LOOKUPS),
+    facts: lookupFacts(CITY_LOOKUPS, fiscalYearSql("registration_date")),
   },
   source: "contracts-copy",
   title: "Checkbook NYC's registered City contracts",
-  note: "Each contract is in it once, at its latest version.",
-  changes: "made a smaller file from a Checkbook NYC download; added agency, category and method codes; marked the kind of each record; no amounts changed",
+  note: "Each contract is counted once, at its latest version.",
+  changes: "made a smaller file from a Checkbook NYC download; added agency, category and method codes; marked the kind of each record; left out repeats of a record; no amounts changed",
   leaveOut: "is_repeat",
+  codes: CITY_CODES,
   filters: {
     ...cityFilters,
-    fiscal_year: yearFrom(fiscalYearSql("registration_date"), fiscalYearOf),
+    fiscal_year: yearFrom(fiscalYearSql("registration_date")),
     contract_type: codeOrName("contract_type", "contract_type_code", "contract type"),
     award_method: codeOrName("award_method", "award_method_code", "award method"),
     registration_date: days("registration_date", "registration_date", true),
     contract_includes_sub_vendors: subVendorFlag,
-    parent_contract_id: exact("parent_contract_id"),
   },
   groups: {
     ...cityGroups,
@@ -104,14 +110,16 @@ export const CITY_PENDING: CopyTable = {
   },
   source: "contracts-pending-copy",
   title: "Checkbook NYC's pending City contracts",
-  note: "Pending contracts change every day. One contract can have more than one pending record.",
+  note: "Pending contracts change every day. One contract can have several pending versions: amounts are added up from the latest one that matches.",
   changes: "made a smaller file from a Checkbook NYC download; added agency and category codes; marked the kind of each record; no amounts changed",
+  codes: CITY_CODES,
   filters: {
     ...cityFilters,
     contract_type: codeOrName("contract_type", null, "contract type"),
     award_method: codeOrName("award_method", null, "award method"),
     received_date: days("received_date", "received_date", true),
   },
+  over: "row_number() over (partition by contract_id order by version desc, received_date desc, row_no) = 1 as is_latest",
   groups: cityGroups,
 };
 
@@ -122,7 +130,8 @@ export const CITY_RECORDS = {
   sub_vendors: "kind = 'sub_vendor'",
 } as const;
 export type CityRecords = keyof typeof CITY_RECORDS;
-export function cityOnly(records: CityRecords, category: "expense" | "revenue" | "all"): string {
+export type Category = "expense" | "revenue" | "all";
+export function cityOnly(records: CityRecords, category: Category): string {
   if (records !== "contracts" || category === "expense") return CITY_RECORDS[records];
   return category === "revenue" ? "kind = 'revenue'" : "kind in ('contract', 'order', 'master', 'revenue')";
 }
@@ -144,34 +153,52 @@ const LATE =
   "median(date_diff('day', start_date, registration_date))::decimal(9,1)::varchar as median_days_from_start_to_registration";
 const SUM = (column: string, only = "") => `coalesce(sum(${column})${only && ` filter (${only})`}, 0)::decimal(38,2)::varchar`;
 export const CITY_MEASURES = `${SUM("current_amount")} as current_amount, ${SUM("spent_to_date")} as spent_to_date`;
-export const PENDING_MEASURES = `${SUM("current_amount")} as current_amount`;
+const PENDING_MEASURES = `count(distinct contract_id) as contracts, ${SUM("current_amount", "is_latest")} as current_amount`;
 export const cityMeasures = (pending: boolean) => (pending ? PENDING_MEASURES : `${CITY_MEASURES}, ${LATE}`);
 
-/** Group rows for City contracts: master agreements apart, because their amounts are ceilings. */
-export function cityGroupMeasures(records: CityRecords, pending: boolean): { groupMeasures: string; largest: string } {
-  if (records !== "contracts") return { groupMeasures: `count(*) as records, ${CITY_MEASURES}`, largest: "current_amount::decimal(38,2) desc, spent_to_date::decimal(38,2) desc, records desc" };
-  const plain = "kind <> 'master'";
+/** Group rows for City contracts: each kind in columns of its own, never in one sum. Only the
+ * order, largest first, looks at contracts and orders together. */
+export function cityGroupMeasures(records: CityRecords, category: Category, pending: boolean): { groupMeasures: string; largest: string } {
+  if (records !== "contracts") {
+    return { groupMeasures: `count(*) as records, ${CITY_MEASURES}`, largest: "current_amount::decimal(38,2) desc, spent_to_date::decimal(38,2) desc, records desc" };
+  }
+  const of = (kind: string, count: string, amount: string, spent?: string) => [
+    `count(${pending ? "distinct contract_id" : "*"}) filter (kind = '${kind}') as ${count}`,
+    `${SUM("current_amount", `kind = '${kind}'${pending ? " and is_latest" : ""}`)} as ${amount}`,
+    ...(spent && !pending ? [`${SUM("spent_to_date", `kind = '${kind}'`)} as ${spent}`] : []),
+  ];
+  const late = pending
+    ? []
+    : [
+        "count(*) filter (kind = 'contract' and registration_date > start_date) as contracts_registered_after_start",
+        "median(date_diff('day', start_date, registration_date)) filter (kind = 'contract')::decimal(9,1)::varchar as contracts_median_days_from_start_to_registration",
+      ];
+  const expense = [
+    ...of("contract", "contracts", "contract_amount", "contract_spent"),
+    ...of("order", "orders", "order_amount", "order_spent"),
+    ...of("master", "master_agreements", "master_agreement_ceilings"),
+    ...late,
+  ];
+  const revenue = of("revenue", "revenue_contracts", "revenue_amount");
+  const D = "::decimal(38,2)";
   return {
-    groupMeasures:
-      `count(*) filter (${plain}) as contracts, ${SUM("current_amount", plain)} as current_amount, ` +
-      `${pending ? "" : `${SUM("spent_to_date", plain)} as spent_to_date, `}` +
-      `count(*) filter (kind = 'master') as master_agreements, ${SUM("current_amount", "kind = 'master'")} as master_agreement_ceilings` +
-      (pending ? "" : `, count(*) filter (registration_date > start_date) as registered_after_start, median(date_diff('day', start_date, registration_date))::decimal(9,1)::varchar as median_days_from_start_to_registration`),
-    largest: "current_amount::decimal(38,2) desc, master_agreement_ceilings::decimal(38,2) desc",
+    groupMeasures: [...(category === "revenue" ? [] : expense), ...(category === "expense" ? [] : revenue)].join(", "),
+    largest: category === "revenue" ? `revenue_amount${D} desc` : `contract_amount${D} + order_amount${D} desc, master_agreement_ceilings${D} desc${category === "all" ? `, revenue_amount${D} desc` : ""}`,
   };
 }
 
 /** The counts of one answer: the kinds asked for, and the others that match, never added together. */
 export function countsOf(counts: readonly LocalRow[], asked: readonly string[]): { total: number; matching: Record<string, unknown>[]; others: Record<string, unknown>[] } {
   const named = (r: LocalRow) => {
-    const { kind, n, with_both_dates, registered_after_start, median_days_from_start_to_registration: median, ...sums } = r;
-    const count = { kind: KIND_NAMES[String(kind)] ?? String(kind), count: Number(n), ...sums };
+    const { kind, n, contracts, with_both_dates, registered_after_start, median_days_from_start_to_registration: median, ...sums } = r;
+    // Pending: `contracts` is how many contracts the records are versions of.
+    const count = { kind: KIND_NAMES[String(kind)] ?? String(kind), count: Number(contracts ?? n), ...(contracts === undefined ? {} : { pending_versions: Number(n) }), ...sums };
     return Number(with_both_dates) > 0 && ["contract", "order", "master", "revenue"].includes(String(kind))
       ? { ...count, with_start_and_registration_dates: Number(with_both_dates), registered_after_start: Number(registered_after_start), median_days_from_start_to_registration: median }
       : count;
   };
   const matching = counts.filter((r) => asked.includes(String(r.kind)));
-  return { total: matching.reduce((n, r) => n + Number(r.n), 0), matching: matching.map(named), others: counts.filter((r) => !asked.includes(String(r.kind))).map((r) => ({ kind: KIND_NAMES[String(r.kind)] ?? String(r.kind), count: Number(r.n) })) };
+  return { total: matching.reduce((n, r) => n + Number(r.n), 0), matching: matching.map(named), others: counts.filter((r) => !asked.includes(String(r.kind))).map((r) => ({ kind: KIND_NAMES[String(r.kind)] ?? String(r.kind), count: Number(r.contracts ?? r.n) })) };
 }
 /** The kinds a condition from cityOnly names. */
 export const kindsIn = (only: string): string[] => [...only.matchAll(/'(\w+)'/g)].map((m) => m[1]);
@@ -206,7 +233,7 @@ const SUB_COLUMNS = [
 ].join(", ");
 
 /** The columns and order for one City listing. */
-export function cityListing(records: CityRecords, category: "expense" | "revenue" | "all", pending: boolean): { columns: string; order: string; says: string } {
+export function cityListing(records: CityRecords, category: Category, pending: boolean): { columns: string; order: string; says: string } {
   if (pending) return { columns: PLAIN_COLUMNS(false), order: "t.received_date desc, t.current_amount desc", says: "newest received first" };
   if (records === "delivery_orders") return { columns: DELIVERY_COLUMNS, order: "t.spent_to_date desc", says: "most spent first" };
   if (records === "sub_vendors") return { columns: SUB_COLUMNS, order: "t.start_date desc nulls last, t.current_amount desc", says: "newest start date first" };
@@ -217,7 +244,7 @@ export const SUBS_PER_CONTRACT = 20;
 /** The sub-vendor records of the contracts `ids` names, the largest of each. */
 export const subsOf = (ids: string, perContract: number) =>
   `select * exclude (k) from (select contract_id as of_contract, count(*) over (partition by contract_id) as of_total, row_number() over (partition by contract_id order by current_amount desc, row_no) k, ` +
-  `${SUB_COLUMNS} from t where kind = 'sub_vendor' and contract_id in (${ids})) where k <= ${perContract} order by of_contract, k`;
+  `${SUB_COLUMNS} from t where kind = 'sub_vendor' and not is_repeat and contract_id in (${ids})) where k <= ${perContract} order by of_contract, k`;
 /** What is under a master agreement: how many orders, and what was spent on them. */
 export const ordersUnder = (ids: string) =>
   `select kind, count(*) as n, ${SUM("spent_to_date")} as spent_to_date from t where parent_contract_id in (${ids}) and kind in ('order', 'delivery_order') and not is_repeat group by 1 order by 1`;
@@ -236,12 +263,13 @@ export const NYCEDC_CONTRACTS: CopyTable = {
       ...each("DATE", "start_date", "end_date"),
       version: "INTEGER",
     },
-    facts: lookupFacts({ award_method: "award_method_code" }),
+    facts: lookupFacts({ award_method: "award_method_code" }, fiscalYearSql("start_date")),
   },
   source: "nycedc-contracts-copy",
   title: "Checkbook NYC's NYCEDC contracts",
-  note: "One record is one commodity line of a contract, and each line repeats about the whole contract's amounts, so do not add them up.",
+  note: "One record is one commodity line of a contract. Each line carries amounts for about the whole contract, so do not add them up.",
   changes: "made a smaller file from a Checkbook NYC download; added category and method codes; no amounts changed",
+  codes: { award_method: CITY_CODES.award_method },
   filters: {
     prime_vendor: contains("vendor"),
     vendor_name_exact: sameText("vendor"),
@@ -251,7 +279,7 @@ export const NYCEDC_CONTRACTS: CopyTable = {
     budget_name: contains("budget_name"),
     commodity_line: exact("commodity_line"),
     pin: exact("pin"),
-    fiscal_year: yearFrom(fiscalYearSql("start_date"), fiscalYearOf),
+    fiscal_year: yearFrom(fiscalYearSql("start_date")),
     current_amount: amounts("current_amount"),
     start_date: days("start_date", "start_date"),
     end_date: days("end_date", "end_date"),
@@ -269,6 +297,8 @@ export const NYCEDC_COLUMNS = [
 
 // ─── NYCHA ───────────────────────────────────────────────────────────────────
 
+/** NYCHA's codes are not published; its names have a space or are long words. */
+const NYCHA_CODE = /^\S{1,6}$/;
 const nychaName = (column: string, what: string) => codeOrName(column, null, what);
 export const NYCHA_CONTRACTS: CopyTable = {
   spec: {
@@ -281,13 +311,16 @@ export const NYCHA_CONTRACTS: CopyTable = {
       ...each(DEC, "current_amount", "original_amount", "invoiced_amount"),
       ...each("DATE", "start_date", "end_date", "approved_date"),
       number_of_releases: "INTEGER",
+      is_repeat: "BOOLEAN",
     },
-    facts: lookupFacts({ purchase_order_type: null, contract_type: null, award_method: null, industry: null, responsibility_center: null }),
+    facts: lookupFacts({ purchase_order_type: null, contract_type: null, award_method: null, industry: null, responsibility_center: null }, NYCHA_YEAR),
   },
   source: "nycha-contracts-copy",
   title: "Checkbook NYC's NYCHA contracts",
   note: "Contracts, their releases and their lines are separate records of the same money, so never add one kind to another.",
-  changes: "made a smaller file from a Checkbook NYC download; marked the kind of each record; no amounts changed",
+  changes: "made a smaller file from a Checkbook NYC download; marked the kind of each record; left out one repeated record; no amounts changed",
+  leaveOut: "is_repeat",
+  codes: { purchase_order_type: NYCHA_CODE, responsibility_center: NYCHA_CODE, contract_type: NYCHA_CODE, award_method: NYCHA_CODE, industry: NYCHA_CODE },
   filters: {
     ...vendorFilters,
     contract_id: exact("contract_id"),
@@ -298,7 +331,7 @@ export const NYCHA_CONTRACTS: CopyTable = {
     industry: nychaName("industry", "industry"),
     purpose: contains("purpose"),
     pin: exact("pin"),
-    fiscal_year: yearFrom(NYCHA_YEAR, (day) => Number(day.slice(0, 4))),
+    fiscal_year: yearFrom(NYCHA_YEAR),
     current_amount: amounts("current_amount"),
     start_date: days("start_date", "start_date"),
     end_date: days("end_date", "end_date"),

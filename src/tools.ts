@@ -47,7 +47,7 @@ import {
   type SumGroup,
 } from "./local-spending.js";
 import type { LocalRow, LocalStore, LocalTable } from "./local-store.js";
-import { aboutTable, copyGroups, copyPage, type CopyTable } from "./local-tables.js";
+import { aboutTable, copyGroups, copyPage, hasContract, openEnds, type CopyTable } from "./local-tables.js";
 import {
   CITY_CONTRACTS, CITY_PENDING, CITY_RECORDS, cityGroupMeasures, cityListing, cityMeasures, cityOnly, CONTRACT_TABLES, countsOf, kindsIn, NYCEDC_COLUMNS, NYCEDC_CONTRACTS,
   NYCHA_COLUMNS, NYCHA_CONTRACTS, NYCHA_MEASURES, NYCHA_RECORDS, ordersUnder, SUBS_PER_CONTRACT, subsOf, vendorCriteria, type CityRecords, type NychaRecords,
@@ -459,9 +459,18 @@ async function copyOrLive(
   copyOnly: string[],
   signal: AbortSignal,
   fromCopy: (store: LocalStore) => Promise<CallToolResult | undefined>,
-  live: (note?: Record<string, unknown>) => Promise<CallToolResult>
+  askApi: (note?: Record<string, unknown>) => Promise<CallToolResult>
 ): Promise<CallToolResult> {
-  if (!local) return live();
+  if (!local) return askApi();
+  // The copy takes names where the API takes codes only: a name is never sent there as a code.
+  const live = (note?: Record<string, unknown>) => {
+    const named = Object.entries(def.codes ?? {}).filter(([k, code]) => { const v = (input as Record<string, unknown>)[k]; return typeof v === "string" && v !== "" && !code.test(v); }).map(([k]) => k);
+    if (named.length) {
+      const why = note ? `${String(note.answered_by).replace(/^Checkbook NYC's live API: /, "").replace(/\.$/, "")}, and ` : "";
+      throw new GuidanceError(`${why}${why ? "the" : "The"} live API takes ${named.join(" and ")} only as a code, not a name. Use the code, or leave it out.`);
+    }
+    return askApi(note);
+  };
   const [one, only] = [copyOnly.length === 1, copyOnly.join(" and ")];
   if (input.live) {
     if (copyOnly.length) throw new GuidanceError(`${only} ${one ? "works" : "work"} only with BetaNYC's copy: Checkbook NYC's API has nothing like ${one ? "it" : "them"}. Leave out live=true, or leave out ${only}.`);
@@ -477,7 +486,8 @@ async function copyOrLive(
     }
     const answer = await fromCopy(local.store);
     if (answer) return answer;
-    why = `BetaNYC's copy has no such contract`;
+    why = "BetaNYC's copy has no such contract";
+    if (copyOnly.length) throw new GuidanceError(`${why}. It may be newer than the copy: leave out ${only} to look it up in Checkbook NYC's live API.`);
   } catch (err) {
     if (signal.aborted) throw new LocalStoreError("canceled", "the question was canceled"); // nothing is sent
     if (err instanceof NotInCopyError) {
@@ -538,18 +548,29 @@ interface CityInput extends ContractsSearchInput {
   page_size: number;
 }
 
+/** Filters that rest on a date or an amount, which delivery orders do not have in the file. */
+const NOT_ON_DELIVERY_ORDERS = [
+  "fiscal_year", "amount_min", "amount_max", "start_date_from", "start_date_to", "end_date_from", "end_date_to", "registration_date_from", "registration_date_to",
+  "award_method", "contract_type", "industry",
+];
+
 /** search_contracts from the copy. Undefined when a contract asked for by its number is not there. */
 async function cityFromCopy(store: LocalStore, input: CityInput, signal: AbortSignal): Promise<CallToolResult | undefined> {
   const pending = input.status === "pending";
   const def = pending ? CITY_PENDING : CITY_CONTRACTS;
-  if (pending && input.records && input.records !== "contracts") throw new GuidanceError(`Pending contracts have no ${input.records.replace("_", " ")}. Leave out records.`);
-  // A contract number says what kind it is, so it is found whatever `records` and `category` are.
-  const byId = input.contract_id !== undefined && input.contract_id !== "" && !input.records;
-  const records: CityRecords = byId && input.contract_id!.startsWith("DO") ? "delivery_orders" : input.records ?? "contracts";
-  const category = byId && input.contract_id!.startsWith("RCT") ? "revenue" : input.category;
+  const what = (input.records ?? "").replace("_", " ").replace("vendors", "vendor records");
+  if (pending && input.records && input.records !== "contracts") throw new GuidanceError(`Pending contracts have no ${what} here. Leave out records.`);
+  if (input.category === "revenue" && input.records && input.records !== "contracts") throw new GuidanceError(`Revenue contracts have no ${what}. Leave out category, or records.`);
+  // A contract number says what kind it is, so it is found without saying `records` or `category`.
+  const id = input.contract_id || undefined;
+  if (id) checkCategory(id, input.category);
+  const records: CityRecords = input.records ?? (id?.startsWith("DO") ? "delivery_orders" : "contracts");
+  const category = id?.startsWith("RCT") && records === "contracts" ? "revenue" : input.category;
   const only = cityOnly(records, category);
+  const noUse = records === "delivery_orders" ? usedCopyOnly({ ...input }, NOT_ON_DELIVERY_ORDERS) : [];
+  if (noUse.length) throw new GuidanceError(`Delivery orders have no dates, amounts, types or industries in this file, so ${noUse.join(" and ")} cannot be used with them. Use agency_code, vendor_name or parent_contract_id.`);
   const criteria = [
-    ...contractsCriteria(input).filter((c) => c.name !== "status" && c.name !== "category"),
+    ...openEnds(contractsCriteria(input), { ...input }).filter((c) => c.name !== "status" && c.name !== "category"),
     ...vendorCriteria(input),
     ...valueCriteria({ parent_contract_id: input.parent_contract_id }, { parent_contract_id: "parent_contract_id" }),
   ];
@@ -560,11 +581,11 @@ async function cityFromCopy(store: LocalStore, input: CityInput, signal: AbortSi
   const listing = cityListing(records, category, pending);
   const withSubs = !by && !pending && input.include_sub_vendors === true && records === "contracts" && category !== "revenue";
   const found = by
-    ? { ...(await copyGroups(store, def, { ...base, by, ...cityGroupMeasures(records, pending) }, signal)), records: [] as LocalRow[], more: [] as LocalRow[][] }
+    ? { ...(await copyGroups(store, def, { ...base, by, ...cityGroupMeasures(records, category, pending) }, signal)), records: [] as LocalRow[], more: [] as LocalRow[][] }
     : { ...(await copyPage(store, def, { ...base, columns: listing.columns, order: listing.order, ...(withSubs ? { more: (ids) => [subsOf(ids, SUBS_PER_CONTRACT)] } : {}) }, signal)), groups: [], total: 0 };
   const { total, matching, others } = countsOf(found.counts, kindsIn(only));
-  if (byId && total === 0) return undefined;
-  const kinds = new Set(found.counts.map((r) => r.kind));
+  if (id && found.counts.length === 0 && !(await hasContract(store, def, id, signal))) return undefined;
+  const asked = new Set(found.counts.filter((r) => kindsIn(only).includes(String(r.kind))).map((r) => r.kind));
   const subsFor = (id: unknown) => found.more[0].filter((r) => r.of_contract === id);
   return textResult(
     "search_contracts",
@@ -574,10 +595,12 @@ async function cityFromCopy(store: LocalStore, input: CityInput, signal: AbortSi
       ...(others.length ? { also_match_but_not_counted: others } : {}),
       notes: [
         ...(input.fiscal_year || by === "fiscal_year" ? [CITY_YEAR_NOTE] : []),
-        ...(records === "contracts" && kinds.has("master") ? [MASTER_NOTE] : []),
+        ...(asked.has("master") ? [MASTER_NOTE] : []),
+        ...(by && records === "contracts" && category !== "revenue" ? ["Largest first by contracts and orders together."] : []),
         ...(records === "sub_vendors" || withSubs ? [SUB_NOTE] : []),
         ...(records === "delivery_orders" ? [DELIVERY_NOTE] : []),
-        ...(others.length ? [`To see the others, call again with records="delivery_orders" or "sub_vendors", or another category.`] : []),
+        ...(withSubs ? [`At most the ${SUBS_PER_CONTRACT} largest sub-vendor records are listed with each contract; sub_vendor_records says how many there are. For all of them: contract_id and records="sub_vendors".`] : []),
+        ...(others.length ? [pending ? "To see the others, call again with another category." : `To see the others, call again with records="contracts", "delivery_orders" or "sub_vendors", or another category.`] : []),
         ...(input.vendor_name || by === "vendor" || by === "prime_vendor" ? [NAME_NOTE] : []),
       ],
       ...(by
@@ -592,11 +615,17 @@ async function cityFromCopy(store: LocalStore, input: CityInput, signal: AbortSi
   );
 }
 
+/** Refuses category="revenue" for a contract whose number says it is not one. */
+function checkCategory(contract_id: string, category: string): void {
+  if (category === "revenue" && !contract_id.startsWith("RCT")) throw new GuidanceError(`${contract_id.slice(0, 40)} is not a revenue contract: their numbers start with RCT. Leave out category.`);
+}
+
 /** Most sub-vendor records get_contract lists. */
 const SUBS_IN_ONE_CONTRACT = 50;
 
 /** get_contract from the copy. Undefined when it is not there. */
-async function oneFromCopy(store: LocalStore, contract_id: string, pending: boolean, signal: AbortSignal): Promise<CallToolResult | undefined> {
+async function oneFromCopy(store: LocalStore, contract_id: string, pending: boolean, asked: string, signal: AbortSignal): Promise<CallToolResult | undefined> {
+  checkCategory(contract_id, asked);
   const def = pending ? CITY_PENDING : CITY_CONTRACTS;
   const kind: CityRecords = contract_id.startsWith("DO") ? "delivery_orders" : "contracts";
   const category = contract_id.startsWith("RCT") ? "revenue" : "expense";
@@ -614,13 +643,17 @@ async function oneFromCopy(store: LocalStore, contract_id: string, pending: bool
   );
   if (records.length === 0) return undefined;
   const [subs = [], orders = []] = more;
+  const { total } = countsOf(counts, kindsIn(only));
   return textResult(
     "get_contract",
     {
       contract_id,
       answered_by: aboutTable(def, table, "For newer versions, call search_contracts with this contract_id and live=true."),
-      total_records: countsOf(counts, kindsIn(only)).total,
-      showing: showing(records.length, 1, GET_CONTRACT_MAX, records.length),
+      total_records: total,
+      showing:
+        total > records.length
+          ? `Showing the first ${records.length} of ${total} records for this contract. For all of them, use search_contracts with contract_id="${contract_id}"${pending ? ' and status="pending"' : ""}.`
+          : showing(total, 1, GET_CONTRACT_MAX, records.length),
       records,
       ...(subs.length
         ? {
@@ -644,17 +677,23 @@ const NYCHA_YEAR_NOTE =
 const NYCEDC_YEAR_NOTE =
   "Checkbook NYC's all-years file has no year column. Here fiscal_year is BetaNYC's own reading: contracts that start between July 1 and June 30 of that year. Send live=true for Checkbook NYC's own list, which can differ.";
 
-type EntityInput = { vendor_name?: string; vendor_match?: "contains" | "exact"; fiscal_year?: string; group_by?: string; page: number; page_size: number };
+type EntityInput = { contract_id?: string; vendor_name?: string; vendor_match?: "contains" | "exact"; fiscal_year?: string; group_by?: string; page: number; page_size: number };
 
-async function nychaFromCopy(store: LocalStore, input: EntityInput & { records?: NychaRecords }, criteria: Criteria[], signal: AbortSignal): Promise<CallToolResult> {
+/** What only NYCHA's lines say. */
+const NYCHA_LINES_ONLY = ["responsibility_center", "funding_source"];
+
+async function nychaFromCopy(store: LocalStore, input: EntityInput & { records?: NychaRecords; responsibility_center?: string }, criteria: Criteria[], signal: AbortSignal): Promise<CallToolResult | undefined> {
   const def = NYCHA_CONTRACTS;
   const records = input.records ?? "contracts";
+  const lineOnly = records === "lines" ? undefined : input.responsibility_center ? "responsibility_center" : NYCHA_LINES_ONLY.find((k) => k === input.group_by);
+  if (lineOnly) throw new GuidanceError(`Only lines have a ${lineOnly.replace("_", " ")}. Call again with records="lines".`);
   const { page, page_size: pageSize, group_by: by } = input;
-  const base = { criteria: [...criteria.filter((c) => c.name !== "vendor_name"), ...vendorCriteria(input)], only: NYCHA_RECORDS[records], page, pageSize, measures: NYCHA_MEASURES, kind: "kind" };
+  const base = { criteria: [...openEnds(criteria, { ...input }).filter((c) => c.name !== "vendor_name"), ...vendorCriteria(input)], only: NYCHA_RECORDS[records], page, pageSize, measures: NYCHA_MEASURES, kind: "kind" };
   const found = by
     ? await copyGroups(store, def, { ...base, by, groupMeasures: `count(*) as ${records}, ${NYCHA_MEASURES}`, largest: "current_amount::decimal(38,2) desc" }, signal)
     : await copyPage(store, def, { ...base, columns: NYCHA_COLUMNS[records], order: "coalesce(t.approved_date, t.start_date) desc nulls last, t.current_amount desc" }, signal);
   const { total, matching, others } = countsOf(found.counts, kindsIn(base.only));
+  if (input.contract_id && found.counts.length === 0 && !(await hasContract(store, def, input.contract_id, signal))) return undefined;
   return textResult(
     "search_nycha_contracts",
     {
@@ -676,18 +715,19 @@ async function nychaFromCopy(store: LocalStore, input: EntityInput & { records?:
   );
 }
 
-async function nycedcFromCopy(store: LocalStore, input: EntityInput, criteria: Criteria[], signal: AbortSignal): Promise<CallToolResult> {
+async function nycedcFromCopy(store: LocalStore, input: EntityInput, criteria: Criteria[], signal: AbortSignal): Promise<CallToolResult | undefined> {
   const def = NYCEDC_CONTRACTS;
   const { page, page_size: pageSize, group_by: by } = input;
   const count = "count(distinct contract_id) as contracts";
   const base = {
-    criteria: [...criteria.filter((c) => !["status", "category", "prime_vendor"].includes(c.name)), ...vendorCriteria(input, "prime_vendor")],
+    criteria: [...openEnds(criteria, { ...input }).filter((c) => !["status", "category", "prime_vendor"].includes(c.name)), ...vendorCriteria(input, "prime_vendor")],
     only: "true", page, pageSize, measures: count, kind: "'line'",
   };
   const found = by
     ? await copyGroups(store, def, { ...base, by, groupMeasures: `${count}, count(*) as lines`, largest: "contracts desc, lines desc" }, signal)
     : await copyPage(store, def, { ...base, columns: NYCEDC_COLUMNS, order: "t.start_date desc, t.contract_id" }, signal);
   const [all] = found.counts;
+  if (input.contract_id && !all && !(await hasContract(store, def, input.contract_id, signal))) return undefined;
   return textResult(
     "search_nycedc_contracts",
     {
@@ -1472,7 +1512,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             .describe(
               contracts ? `Vendor name, or part of it. ${RESELLER_TIP}` : "NOT SUPPORTED: no vendor-name filter. Use vendor_code. " + VENDOR_NAME_TIP
             ),
-          vendor_code: z.string().optional().describe("Vendor identification code (the only vendor filter for contracts)"),
+          vendor_code: z.string().optional().describe(contracts ? "Vendor identification code. Asks the live API: the copy has no vendor codes" : "Vendor identification code (the only vendor filter for contracts)"),
           contract_id: z
             .string()
             .optional()
@@ -1632,7 +1672,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           { live },
           [],
           signal,
-          (store) => oneFromCopy(store, contract_id, status === "pending", signal),
+          (store) => oneFromCopy(store, contract_id, status === "pending", category, signal),
           async (note) => {
           const criteria: Criteria[] = [
             { name: "status", type: "value", value: status },
@@ -1893,7 +1933,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           vendor_name: z
             .string()
             .optional()
-            .describe(`Prime vendor name (first 3 characters matched). ${RESELLER_TIP}`),
+            .describe(contracts ? `Prime vendor name, or part of it. ${RESELLER_TIP}` : `Prime vendor name (first 3 characters matched). ${RESELLER_TIP}`),
           contract_id: z.string().optional().describe("Contract number"),
           entity_contract_number: z
             .string()
@@ -1908,7 +1948,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           budget_name: z
             .string()
             .optional()
-            .describe("Budget name (first 3 characters matched)"),
+            .describe(contracts ? "Budget name, or part of it" : "Budget name (first 3 characters matched)"),
           commodity_line: z.string().optional().describe("Commodity line code (EDC contracts)"),
           pin: z.string().optional().describe("Contract PIN / tracking number"),
           amount_min: z.number().optional().describe("Minimum current contract amount"),
@@ -1951,11 +1991,11 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           vendor_name: z.string().optional().describe(`Vendor name (contains match). ${RESELLER_TIP}`),
           vendor_code: z.string().optional().describe("Vendor number / code"),
           contract_id: z.string().optional().describe("Contract ID"),
-          purchase_order_type: z.string().optional().describe("Purchase order type code"),
-          responsibility_center: z.string().optional().describe("Responsibility center code"),
-          contract_type: z.string().optional().describe("Contract type code"),
-          award_method: z.string().optional().describe("Award method code"),
-          industry: z.string().optional().describe("Industry type code"),
+          purchase_order_type: z.string().optional().describe(contracts ? "Purchase order type, by the name the records show" : "Purchase order type code"),
+          responsibility_center: z.string().optional().describe(contracts ? "Responsibility center, by the name the records show (lines only)" : "Responsibility center code"),
+          contract_type: z.string().optional().describe(contracts ? "Contract type, by the name the records show" : "Contract type code"),
+          award_method: z.string().optional().describe(contracts ? "Award method, by the name the records show" : "Award method code"),
+          industry: z.string().optional().describe(contracts ? "Industry type, by the name the records show" : "Industry type code"),
           other_government_entities_code: z
             .string()
             .optional()

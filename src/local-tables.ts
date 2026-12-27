@@ -65,49 +65,85 @@ export interface CopyTable {
   changes: string;
   /** By API criterion name. */
   filters: Readonly<Record<string, Filter>>;
+  /** Inputs that can be a name here but only a code in the live API, with how such a code looks. */
+  codes?: Readonly<Record<string, RegExp>>;
   /** Rows no answer uses. */
   leaveOut?: string;
+  /** A column worked out over the matching rows, as "SQL as name", for the counts and sums. */
+  over?: string;
   /** What group_by can name: the SQL, and whether groups go by time. */
   groups: Readonly<Record<string, { sql: string; byTime?: boolean }>>;
 }
 
-/** The spec's facts for `lookups`: each column's names, with their codes where the file has them. */
-export const lookupFacts = (lookups: Readonly<Record<string, string | null>>): LocalQuery[] => [
-  { sql: Object.entries(lookups).map(([column, code]) => `select distinct '${column}' k, ${column} n, ${code ?? "null::varchar"} c from t`).join(" union all ") },
+/** The spec's facts for `lookups`: each column's names, with their codes where the file has them.
+ * `year` is the SQL of a year worked out from a date: its last one is kept, for yearFrom. */
+export const lookupFacts = (lookups: Readonly<Record<string, string | null>>, year?: string): LocalQuery[] => [
+  {
+    sql: [
+      ...Object.entries(lookups).map(([column, code]) => `select distinct '${column}' k, ${column}::varchar n, ${code ?? "null::varchar"} c from t`),
+      ...(year ? [`select 'last year' k, max(${year})::varchar n, null::varchar c from t`] : []),
+    ].join(" union all "),
+  },
 ];
 
 export const contains = (column: string): Filter => (c, { p }) => `contains(upper(${column}), upper(${p(c.value ?? "")}))`;
 export const exact = (column: string): Filter => (c, { p }) => `${column} = ${p(c.value ?? "")}`;
 /** Any case, the whole value. */
 export const sameText = (column: string): Filter => (c, { p }) => `upper(${column}) = upper(${p(c.value ?? "")})`;
-/** A code the copy knows, or a name written in full. */
+/** A code the copy knows, or a name written in full. A name with a code finds every spelling of it. */
 export const codeOrName = (column: string, codeColumn: string | null, what: string): Filter => (c, { p, lookup }) => {
   const v = c.value ?? "";
   const known = lookup(column);
   if (codeColumn && known.some((k) => k.code === v)) return `${codeColumn} = ${p(v)}`;
+  const code = known.find((k) => k.name?.toUpperCase() === v.toUpperCase())?.code;
+  if (codeColumn && code) return `${codeColumn} = ${p(code)}`;
   if (known.some((k) => k.name?.toUpperCase() === v.toUpperCase())) return `upper(${column}) = upper(${p(v)})`;
   throw new NotInCopyError(
     `BetaNYC's copy has no ${what} "${v.slice(0, 60)}"`,
     `Write the ${what} ${codeColumn ? "code, or its name" : "name"} as the records show it, or leave it out and group by it to see them all.`
   );
 };
-/** Both ends included. `past`: such a day cannot be after the download, so newer ones are the live API's. */
+/** A category column that can hold several, as "Black American + Women (Non-Minority)" and "2 + 9":
+ * a record matches each of its own. */
+export const oneOfSeveral = (column: string, codeColumn: string, what: string): Filter => (c, { p, lookup }) => {
+  const v = c.value ?? "";
+  const has = (text: string | null) => (text ?? "").toUpperCase().split(" + ").includes(v.toUpperCase());
+  const known = lookup(column);
+  const by = known.some((k) => has(k.code)) ? codeColumn : known.some((k) => has(k.name)) ? column : undefined;
+  if (!by) throw new NotInCopyError(`BetaNYC's copy has no ${what} "${v.slice(0, 60)}"`, `Write the ${what} code, or its name, as the records show it, or leave it out and group by it to see them all.`);
+  return `list_contains(string_split(upper(${by}), ' + '), upper(${p(v)}))`;
+};
+/** Both ends included; an end left out is open. `past`: such a day cannot be after the download, so
+ * newer ones are the live API's. */
 export const days = (column: string, what: string, past = false): Filter => (c, { p, table }) => {
-  const [from, to] = [realDate(c.start ?? ""), realDate(c.end ?? "")];
-  if (from > to) throw new BadFilterError(`${what}_from is after ${what}_to. Swap them.`);
-  if (past && from > table.dataDate) throw new NotInCopyError(`BetaNYC's copy was downloaded on ${table.dataDate}, before those dates`, "Ask about earlier dates.");
-  return `${column} between ${p(from)}::date and ${p(to)}::date`;
+  const from = c.start === undefined ? undefined : realDate(c.start);
+  const to = c.end === undefined ? undefined : realDate(c.end);
+  if (from !== undefined && to !== undefined && from > to) throw new BadFilterError(`${what}_from is after ${what}_to. Swap them.`);
+  if (past && from !== undefined && from > table.dataDate) throw new NotInCopyError(`BetaNYC's copy was downloaded on ${table.dataDate}, before those dates`, "Ask about earlier dates.");
+  return [from !== undefined && `${column} >= ${p(from)}::date`, to !== undefined && `${column} <= ${p(to)}::date`].filter(Boolean).join(" and ") || "true";
 };
 export const amounts = (column: string): Filter => (c, { p }) => {
-  const [from, to] = [amount(c.start ?? ""), amount(c.end ?? "")];
-  if (Number(from) > Number(to)) throw new BadFilterError("amount_min is more than amount_max. When left out, amount_min is 0 and amount_max is 99,999,999,999.");
-  return `${column} between ${p(from)}::decimal(18,2) and ${p(to)}::decimal(18,2)`;
+  const from = c.start === undefined ? undefined : amount(c.start);
+  const to = c.end === undefined ? undefined : amount(c.end);
+  if (from !== undefined && to !== undefined && Number(from) > Number(to)) throw new BadFilterError("amount_min is more than amount_max. Swap them.");
+  return [from !== undefined && `${column} >= ${p(from)}::decimal(18,2)`, to !== undefined && `${column} <= ${p(to)}::decimal(18,2)`].filter(Boolean).join(" and ") || "true";
 };
-/** A year the file does not have, worked out by BetaNYC from a date: `sql` is that year. */
-export const yearFrom = (sql: string, yearOf: (day: string) => number): Filter => (c, { p, table }) => {
+/** The API's ranges always have both ends, so rangeCriterion fills in one left out, with a date or
+ * amount the API takes for "no limit". The copy has records beyond some of those: open that end again. */
+export function openEnds(criteria: readonly Criteria[], input: Readonly<Record<string, unknown>>): Criteria[] {
+  return criteria.map((c) => {
+    if (c.type !== "range") return c;
+    const [from, to] = c.name === "current_amount" ? ["amount_min", "amount_max"] : [`${c.name}_from`, `${c.name}_to`];
+    const given = (k: string) => input[k] !== undefined && input[k] !== "";
+    return { ...c, start: given(from) ? c.start : undefined, end: given(to) ? c.end : undefined };
+  });
+}
+/** A year the file does not have, worked out by BetaNYC from a date: `sql` is that year. The table's
+ * lookups have its last one. */
+export const yearFrom = (sql: string): Filter => (c, { p, table, lookup }) => {
   const v = c.value ?? "";
   if (!/^\d{4}$/.test(v)) throw new BadFilterError('fiscal_year must be a 4-digit year, for example "2025".');
-  if (Number(v) > yearOf(table.dataDate)) throw new NotInCopyError(`BetaNYC's copy was downloaded on ${table.dataDate}, before year ${v}`, "Ask about an earlier year.");
+  if (Number(v) > Number(lookup("last year")[0]?.name)) throw new NotInCopyError(`BetaNYC's copy was downloaded on ${table.dataDate}, before year ${v}`, "Ask about an earlier year.");
   return `${sql} = ${p(v)}::integer`;
 };
 
@@ -136,6 +172,9 @@ export function whereOf(def: CopyTable, table: LocalTable, criteria: readonly Cr
   if (missing) throw missing;
   return { where: parts.join(" and ") || "true", values };
 }
+
+/** The matching rows, as something to select from. */
+const matching = (def: CopyTable, where: string) => (def.over ? `(select *, ${def.over} from t where ${where}) t where true` : `t where ${where}`);
 
 /** Text of a column as an answer gives it: "" for none, as from the API. */
 export const TEXT = (column: string, as = column) => `coalesce(${column}::varchar, '') as ${as}`;
@@ -179,7 +218,7 @@ export async function copyPage(store: LocalStore, def: CopyTable, r: PageRequest
     // Two steps, as in spending: pick the page by its narrow sort columns, then read the wide rows.
     const page = `select row_no, contract_id from t where ${where} and ${r.only} order by ${r.order}, t.row_no limit ${r.pageSize} offset ${offset}`;
     return [
-      { sql: `select ${r.kind} as kind, count(*) as n, ${r.measures} from t where ${where} group by 1 order by 1`, values },
+      { sql: `select ${r.kind} as kind, count(*) as n, ${r.measures} from ${matching(def, where)} group by 1 order by 1`, values },
       {
         sql: `with page as materialized (${page}) select ${r.columns} from t where ${where} and row_no in (select row_no from page) order by ${r.order}, t.row_no`,
         values,
@@ -210,11 +249,11 @@ export async function copyGroups(
   const { table, results } = await store.ask(def.spec.name, (t) => {
     const { where, values } = whereOf(def, t, r.criteria);
     return [
-      { sql: `select ${r.kind} as kind, count(*) as n, ${r.measures} from t where ${where} group by 1 order by 1`, values },
+      { sql: `select ${r.kind} as kind, count(*) as n, ${r.measures} from ${matching(def, where)} group by 1 order by 1`, values },
       { sql: `select count(*) k from (select ${g.sql} g from t where ${where} and ${r.only} group by 1)`, values },
       {
         sql:
-          `select coalesce(g::varchar, '') as "group", * exclude (g) from (select ${g.sql} g, ${r.groupMeasures} from t where ${where} and ${r.only} group by 1) ` +
+          `select coalesce(g::varchar, '') as "group", * exclude (g) from (select ${g.sql} g, ${r.groupMeasures} from ${matching(def, where)} and ${r.only} group by 1) ` +
           `order by ${g.byTime ? "g nulls last" : `${r.largest}, g nulls last`} limit ${r.pageSize} offset ${offset}`,
         values,
       },
@@ -222,6 +261,12 @@ export async function copyGroups(
   }, signal);
   const [counts, [count], groups] = results;
   return { table, counts, groups, total: Number(count.k) };
+}
+
+/** Whether the copy has a contract with this number, whatever the other filters are. */
+export async function hasContract(store: LocalStore, def: CopyTable, contract_id: string, signal?: AbortSignal): Promise<boolean> {
+  const { results } = await store.ask(def.spec.name, () => [{ sql: "select count(*) n from t where contract_id = $1", values: [contract_id] }], signal);
+  return Number(results[0][0].n) > 0;
 }
 
 /** What the copy is, how old, and how to ask the live API. */

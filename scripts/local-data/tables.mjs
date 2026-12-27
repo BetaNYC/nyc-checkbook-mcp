@@ -14,6 +14,7 @@ export const PATTERNS = {
   "day or none": "-?|[0-9]{4}-[0-9]{2}-[0-9]{2}",
   "US day or none": "-?|[0-9]{2}/[0-9]{2}/[0-9]{4}",
   whole: "[0-9]+",
+  "whole or none": "-?|[0-9]+",
   "yes or no": "((Yes|No) ?)?",
   "contract id": "(CTR|MAR|[A-Z]+1)[0-9]{3}[0-9A-Z*]*",
   "any id": ".+",
@@ -24,7 +25,7 @@ const text = (c) => `nullif(nullif("${c}", ''), '-')`;
 const day = (c) => `${text(c)}::date`;
 const usDay = (c) => `strptime(${text(c)}, '%m/%d/%Y')::date`;
 const money = (c) => `${text(c)}::decimal(18,2)`;
-const yes = (c) => `trim("${c}") = 'Yes'`;
+const yes = (c) => `case trim("${c}") when 'Yes' then true when 'No' then false end`;
 const names = (list) => ["", ...Object.values(CODES[list])];
 const code = (sql, list) => `case ${sql} ${Object.entries(CODES[list]).map(([k, name]) => `when ${q(name)} then ${q(k)}`).join(" ")} end`;
 /** The three digits of the agency are part of every citywide contract number. */
@@ -33,6 +34,10 @@ const agencyCode = (c) => `regexp_extract("${c}", '^(CTR|MAR|[A-Z]+1)([0-9]{3})'
 /** Kinds of citywide contract, from the document code. */
 const KINDS = { CT1: "contract", CTR: "contract", CTA1: "order", MA1: "master", MMA1: "master", MAR: "master", DO1: "delivery_order", RCT1: "revenue" };
 const kindOf = (c) => `case "${c}" ${Object.entries(KINDS).map(([k, v]) => `when ${q(k)} then ${q(v)}`).join(" ")} end`;
+/** One subcontract that has more than one M/WBE category is in the download once for each. Every row
+ * gets all of them, in one text ("Black American + Women (Non-Minority)"), and one row is kept. */
+const SUBCONTRACT = '"Prime Contract ID", "Vendor Record Type", "Sub Contract Reference ID"';
+const allOf = (sql) => `string_agg(distinct ${sql}, ' + ' order by ${sql}) over (partition by ${SUBCONTRACT})`;
 /** One value for the prime contract's rows, another for the sub-vendor rows. */
 const bySub = (sub, prime) => `case when "Vendor Record Type" = 'Sub Vendor' then ${sub} else ${prime} end`;
 
@@ -64,15 +69,16 @@ export const TABLES = {
       agency: text("Prime Contracting Agency"),
       agency_code: agencyCode("Prime Contract ID"),
       vendor: bySub(text("Sub Vendor"), text("Prime Vendor")),
-      mwbe_category: bySub(text("Sub Vendor M/WBE Category"), text("Prime Vendor M/WBE Category")),
-      mwbe_category_code: code(bySub('"Sub Vendor M/WBE Category"', '"Prime Vendor M/WBE Category"'), "mwbe_category"),
+      mwbe_category: bySub(allOf(text("Sub Vendor M/WBE Category")), text("Prime Vendor M/WBE Category")),
+      mwbe_category_code: bySub(allOf(code('"Sub Vendor M/WBE Category"', "mwbe_category")), code('"Prime Vendor M/WBE Category"', "mwbe_category")),
       purpose: bySub(text("Sub Contract Purpose"), text("Prime Contract Purpose")),
       current_amount: bySub(money("Sub Contract Current Amount"), money("Prime Contract Current Amount")),
       original_amount: bySub(money("Sub Contract Original Amount"), money("Prime Contract Original Amount")),
       spent_to_date: bySub(money("Sub Vendor Paid To Date"), money("Prime Vendor Spend to Date")),
       start_date: bySub(day("Sub Contract Start Date"), day("Prime Contract Start Date")),
       end_date: bySub(day("Sub Contract End Date"), day("Prime Contract End Date")),
-      registration_date: day("Prime Contract Registration Date"),
+      // Some sub-vendor rows lack the date their own contract has.
+      registration_date: `coalesce(${day("Prime Contract Registration Date")}, max(${day("Prime Contract Registration Date")}) over (partition by "Prime Contract ID"))`,
       version: '"Prime Contract Version"::integer',
       parent_contract_id: text("Parent Contract ID"),
       contract_type: text("Prime Contract Type"),
@@ -95,14 +101,21 @@ export const TABLES = {
       prime_purpose: bySub(text("Prime Contract Purpose"), "null"),
       sub_contract_status: text("Subcontract Status"),
       sub_contract_reference_id: text("Sub Contract Reference ID"),
-      // Two contracts are in the download four times each. The latest version with the most spent is the
-      // contract; the others stay in the file, marked, and are left out of every answer.
-      is_repeat: `"Vendor Record Type" = 'Prime Vendor' and row_number() over (partition by "Prime Contract ID", "Vendor Record Type" order by "Prime Contract Version"::integer desc, "Prime Vendor Spend to Date"::decimal(18,2) desc) > 1`,
+      // Two contracts are in the download four times each: the latest version with the most spent is the
+      // contract. About 1,900 subcontracts are in it more than once, the same but for the M/WBE
+      // category. The others stay in the file, marked, and are left out of every answer.
+      is_repeat: `row_number() over (partition by ${SUBCONTRACT} order by "Prime Contract Version"::integer desc, "Prime Vendor Spend to Date"::decimal(18,2) desc) > 1`,
     },
     money: ["current_amount", "original_amount", "spent_to_date"],
     // Delivery orders last, by the agreement they are under: most questions never read them.
     order: "kind = 'delivery_order', kind, case when kind = 'delivery_order' then parent_contract_id end, agency_code, registration_date, contract_id",
-    rules: { "every row has a kind and an agency code": "kind is null or not regexp_full_match(coalesce(agency_code, ''), '[0-9]{3}')" },
+    rules: {
+      "every row has a kind and an agency code": "kind is null or not regexp_full_match(coalesce(agency_code, ''), '[0-9]{3}')",
+      // The rows of one subcontract may differ only in their M/WBE category, or keeping one would lose something.
+      "repeats of a subcontract say the same":
+        "kind = 'sub_vendor' and is_repeat and (contract_id, sub_contract_reference_id, vendor, current_amount, spent_to_date, sub_contract_status) not in " +
+        "(select (contract_id, sub_contract_reference_id, vendor, current_amount, spent_to_date, sub_contract_status) from read_parquet(FILE) where kind = 'sub_vendor' and not is_repeat and vendor is not null)",
+    },
   },
 
   "contracts-pending": {
@@ -196,7 +209,7 @@ export const TABLES = {
       "Award Method", "Industry", "PIN", "Location", "Grant Name", "Expenditure Type", "Funding Source", "Program", "Project",
     ],
     checks: {
-      "Contract ID": "any id", "Record Type": ["Agreement", "Release", "Line"], "Purchase Order Type": ["BLANKET AGREEMENT", "PLANNED AGREEMENT", "PURCHASE ORDER"],
+      "Contract ID": "any id", "Number of Releases": "whole or none", "Record Type": ["Agreement", "Release", "Line"], "Purchase Order Type": ["BLANKET AGREEMENT", "PLANNED AGREEMENT", "PURCHASE ORDER"],
       ...Object.fromEntries(["Line", "Release", "Contract"].flatMap((k) => ["Current Amount", k === "Line" ? "Original amount" : "Original Amount", "Invoiced Amount"].map((m) => [`${k} ${m}`, "money or none"]))),
       "Start Date": "US day or none", "End Date": "US day or none", "Approved Date": "US day or none",
     },
@@ -204,7 +217,7 @@ export const TABLES = {
       kind: `case "Record Type" when 'Agreement' then 'contract' when 'Release' then 'release' else 'line' end`,
       contract_id: '"Contract ID"',
       purchase_order_type: '"Purchase Order Type"',
-      number_of_releases: `try_cast(${text("Number of Releases")} as integer)`,
+      number_of_releases: `${text("Number of Releases")}::integer`,
       release_number: text("Release Number"),
       line_number: text("Line Number"),
       shipment_number: text("Shipment Number"),
@@ -231,6 +244,8 @@ export const TABLES = {
       funding_source: text("Funding Source"),
       program: text("Program"),
       project: text("Project"),
+      // One purchase order is in the download twice, word for word.
+      is_repeat: `"Record Type" = 'Agreement' and row_number() over (partition by "Contract ID", "Record Type") > 1`,
     },
     money: ["current_amount", "original_amount", "invoiced_amount"],
     order: "kind, contract_id, try_cast(release_number as integer), try_cast(line_number as integer), try_cast(shipment_number as integer)",
