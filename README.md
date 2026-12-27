@@ -504,7 +504,7 @@ What to know about the answers:
 * **A contract the copy does not have** is looked up in the live API.
 * **Notes on NYCHA purchase orders are left out**, because some name a tenant or a worker. Agreements keep their titles, without most staff names, email addresses and phone numbers, and lines keep their item descriptions.
 * **Two borough offices had their manager's name** in NYCHA's responsibility centers. The copies keep the office and leave out the name.
-* **Names of people are left out of NYCHA's contracts too**, by the same rule as [in its spending](#nycedc-and-nycha-spending): a contract's number is in both, so a name left out of one must not be in the other. A title or description that has the vendor's own name goes with it. With `live=true`, a vendor that is a child, a guardian, an estate or a joint payee is left out, and every other vendor is named as Checkbook NYC publishes it.
+* **Names of people are left out of NYCHA's contracts too**, by the same rule as [in its spending](#nycedc-and-nycha-spending): a contract's number is in both, so a name left out of one must not be in the other. A title or description that has the vendor's own name goes with it. With `live=true`, a vendor that is a child, a guardian, an estate or a joint payee is left out and no search by name or title finds or counts one, and every other vendor is named as Checkbook NYC publishes it.
 * **Some NYCHA orders' lines do not add up to the order.** With `records="lines"`, the sums leave out the lines of those orders, and `lines_left_out_of_current_amount` and `lines_left_out_of_invoiced_amount` say how many. Each line listed says `current_amount_adds_up` and `invoiced_amount_adds_up`.
 * **A name match is not proof** that two records are the same company or group.
 

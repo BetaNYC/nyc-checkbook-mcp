@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { serverInstructions, SERVER_INSTRUCTIONS } from "../dist/betanyc.js";
 import { newDir, removeDir } from "./helpers/local-data.mjs";
 import { buildContracts, buildTable, CITY, city, edc, nycha, nychaCheck, pending, sub, withCopies } from "./helpers/local-tables.mjs";
+import { freshUpstream } from "./helpers/upstream.mjs";
 
 let dir;
 before(() => {
@@ -603,6 +604,8 @@ test("a NYCHA vendor's name that is left out of its spending is not in its contr
   for (const f of ["nycha-organizations", "nycha-contract-organizations"]) assert.deepEqual(JSON.parse(readFileSync(new URL(`../scripts/local-data/${f}.json`, import.meta.url), "utf8")).filter(live.privateNychaVendor), []);
   const never = ["GUARDIAN AD LITEM GAL PAT ROE", "PAT ROE OR KIM ROE", "PAT ROE M/N/G OF KIM ROE", "ESTATE OF PAT ROE"];
   const people = ["PAT ROE", "PAT ROE DBA ACME WORKS INC"];
+  // A name of short words only is taken out of a title too.
+  const short = "ESTATE OF XU LI";
   const named = ["ACME WORKS LLC", "CON EDISON"];
   const vendors = [...never, ...people, ...named];
   const hidden = file.LEAVE_OUT_PEOPLE_ON_CONTRACTS ? [...never, ...people] : never;
@@ -613,7 +616,8 @@ test("a NYCHA vendor's name that is left out of its spending is not in its contr
       const o = { "Contract ID": `BA${i}`, Vendor, Purpose: `Hearing Officer Services - ${Vendor.replace(/^GUARDIAN AD LITEM GAL /, "")}` };
       return [nycha("Agreement", o), nycha("Release", o), nycha("Line", { ...o, "Item Description": `SERVICES BY ${Vendor}` })];
     });
-    buildTable(d, "contracts-nycha", rows);
+    const xu = { "Contract ID": "BA99", Vendor: short, Purpose: "Services by Li Xu" };
+    buildTable(d, "contracts-nycha", [...rows, nycha("Agreement", xu), nycha("Release", xu), nycha("Line", { ...xu, "Item Description": "WORK OF XU LI" })]);
     buildTable(d, "spending-nycha", vendors.map((Vendor, i) => nychaCheck({ "Document ID": `C${i}`, "Contract ID": `BA${i}`, Vendor, "Check Amount": "10.00" })));
     await withTools(async ({ ask, calls }) => {
       for (const [i, name] of vendors.entries()) {
@@ -627,8 +631,9 @@ test("a NYCHA vendor's name that is left out of its spending is not in its contr
         }
       }
       for (const records of ["contracts", "releases", "lines"]) {
+        assert.doesNotMatch((await ask("search_nycha_contracts", { contract_id: "BA99", records })).text, /\bXU\b/i);
         const g = await ask("search_nycha_contracts", { group_by: "vendor", records });
-        assert.equal(g.json.groups.find((x) => x.vendor === LABEL)[records], hidden.length);
+        assert.equal(g.json.groups.find((x) => x.vendor === LABEL)[records], hidden.length + 1);
         for (const n of hidden) assert.ok(!g.text.includes(n), n);
         for (const args of [{ vendor_name: "roe" }, { vendor_name: "PAT ROE OR KIM ROE", vendor_match: "exact" }, { vendor_name: "litem" }, { purpose: "kim roe" }, { vendor_name: "may be a person" }]) {
           const r = await ask("search_nycha_contracts", { ...args, records });
@@ -646,6 +651,35 @@ test("a NYCHA vendor's name that is left out of its spending is not in its contr
       assert.deepEqual(r.json.records.map((x) => x.vendor), vendors.map((v) => (never.includes(v) ? LABEL : v)));
       assert.doesNotMatch(r.text, /KIM ROE|LITEM/);
       assert.match(r.text, /every other vendor is named here as Checkbook NYC publishes it/);
+      freshUpstream(); // no waiting between the calls
+      // A search by a name or a title: one that is left out is not counted either, on any page. The stub matches and cuts pages as the API does.
+      const api = (all) => async (_url, init) => {
+        const xml = String(init.body), at = (t) => Number(xml.match(new RegExp(`<${t}>([0-9]+)</${t}>`))[1]);
+        const word = xml.match(/<name>(?:vendor_name|purpose)<\/name>\s*<type>value<\/type>\s*<value>([^<]*)</)[1];
+        const found = all.filter((v) => v.toLowerCase().includes(word.toLowerCase()));
+        const page = found.slice(at("records_from") - 1, at("records_from") - 1 + at("max_records"));
+        return new Response(`<response><status><result>success</result></status><result_records><record_count>${found.length}</record_count>${page.length ? `<t>${page.map((v) => row(v).replace("</transaction>", `<item_description>FOR ${v}</item_description></transaction>`)).join("")}</t>` : ""}</result_records></response>`, { status: 200 });
+      };
+      globalThis.fetch = api(vendors);
+      const nobody = await ask("search_nycha_contracts", { vendor_name: "NOBODY AT ALL", live: true, page_size: 1 });
+      const same = (x) => ({ ...x.json, request: undefined, source: undefined });
+      for (const by of ["vendor_name", "purpose"]) {
+        for (const n of never) assert.deepEqual(same(await ask("search_nycha_contracts", { [by]: n, live: true, page_size: 1 })), same(nobody), "as if nobody had that name");
+        for (const page of [1, 2, 3]) {
+          const roe = (await ask("search_nycha_contracts", { [by]: "roe", live: true, page, page_size: 1 })).json;
+          assert.deepEqual([roe.total_records, roe.has_more, roe.records.map((x) => x.vendor)], [people.length, page < people.length, people.slice(page - 1, page)]);
+        }
+      }
+      assert.match(nobody.text, /no search by name or title finds one, so no match does not mean that there is none/);
+      // Words that match more than is read at once: the pages are Checkbook NYC's own, still without the names.
+      globalThis.fetch = api([...never, ...Array.from({ length: 1500 }, (_, i) => `ROE WORKS ${i} INC`)]);
+      const many = (page) => ask("search_nycha_contracts", { vendor_name: "roe", live: true, page, page_size: 500 });
+      assert.deepEqual([(await many(1)).json.records.length, (await many(3)).json.records.length, (await many(4)).json.records.length], [500 - never.length, 500, never.length]);
+      // By its number the contract is there, without the name, in no field.
+      globalThis.fetch = async () => new Response(`<response><status><result>success</result></status><result_records><record_count>1</record_count><t>${row(never[1]).replace("</transaction>", `<item_description>FOR ${never[1]}</item_description></transaction>`)}</t></result_records></response>`, { status: 200 });
+      const one = await ask("search_nycha_contracts", { contract_id: "BA1", live: true });
+      assert.equal(one.json.records[0].vendor, LABEL);
+      assert.doesNotMatch(one.text, /ROE/);
     }, d);
   } finally {
     removeDir(d);

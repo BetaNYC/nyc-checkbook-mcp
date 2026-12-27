@@ -203,9 +203,13 @@ const WORK_WORD =
   "\\b(ARCHITECT(S|URE|URAL)?|LANDSCAPE|DESIGN|ENGINEER(S|ING|ED)?|CONSULT(ING|ANT|ANTS)|CPA|LAW|LEGAL|ENERGY|GAS|STEAM|PLUMBING|HEATING|ELECTRIC(AL)?|ELEVATORS?|TESTING|TRAINING|TRUST|MARSHALS?|COURT|REPORT(ER|ERS|ING)|CARPENT(RY|ERS?)|CLEANING|FIRE|SAFETY|SECURITY|CCTV|" +
   "ENVIRONMENTAL|EQUIPMENT|SUPPLY|SUPPLIES|PARTS|REPLACEMENT|LOCKS?|FOOD|CATERING|KITCHEN|OFFICE|GENERAL|SMALL|PUBLIC|REPAIRS?|PAINTING|CABINETS?|MEDICINE|PRODUCTS?|STANDARD|ALL|WITH)\\b";
 const nameWordsOf = (sql) => `list_filter(string_split(trim(regexp_replace(${[BUSINESS_WORD, NOT_A_NAME, WORK_WORD].reduce(without, `upper(${sql})`)}, '[^A-Z]+', ' ', 'g')), ' '), lambda x: length(x) > 2)`;
-/** Text of a contract's record, but none where the vendor's name is left out and `most` or more of its own words are in the text: some titles are
- * "Hearing Officer Services - Pat Roe". */
-const withoutVendor = (sql, column, most) => `case when ${contractNamed} or len(list_intersect(${nameWordsOf('"Vendor"')}, ${nameWordsOf(`coalesce("${column}", '')`)})) < ${most} then ${sql} end`;
+/** The same words, short ones too: a name can be only short words, "XU LI". */
+const allWordsOf = (sql) => `list_filter(string_split(trim(regexp_replace(${[BUSINESS_WORD, NOT_A_NAME, WORK_WORD].reduce(without, `upper(${sql})`)}, '[^A-Z]+', ' ', 'g')), ' '), lambda x: length(x) > 1)`;
+/** Text of a contract's record, but none where the vendor's name is left out and `most` or more of its own words, or all of them, are in the text: some
+ * titles are "Hearing Officer Services - Pat Roe". */
+const withoutVendor = (sql, column, most) =>
+  `case when ${contractNamed} or len(list_intersect(${nameWordsOf('"Vendor"')}, ${nameWordsOf(`coalesce("${column}", '')`)})) < ${most} ` +
+  `and not (len(${allWordsOf('"Vendor"')}) > 1 and list_has_all(${allWordsOf(`coalesce("${column}", '')`)}, ${allWordsOf('"Vendor"')})) then ${sql} end`;
 /** Shapes no finished NYCHA file may have in a contract's vendor: another way than the rule that chose the names. */
 const SHAPES_ON_CONTRACT = "'AD.LITEM|[A-Z] ?/ ?N ?/ ?G|J ?/ ?W ?/ ?O|INFANT|ESTATE OF|DECEASED|GUARDIAN (OF|FOR) |(LEGAL|NATURAL) GUARDIAN'";
 const shapeOnContract = (sql) => `(regexp_matches(upper(${sql}), ${SHAPES_ON_CONTRACT}) or regexp_matches(upper(${sql}), '^[^0-9]*/ ?OR\\b[^0-9]*$') and not regexp_matches(upper(${sql}), ${q(ORGANIZATION_ENDING)}))`;

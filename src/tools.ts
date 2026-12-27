@@ -29,7 +29,7 @@ import { readOnlyAnnotations, type ToolAnnotations } from "./betanyc-tools.js";
 import { textResult, showing, GuidanceError, guard } from "./answers.js";
 import {
   valueCriteria, rangeCriterion, GET_CONTRACT_MAX, runSearch, REVENUE_FISCAL_YEAR_UNSUPPORTED_MESSAGE, isRegisteredRevenueFiscalYear, VENDOR_NAME_UNSUPPORTED_MESSAGE,
-  contractsColumns, sendsFiscalYear, nychaTooBroad, NYCHA_TOO_BROAD_RULE, NYCHA_TOO_BROAD_MESSAGE, FISCAL_YEAR_AMOUNTS_NOTE, nychaContractsColumns, NYCHA_PURPOSE_NOTE, withoutPrivateNotes,
+  contractsColumns, sendsFiscalYear, nychaTooBroad, NYCHA_TOO_BROAD_RULE, NYCHA_TOO_BROAD_MESSAGE, FISCAL_YEAR_AMOUNTS_NOTE, nychaContractsColumns, NYCHA_PURPOSE_NOTE, withoutPrivateNotes, privateNychaVendor,
   nycedcContractsColumns, contractsCriteria, nycedcContractsCriteria, nychaContractsCriteria,
 } from "./requests.js";
 import {
@@ -777,7 +777,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             const found = (more?: Record<string, unknown>, edit?: Parameters<typeof runSearch>[8]) =>
               runSearch("search_nycha_contracts", "Contracts_NYCHA", nychaContractsColumns(criteria), criteria, input.page, input.page_size, { ...note, ...more }, contracts && signal, edit);
             // The copy leaves these notes out, so an answer from the API instead of the copy does too.
-            return contracts ? found({ purpose_note: NYCHA_PURPOSE_NOTE }, { row: withoutPrivateNotes, says: "notes on purchase orders, and most staff names, email addresses and phone numbers in titles, and vendors that are a child, a guardian, an estate or a joint payee, left out" }) : found();
+            return contracts ? found({ purpose_note: NYCHA_PURPOSE_NOTE }, { row: withoutPrivateNotes, unfindable: input.vendor_name || input.purpose ? (r) => privateNychaVendor(r.vendor) : undefined, says: "notes on purchase orders, and most staff names, email addresses and phone numbers in titles, and vendors that are a child, a guardian, an estate or a joint payee, left out" }) : found();
           });
         })
     ),

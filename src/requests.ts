@@ -45,6 +45,9 @@ export function rangeCriterion(
 /** Rows get_contract asks for (one per contract version or line). */
 export const GET_CONTRACT_MAX = 10;
 
+/** Records a search by a NYCHA name reads at once. The most any name that is left out had in 2026 is 66. */
+const FIRST_RECORDS = 1000;
+
 
 export async function runSearch(
   tool: string,
@@ -55,21 +58,25 @@ export async function runSearch(
   page_size: number,
   extra?: Record<string, unknown>,
   canceled?: AbortSignal,
-  /** A change to each record, and what the answer says of it. */
-  edit?: { row: (record: Record<string, unknown>) => Record<string, unknown>; says: string }
+  /** A change to each record, and what the answer says of it. `unfindable`: records a search by a name must not find or count. */
+  edit?: { row: (record: Record<string, unknown>) => Record<string, unknown>; says: string; unfindable?: (record: Record<string, unknown>) => boolean }
 ): Promise<CallToolResult> {
   // The API accepts up to 20,000 records per call (confirmed by the
   // Comptroller's office, 2026-07-28). We previously clamped to 1,000, which
   // silently capped anyone asking for more and wasted the 1 req/sec budget by
   // forcing extra calls. Same bug class as New-York-City-Budget#42.
   const pageSize = Math.min(page_size, MAX_RECORDS_PER_CALL);
-  const result = await callCheckbookApi({
-    type_of_data: domain,
-    records_from: (page - 1) * pageSize + 1,
-    max_records: pageSize,
-    criteria,
-    response_columns: columns,
-  }, canceled);
+  const from = (page - 1) * pageSize;
+  const get = (start: number, max: number) => callCheckbookApi({ type_of_data: domain, records_from: start + 1, max_records: max, criteria, response_columns: columns }, canceled);
+  let result: Awaited<ReturnType<typeof get>>;
+  if (edit?.unfindable) {
+    // The count of the matches would say that a name left out is there. So the first records are read at once, whatever the page, and those
+    // are taken out before anything is counted. Only words that match more than a thousand records keep Checkbook NYC's own count.
+    const first = await get(0, FIRST_RECORDS);
+    const kept = first.records.filter((r) => !edit.unfindable!(r));
+    if (first.total_records <= FIRST_RECORDS) result = { total_records: first.total_records - (first.records.length - kept.length), records: kept.slice(from, from + pageSize) };
+    else result = { total_records: first.total_records, records: (from + pageSize <= FIRST_RECORDS ? first.records.slice(from, from + pageSize) : (await get(from, pageSize)).records).filter((r) => !edit.unfindable!(r)) };
+  } else result = await get(from, pageSize);
 
   // No `error` field here: callCheckbookApi THROWS on any upstream failure
   // (issue #21), which guard() turns into an isError result. So total_records is
@@ -334,8 +341,8 @@ const CENTER_RE = new RegExp(CENTER_MANAGER, "i");
 export function withoutPrivateNotes(record: Record<string, unknown>): Record<string, unknown> {
   if (record.contract_type) record = { ...record, contract_type: String(record.contract_type).replace(/[ ?]*created at the request of .*$/i, "") };
   if (record.responsibility_center) record = { ...record, responsibility_center: String(record.responsibility_center).replace(CENTER_RE, "$1") };
-  // The title can have the name too.
-  if (privateNychaVendor(record.vendor)) return { ...record, vendor: NAME_LEFT_OUT, purpose: "" };
+  // The title and the item can have the name too.
+  if (privateNychaVendor(record.vendor)) return { ...record, vendor: NAME_LEFT_OUT, purpose: "", ...(record.item_description ? { item_description: "" } : {}) };
   if (!record.purpose) return record;
   // On the title as it came, as in the build: the names rule can take out the very word that says to blank it.
   const title = /^(BLANKET|PLANNED) AGREEMENT$/i.test(String(record.purchase_order_type ?? "")) && !/RELOCATION SERVICES DEP|\bATTN\b|\bM(R|S|RS)[.] /i.test(String(record.purpose));
@@ -347,7 +354,7 @@ export function withoutPrivateNotes(record: Record<string, unknown>): Record<str
       : "",
   };
 }
-export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too, and the names of borough managers in responsibility centers. A vendor that is a child, a guardian, an estate or a joint payee is left out; every other vendor is named here as Checkbook NYC publishes it, also people whose name BetaNYC's own copy leaves out.";
+export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too, and the names of borough managers in responsibility centers. A vendor that is a child, a guardian, an estate or a joint payee is left out, and no search by name or title finds one, so no match does not mean that there is none; every other vendor is named here as Checkbook NYC publishes it, also people whose name BetaNYC's own copy leaves out.";
 
 /** Response columns for a NYCHA contracts search, given the criteria it sends. */
 export function nychaContractsColumns(criteria: Criteria[]): string[] {
