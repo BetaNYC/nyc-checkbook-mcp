@@ -44,7 +44,8 @@ test("NYCHA: each line's own share is added up, once, and voided checks are left
   await withCopies(dir, async ({ ask, calls }) => {
     const all = (await ask("sum_spending", { entity: "nycha" })).json;
     assert.deepEqual(all.totals, { records: PEOPLE.length + 7, amount_spent: `${PEOPLE.length + 118}.00` }); // 10 + 20 + 70 + 44 people + 3 + 4 + 5 + 6
-    assert.deepEqual((await ask("sum_spending", { entity: "nycha", group_by: "spending_category" })).json.groups.map((g) => [g.spending_category, g.amount_spent]), [["Payroll", "70.00"], ["Section 8", `${landlords + 9}.00`], ["Other", `${PEOPLE.length - landlords + 3}.00`], ["Contracts", "36.00"]]);
+    assert.deepEqual(Object.fromEntries((await ask("sum_spending", { entity: "nycha", group_by: "spending_category" })).json.groups.map((g) => [g.spending_category, g.amount_spent])),
+      { Payroll: "70.00", Contracts: "36.00", "Section 8": `${landlords + 9}.00`, Other: `${PEOPLE.length - landlords + 3}.00` });
     assert.deepEqual((await ask("sum_spending", { entity: "nycha", group_by: "issue_month" })).json.groups.map((g) => g.issue_month), ["2024-01", "2025-03"]);
     for (const [args, n] of [
       [{ fiscal_year: "2025" }, PEOPLE.length + 6], [{ issue_date_from: "2024-01-01", issue_date_to: "2024-12-31" }, 1], [{ spending_category: "s8" }, landlords + 2], [{ spending_category: "p" }, 1], [{ payee_name: "edison" }, 1], [{ contract_id: "PO1000002" }, 3], [{ keyword: "red hook", amount_min: 20 }, 2], [{ issue_date_from: "2025-01-01" }, PEOPLE.length + 6],
@@ -99,7 +100,7 @@ test("NYCHA: no person's name is in the file or an answer", async () => {
   const words = /robin|jones|\bdoe\b|\broe\b|landlord|stipend worker|lee\.worker|555-0100|SOAP|ROOFS/i;
   await withCopies(dir, async ({ ask }) => {
     for (const payee_name of ["robin", "doe", "roe", "landlord", "NYC", "may be a person"]) assert.equal((await ask("search_spending", { entity: "nycha", payee_name })).json.total_records, 0, payee_name);
-    const r = await ask("search_spending", { entity: "nycha", page_size: 100 });
+    const r = await ask("search_spending", { entity: "nycha", page_size: 1000 });
     assert.equal(r.json.records.filter((x) => x.payee_name === "Name left out by BetaNYC: may be a person").length, PEOPLE.length);
     assert.doesNotMatch(r.text, words);
     assert.match(r.json.answered_by, /left out payee names that may be a person's/);
@@ -152,6 +153,7 @@ test("the build stops at a check status or category it does not know", () => {
     for (const kept of [{ "Release Number": "PAT ROE" }, { Project: "ROE, PAT" }]) refuses([nychaCheck({ "Amount Spent": "30.00", "Spending Category": "Other", Vendor: "PAT ROE", ...kept })], /another column repeats a name that is left out/);
     // One of two payees, too.
     for (const kept of [{ Project: "ROE, KIM" }, { "Release Number": "PAT ROE" }]) refuses([nychaCheck({ "Amount Spent": "30.00", "Spending Category": "Other", Vendor: "PAT ROE AS GUARDIAN OF KIM ROE", ...kept })], /another column repeats a name that is left out/);
+    for (const [Vendor, Project] of [["P. ROE", "ROE, P."], ["PAT ROE (INFANT)", "PAT ROE"]]) refuses([nychaCheck({ "Amount Spent": "30.00", "Spending Category": "Other", Vendor, Project })], /another column repeats a name that is left out/);
     // One check number on two payments that nothing tells apart.
     for (const o of [{ Vendor: "OTHER INC" }, { "Issue Date": "2025-03-05" }]) refuses([nychaCheck({ "Amount Spent": "20.00", "Check Amount": "30" }), nychaCheck(o)], /two payees or two dates/);
     assert.throws(() => buildTable(d, "spending-nycedc", [nycedcCheck({ "Other Government Entities": "TRUST FOR GOVERNORS ISLAND" })]), (e) => /does not know how to read/.test(String(e.stderr)));

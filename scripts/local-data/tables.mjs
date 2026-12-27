@@ -111,11 +111,13 @@ const KNOWN_ORGANIZATIONS = JSON.parse(readFileSync(new URL("./nycha-organizatio
 /** Signs of a person, or of a payment to more than one payee. The last two: somebody who works alone, such as an arbitrator, and a letter the rules below cannot read. */
 const PERSON =
   "[A-Z]/N/G|\\bN/G\\b|INFANT|\\bINF\\b|\\bMINOR\\b|J/W/O|GUARDIAN|BENEFIT OF|ESTATE OF|DECEASED|ADMINISTRAT(OR|RIX)|EXECUT(OR|RIX)|INDIVIDUALLY|C/O|F/?B/?O|A/K/A|ATTORNEY|ATTYS?\\b|\\bESQ|\\b(MR|MRS|MS|MISS|DR)[. ]|" +
-  "\\b(AS|AND|OR|MBR|MEMBER|MGR|MANAGER|OWNER|TRUSTEE|TRUST|PRES|PRESIDENT|AGENT|SOLE|PROP|PROPRIETOR|HUSBAND|WIFE|DBA|PTR|PTRS|ET AL|FAMILY|MARSHAL|SHERIFF)\\b|D/B/A|&.*\\b(LLP|PLLC|P[.]?C)\\b|\\b(ARBITRATOR|MEDIATOR|REFEREE)\\b|\\bON BEHALF|\\b(M[.]N[.]G|J[.]W[.]O|F[.]B[.]O|O[.]B[.]O|D[.]B[.]A)\\b|\\bC[.]O[.]|[^ -~]";
-/** Two or more words, then a mark that can join a person to a company: "PAT ROE/ROE CONSULTING INC". Many companies have one too, so those BetaNYC
- * read are on the list; a new one stays without a name until somebody reads it. Section 8's rule covers this another way. */
-const JOINED = "^[^ ,&]+[ ,]+[^ ,&].*([/+;:(]| -|- |-.* (INC|LLC|CORP|CO)\\b.*(INC|LLC|CORP)\\b)|/ ?[A-Z'.-]+ [A-Z]|, *[A-Z'.-]+ .*\\b(LLP|PLLC)\\b";
-const JOINED_AND = "^[^ ,&]+[ ,]+[^ ,&].*&";
+  "\\b(AS|AND|OR|MBR|MEMBER|MGR|MANAGER|OWNER|TRUSTEE|TRUST|PRES|PRESIDENT|AGENT|SOLE|PROP|PROPRIETOR|HUSBAND|WIFE|DBA|PTR|PTRS|ET AL|FAMILY|MARSHAL|SHERIFF)\\b|D/B/A|&.*\\b(LLP|PLLC|P[.]?C)\\b|\\b(ARBITRATOR|MEDIATOR|REFEREE|CONSERVATOR|CUSTODIAN|RECEIVER|OBO|FBO)\\b|\\bON BEHALF|\\bEST[.] OF|\\bDEC'D|\\b([A-Z][.]N[.]G|A[.]K[.]A|J[.]W[.]O|F[.]B[.]O|O[.]B[.]O|D[.]B[.]A)\\b|\\bC[.]O[.]|[^ -~]";
+/** A mark that can join a person to a company, on either side of it: "PAT ROE/ROE CONSULTING INC". Many companies have one too, so those BetaNYC
+ * read are on the list; a new one stays without a name until somebody reads it. A comma before INC, and the like, is none. Section 8's rule covers this
+ * another way. */
+const JOINED = "[/+;:(]| -|- |^[^ ]+ [^ ].*[A-Z]-[A-Z]|[A-Z]-[A-Z]+ [A-Z]+ (INC|LLC|CORP)|, *[A-Z'.-]+ .*[A-Z]";
+const LEGAL_COMMA = "[ ,]*,[ ,]*(INC|INCORPORATED|LLC|CORP|CORPORATION|CO|LTD|LP|LLP)\\b";
+const JOINED_AND = "^[^ ,&]+[ ,]+[^ ,&].*&|& ?[A-Z'-]{2,} [A-Z'-]{2,} ";
 const AND_TRADE = "^[^&]*& (ASSOCIATES|SONS|MANAGEMENT|HEATING)\\b[^&]*$";
 /** Kinds of payment that go to people: no payee of these is named, whatever the name says. */
 const TO_PEOPLE = "^(ACCRUED CONTINGENCY LIABILITY|TEMPORARY STAFF|LOCAL CARFARE)|STIPEND|SELF SUFF|\\b(FSS|F S S)\\b|SETTLEMENT";
@@ -146,13 +148,13 @@ const nameWords = without(without(without(apart, "'S\\b"), BUSINESS_WORD), NOT_A
 /** A word that could be read aloud, so part of a name, and an initial: two of the first, or one of each, can be somebody. */
 const WORD = "\\b([A-Z]+[AEIOUY]|[A-Z]*[AEIOUY][A-Z]+|NG)\\b";
 const SOMEBODY = `${WORD}.*${WORD}|\\b[A-Z]\\b.*${WORD}|${WORD}.*\\b[A-Z]\\b`;
-/** Two letters that cannot be a word, so maybe initials, at the start and a word after them, with no street: "JR ROE REALTY LLC". */
-const INITIALS = `^ *[B-DF-HJ-NP-TV-XZ]{2} .*${WORD}`;
-const STREET_OR_PLACE = "^(ST|MT|BK|BX|NW|SW|NY) |\\b(AVE|AVENUE|STREET|ST|BLVD|BOULEVARD|ROAD|RD|PLACE|[0-9]+)\\b";
+/** Two or three letters that cannot be a word, so maybe initials, and a word beside them, with no street: "JR ROE REALTY LLC". */
+const INITIALS = `^ *[B-DF-HJ-NP-TV-XZ]{2,3} .*${WORD}|${WORD}.* [B-DF-HJ-NP-TV-XZ]{2}\\b`;
+const STREET_OR_PLACE = "^(ST|MT|BK|BX|NW|SW|NY) |\\b(AVE|AVENUE|STREET|ST|BLVD|BOULEVARD|ROAD|RD|PLACE)\\b";
 /** Words of NOT_A_NAME that are surnames too, right after a first name or an initial, or before one and a comma. */
 const PLACE_SURNAME =
   "(EAST|WEST|NORTH|SOUTH|EASTERN|GRAND|CORNER|BRIDGE|LOW|MASTER|TOWN|SHORE|SENIOR|YORK|CHURCH|HOUSE|BEDFORD|CROWN|HAVEN|FORDHAM|TREMONT|BRIGHTON|RIDGEWOOD|KINGSBRIDGE|LAURELTON|ELMHURST|WOODSIDE|EASTCHESTER|JAMAICA|ISLAND|STATEN|ASTORIA|MANHATTAN|FAR|CITY|OCEAN|URBAN)";
-const PLACE_PERSON = `^([A-Z]+[AEIOUY]|[A-Z]*[AEIOUY][A-Z]+|[A-Z][.]?)( [A-Z][.]?)? ${PLACE_SURNAME}\\b|^${PLACE_SURNAME}, ?[A-Z]+`;
+const PLACE_PERSON = `^([0-9]+ )?([A-Z]+[AEIOUY]|[A-Z]*[AEIOUY][A-Z]+|[A-Z][.]?)( [A-Z][.]?)? ${PLACE_SURNAME}\\b|^${PLACE_SURNAME}, ?[A-Z]+`;
 const businessOnly =
   `(not regexp_matches(trim(regexp_replace(${unstuck}, '[ .]+', ' ', 'g')), ${q(PLACE_PERSON)}) and (not regexp_matches(${nameWords}, ${q(INITIALS)}) or regexp_matches(${vendor}, ${q(STREET_OR_PLACE)})) and regexp_matches(upper("Vendor"), ${q("[0-9]|" + BUSINESS_WORD)}) and not regexp_matches(case when regexp_matches("Vendor", '^ *[0-9]') then ${without(without(without(apart, PLACE), BUSINESS_WORD), NOT_A_NAME)} else ${nameWords} end, ${q(SOMEBODY)}))`;
 /** The category in capitals, with one space for whatever is between its words: "Self-Sufficiency" is SELF SUFFICIENCY. */
@@ -163,7 +165,7 @@ const nychaNamed =
   // Of the payments that go to people, only a public body's own, and nobody paid from a tenant's savings or a stipend.
   `and (not regexp_matches(${category}, ${q(TO_PEOPLE)}) or not regexp_matches(${category}, 'SELF SUFF|STIPEND|\\b(FSS|F S S)\\b') and regexp_matches(${vendor}, '^(NEW YORK CITY|NYC|NEW YORK STATE|NYS|BRIDGES AND TUNNELS)( |$)')) ` +
   `or not regexp_matches(${category}, ${q(TO_PEOPLE)}) and regexp_matches(${vendor}, ${q(ORGANIZATION_ENDING)}) and not regexp_matches(${vendor}, ${q(PERSON)}) ` +
-  `and ("Spending Category" <> 'Section 8' and "Section 8" <> 'Y' and not regexp_matches(${vendor}, ${q(JOINED)}) and (not regexp_matches(${vendor}, ${q(JOINED_AND)}) or regexp_matches(${vendor}, ${q(AND_TRADE)})) or ${businessOnly})`;
+  `and case when "Spending Category" = 'Section 8' or "Section 8" = 'Y' then ${businessOnly} else not regexp_matches(regexp_replace(${vendor}, ${q(LEGAL_COMMA)}, ' \\1', 'g'), ${q(JOINED)}) and (not regexp_matches(${vendor}, ${q(JOINED_AND)}) or regexp_matches(${vendor}, ${q(AND_TRADE)})) end`;
 /** For a NYCHA line: whether its order's lines add up to the order's own amount, give or take a dollar of rounding.
  * Some orders have one line two times, each with the whole amount, so a sum of their lines is too high. An order is a
  * release, or a purchase order. A blank counts as 0. */
@@ -180,7 +182,7 @@ const NYCHA_VOID = `"Check Status" = 'VOIDED' or (coalesce("Document ID", '') no
  * One of its payees is not looked for in a name with a word of a place or an office. */
 const NYCHA_KEPT = ["Contract ID", "Release Number", "Industry", "Funding Source", "Responsibility Center", "Expense Category", "Expense Category Code", "Program", "Project", "Purchase Order Type", "Document ID"];
 const wordsOf = (sql) => `regexp_split_to_array(upper(coalesce(${sql}, '')), '[^A-Z0-9]+')`;
-const payees = `list_filter(list_transform(list_append(case when regexp_matches(upper("Vendor"), '\\b(PLAZA|AREA|DEPT|DEPARTMENT|DIVISION|OFFICE|STREET|AVE|AVENUE)\\b') then [] else regexp_split_to_array(upper("Vendor"), ' (AND|OR|OF|FOR|AS|A|AN|LEGAL GUARDIAN) |[&/;+]') end, upper("Vendor")), lambda p: list_filter(${wordsOf("p")}, lambda w: length(w) > 1)), lambda p: len(p) > 1)`;
+const payees = `list_filter(list_transform(list_append(case when regexp_matches(upper("Vendor"), '\\b(PLAZA|AREA|DEPT|DEPARTMENT|DIVISION|OFFICE|STREET|AVE|AVENUE)\\b') then [] else regexp_split_to_array(upper("Vendor"), ' (AND|OR|OF|FOR|AS|A|AN|LEGAL GUARDIAN) |[&/;+(]') end, upper("Vendor")), lambda p: list_filter(${wordsOf("p")}, lambda w: length(w) > 0)), lambda p: len(p) > 1 and len(list_filter(p, lambda w: length(w) > 2)) > 0)`;
 const nameRepeated =
   `(length("Vendor") > 4 and contains(upper(concat_ws('|', ${NYCHA_KEPT.map((c) => `"${c}"`).join(", ")})), upper(trim("Vendor"))) or ` +
   `len(list_filter(${payees}, lambda p: ${NYCHA_KEPT.map((c) => `list_has_all(${wordsOf(`"${c}"`)}, p)`).join(" or ")})) > 0)`;

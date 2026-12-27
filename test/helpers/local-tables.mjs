@@ -194,6 +194,8 @@ export const PEOPLE = [
   ["PAT_ROE REALTY LLC", SECTION_8], ["JR ROE REALTY LLC", SECTION_8], ["ACME / PAT ROE LLC", {}], ["PAT ROE, LAW FIRM LLP", {}], ["PAT ROE J.W.O. SAVINGS CORP", {}], ["PAT ROE ON BEHALF OF KIM ROE SAVINGS CORP", {}], ["PAT ROE MEDIATOR LLC", {}], ["PAT ROE SERVICES INC", { "Expense Category": "Resident Stipends" }], ["PAT ROE INC", { "Expense Category": "TORT SETTLEMENTS" }],
   ["P.WEST REALTY LLC", SECTION_8], ["PAT 2WEST REALTY LLC", SECTION_8], ["PAT URBAN REALTY LLC", SECTION_8], ["PAT ROE D.B.A ACME LLC", {}], ["PAT ROE J.W.O ACME LLC", {}], ["PAT ROE -ACME LLC", {}],
   ...["FAMILY SELF-SUFFICIENCY", "FAMILY SELF  SUFFICIENCY", "F.S.S. CREDITS RESERVE"].map((c) => ["PAT ROE INC", { "Expense Category": c }]),
+  ["ACME & PAT ROE INC", {}], ["ACME - PAT ROE INC", {}], ["ACME (PAT ROE) INC", {}], ["PAT ROE, ACME INC", {}], ["PAT ROE-ACME INC", {}], ["ACME-PAT ROE INC", {}], ["123 REALTY / PAT WEST LLC", {}], ["PAT ROE F.N.G. SAVINGS CORP", {}], ["PAT ROE OBO ACME INC", {}], ["PAT ROE EST. OF KIM ROE CORP", {}],
+  ["12 PAT WEST REALTY LLC", SECTION_8], ["JR ROE 1 REALTY LLC", SECTION_8], ["JRS ROE REALTY LLC", SECTION_8], ["ROE JR REALTY LLC", SECTION_8],
   // After the start of a listed organization's name: only a whole listed name is one.
   ["NYC PAT ROE LLC", SECTION_8], ["VERIZON PAT ROE", {}], ["NYC PAT ROE", {}], ["PITNEY BOWES PAT ROE INDIVIDUALLY", { "Expense Category": "ACCRUED CONTINGENCY LIABILITY" }],
 ];
