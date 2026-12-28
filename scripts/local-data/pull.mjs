@@ -121,7 +121,9 @@ async function lock(root) {
       if (e.code !== "EEXIST") throw new Error(`the data folder cannot be written to (${e.code})`);
     }
     // Left by one that was killed: its process is gone, or it is from another day.
+    const found = await stat(path).catch(missing);
     const held = await json(path);
+    if (!i && (!found || held === undefined)) continue; // it is gone by now: nothing to take away
     let running = held?.at > Date.now() - 86_400_000;
     if (running && held.host === hostname()) {
       try {
@@ -131,15 +133,15 @@ async function lock(root) {
       }
     }
     // A lock without its text yet was made this moment.
-    if (held === null && (await stat(path).catch(missing))?.mtimeMs > Date.now() - 60_000) running = true;
+    if (held === null && found?.mtimeMs > Date.now() - 60_000) running = true;
     if (running || i) throw new Error("another pull is running on this data folder");
-    await takeAway(path, held);
+    await takeAway(path, found);
   }
 }
 
 /** Removes the lock of a pull that was stopped. Two runs can find it at the same moment, and the second must
  * not remove the first one's new lock: only one at a time gets here, and it looks again before it removes. */
-async function takeAway(path, held) {
+async function takeAway(path, found) {
   const turn = `${path}.turn`;
   try {
     await writeFile(turn, "", { flag: "wx" });
@@ -150,7 +152,8 @@ async function takeAway(path, held) {
     throw new Error("another pull is running on this data folder");
   }
   try {
-    if (JSON.stringify(await json(path)) !== JSON.stringify(held)) throw new Error("another pull is running on this data folder");
+    const now = await stat(path).catch(missing);
+    if (now?.ino !== found.ino || now.mtimeMs !== found.mtimeMs) throw new Error("another pull is running on this data folder");
     note("The last pull was stopped before its end: going on.");
     await rm(path, { force: true });
   } finally {
