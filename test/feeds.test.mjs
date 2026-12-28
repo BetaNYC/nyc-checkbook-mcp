@@ -164,6 +164,8 @@ test("a no stops everything, in this run and the next, until a person moves the 
     403: () => new Response("Request unsuccessful. Incapsula incident ID: 116-19", { status: 403 }),
     429: () => new Response("", { status: 429 }),
     redirect: () => new Response("", { status: 302, headers: { location: "/x" } }),
+    "a guard page with another status": () => new Response("<main>Incapsula incident ID: 12345</main>", { status: 503 }),
+    "a guard page that looks real": () => new Response("<main>Incapsula incident ID: 12345</main>"),
     "bot check": () => new Response('<html><script src="/_Incapsula_Resource?a"></script></html>', { status: 200 }),
   };
   for (const [name, make] of Object.entries(no)) for (const step of ["start", "summary", "confirm", "track", "file"]) {
@@ -183,6 +185,30 @@ test("a no stops everything, in this run and the next, until a person moves the 
     renameSync(join(work, "stopped.json"), join(work, "seen.json"));
     assert.match((await go(s, "2026-12-29", ...args)).line, /^(OK|WAITING)/);
   }
+});
+
+test("when the stop cannot be written down, the next run still sends nothing", async () => {
+  const [saved, work] = dirs();
+  mkdirSync(join(work, "stopped.json.new"), { recursive: true });
+  const s = site({ reply: () => new Response("", { status: 429 }) });
+  assert.match((await go(s, DAY, saved, work, "--only", "budget-2027")).line, /^FAIL/);
+  assert.match((await go(s, "2026-12-29", saved, work, "--only", "budget-2027")).line, /^FAIL \(another run is going or was killed/);
+  assert.equal(s.calls.length, 1);
+});
+
+test("the file of another request is never taken, and an id named twice is asked for once", async () => {
+  const [saved, work] = dirs();
+  const s = site({ queued: () => true, change: (h, step) => (step === "track" ? h.replace("Tracking Number: CODE", "Tracking Number: OTHER") : h) });
+  const args = [saved, work, "--only", "contracts", "--only", "contracts"];
+  assert.match((await go(s, DAY, ...args)).line, /1 being made/);
+  assert.equal(s.steps().filter((x) => x === "confirm").length, 1);
+  assert.match((await go(s, DAY, ...args)).line, /^FAIL \(the tracking page is not about contracts\)$/);
+  assert.equal(readJson(work, "waiting.json").length, 1, "it is looked for again");
+});
+
+test("an older year that is gone from the list is not filed as empty", async () => {
+  const [saved, work] = dirs();
+  assert.match((await go(site({ lists: { year: ["0", "FY2027"] } }), DAY, saved, work, "--only", "spending-2019")).line, /^FAIL \(spending-2019 - the form for spending-2019 does not offer 2019\)$/);
 });
 
 test("a form or a summary this version does not know is not confirmed, and not tried again that day", async () => {

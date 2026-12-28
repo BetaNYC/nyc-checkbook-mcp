@@ -98,6 +98,10 @@ export function readForm(html) {
   return { fields, options, buttons };
 }
 
+/** The page of the site's guard. A real page has its script too, and never an incident ID. */
+const BLOCKED = /Incapsula incident ID/i;
+const isGuard = (html) => BLOCKED.test(html) || (/Incapsula/i.test(html) && !/<main[\s>]/i.test(html));
+
 const count = (s) => Number(s.replaceAll(",", ""));
 
 // ─── The client ──────────────────────────────────────────────────────────────
@@ -109,17 +113,20 @@ export function client({ fetch = globalThis.fetch, wait = sleep, agent, pace = P
     sent = true;
     const what = `${body ? "POST" : "GET"} ${path.split("?")[0]}`;
     const r = await fetch(SITE + path, { method: body ? "POST" : "GET", body, redirect: "manual", headers: { "User-Agent": agent }, signal: AbortSignal.timeout(timeout) }).catch((e) => fail(`${what} got no answer (${e.name})`));
-    if (r.type === "opaqueredirect" || (r.status >= 300 && r.status < 400) || r.status === 403 || r.status === 429) {
-      const id = /incident ID:?\s*([\d-]+)/i.exec(await r.text().catch(() => ""))?.[1];
-      throw new Stop(`${what} was answered with HTTP ${r.status}${id ? ` and the incident ID ${id}` : ""}`);
+    const redirect = r.type === "opaqueredirect" || (r.status >= 300 && r.status < 400);
+    if (r.status !== 200) {
+      const html = await r.text().catch(() => "");
+      const id = /incident ID:?\s*([\d-]+)/i.exec(html)?.[1];
+      const line = `${what} was answered with HTTP ${r.status}${id ? ` and the incident ID ${id}` : ""}`;
+      if (redirect || r.status === 403 || r.status === 429 || BLOCKED.test(html)) throw new Stop(line);
+      fail(line);
     }
-    if (r.status !== 200) fail(`${what} was answered with HTTP ${r.status}`);
     return use(r, what);
   }
   /** A page of the site, whole. The bot check is a small page of its own; every real page mentions its script too. */
   const page = (path, body) => call(path, { body }, async (r, what) => {
     const html = await r.text().catch((e) => fail(`${what} broke off (${e.name})`));
-    if (/Incapsula incident ID/i.test(html) || !/<main[\s>]/i.test(html)) throw new Stop(`${what} was answered with a page that is not Checkbook NYC's own${/Incapsula/i.test(html) ? " (its bot check)" : ""}`);
+    if (isGuard(html) || !/<main[\s>]/i.test(html)) throw new Stop(`${what} was answered with a page that is not Checkbook NYC's own${/Incapsula/i.test(html) ? " (its bot check)" : ""}`);
     return html;
   });
   /** A file, to disk. */
@@ -132,7 +139,7 @@ export function client({ fetch = globalThis.fetch, wait = sleep, agent, pace = P
       const html = await readFile(to, "utf8");
       if (/^\uFEFF?\s*</.test(html)) {
         await rm(to);
-        if (/Incapsula/i.test(html) && !/<main[\s>]/i.test(html)) throw new Stop(`${what} was answered with its bot check`);
+        if (isGuard(html)) throw new Stop(`${what} was answered with its bot check`);
         fail(`${what} gave a page and not a file`);
       }
     }
@@ -160,7 +167,12 @@ export async function askFor(site, r, to) {
   if (r.year) {
     const [name, prefix] = f.year;
     if (!second.options[name]?.length) fail(`the form for ${r.id} has no ${name}`);
-    if (!second.options[name].includes(prefix + r.year)) return { none: true };
+    if (!second.options[name].includes(prefix + r.year)) {
+      // A year that just began is not on the list yet. An older one that is gone is news.
+      const newest = Math.max(...second.options[name].map((y) => Number(/\d{4}$/.exec(y)?.[0] ?? 0)));
+      if (newest !== r.year - 1) fail(`the form for ${r.id} does not offer ${r.year}`);
+      return { none: true };
+    }
     fields[name] = prefix + r.year;
   }
   const offered = second.options[`${f.columns}[]`] ?? fail(`the form for ${r.id} has no list of columns ${f.columns}`);
@@ -195,9 +207,9 @@ export async function askFor(site, r, to) {
 /** Where a file that was asked for is now: its path, or undefined while it is being made. */
 export async function lookFor(site, { id, code }) {
   const html = await site.page(`/track-data-feed?code=${encodeURIComponent(code)}`);
+  if (!words(html).includes(code)) fail(`the tracking page is not about ${id}`); // never another request's file
   const found = [...new Set([...html.matchAll(/\/sites\/default\/files\/datafeeds\/[\w./-]+\.(?:zip|csv)(?=["<\s])/g)].map((m) => m[0]))];
   if (found.length > 1) fail(`more than one file for ${id}`);
-  if (!found.length && !words(html).includes(code)) fail(`the site does not know the tracking number of ${id}`);
   return found[0];
 }
 
@@ -259,7 +271,7 @@ async function run({ saved, work, only, max, today, site, note }) {
   }
 
   const have = await newest(saved, today);
-  const wanted = only.length ? only.map((id) => requestOf(id, today) ?? fail(`there is no request ${id}`)) : due(have, today);
+  const wanted = only.length ? [...new Set(only)].map((id) => requestOf(id, today) ?? fail(`there is no request ${id}`)) : due(have, today);
   const todo = wanted.filter((r) => asked[r.id] !== today && !waiting.some((w) => w.id === r.id));
   for (const r of problems.length ? [] : todo.slice(0, max)) {
     asked[r.id] = today; // before it is sent: a run that dies does not ask again today
@@ -300,7 +312,10 @@ export async function main(argv, { today = newYork(), fetch, wait, note = (s) =>
       return await run({ saved, work, only: v.only, max: Number(v.max), today, site, note });
     } catch (e) {
       if (!(e instanceof Stop)) throw e;
+      const mark = lock;
+      lock = undefined; // if the note cannot be written, .running stays and keeps the next run from sending
       await writeJson(stopped, { at: new Date().toISOString(), why: e.message });
+      lock = mark;
       return `STOPPED (${plain(e.message)} - nothing more is sent until a person has looked)`;
     }
   } catch (e) {
