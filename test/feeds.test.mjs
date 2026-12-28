@@ -168,6 +168,7 @@ test("a no stops everything, in this run and the next, until a person moves the 
     "a guard page that looks real": () => new Response("<main>Incapsula incident ID: 12345</main>"),
     "a bot check with another status": () => new Response('<html><script src="/_Incapsula_Resource?a"></script></html>', { status: 503 }),
     "a guard page with another status and a main part": () => new Response('<script src="/_Incapsula_Resource?a"></script><main>Verify you are human</main>', { status: 503 }),
+    "a page that is not the site's own": () => new Response("<html><body>Access Denied</body></html>"),
     "bot check": () => new Response('<html><script src="/_Incapsula_Resource?a"></script></html>', { status: 200 }),
   };
   for (const [name, make] of Object.entries(no)) for (const step of ["start", "summary", "confirm", "track", "file"]) {
@@ -196,6 +197,29 @@ test("when the stop cannot be written down, the next run still sends nothing", a
   assert.match((await go(s, DAY, saved, work, "--only", "budget-2027")).line, /^FAIL/);
   assert.match((await go(s, "2026-12-29", saved, work, "--only", "budget-2027")).line, /^FAIL \(another run is going or was killed/);
   assert.equal(s.calls.length, 1);
+});
+
+test("a file the site lost holds up no other, and is asked for again the next day", async () => {
+  const [saved, work] = dirs();
+  const s = site({ queued: () => true, change: (h, step) => (step === "track" ? h.replace("CODE000000", "none") : h) });
+  await go(s, DAY, saved, work, "--only", "spending-2027", "--only", "contracts");
+  assert.match((await go(s, DAY, saved, work)).line, /^FAIL \(the tracking page is not about spending-2027\)$/);
+  assert.ok(existsSync(join(saved, "contracts", DAY)));
+  assert.deepEqual(readJson(work, "waiting.json").map((w) => w.id), ["spending-2027"]);
+  await go(s, "2026-12-29", saved, work, "--only", "spending-2027");
+  assert.deepEqual(readJson(work, "waiting.json"), []);
+  s.calls.length = 0;
+  assert.match((await go(s, "2026-12-29", saved, work, "--only", "spending-2027")).line, /1 being made/);
+});
+
+test("after one file that is not right no other is asked for", async () => {
+  for (const wrong of [5, 0]) {
+    const [saved, work] = dirs();
+    const ids = ["contracts-nycedc", "contracts-pending", "spending-nycedc"].flatMap((id) => ["--only", id]);
+    const s = site({ rows: () => wrong });
+    assert.match((await go(s, DAY, saved, work, ...ids)).line, /^FAIL/);
+    assert.equal(s.steps().filter((x) => x === "start").length, 1);
+  }
 });
 
 test("a longer tracking number is another one", async () => {

@@ -67,6 +67,8 @@ const NOT_OFFERED = new Set(["Year", "MOCS Registered"]);
 
 /** Checkbook NYC said no, or looks as if it did. Nothing more is sent. */
 class Stop extends Error {}
+/** The site does not know a tracking number it gave. */
+class Lost extends Error {}
 const fail = (msg) => { throw new Error(msg); };
 
 // ─── The pages ───────────────────────────────────────────────────────────────
@@ -140,7 +142,7 @@ export function client({ fetch = globalThis.fetch, wait = sleep, agent, pace = P
       const html = await readFile(to, "utf8");
       if (/^\uFEFF?\s*</.test(html)) {
         await rm(to);
-        if (isGuard(html)) throw new Stop(`${what} was answered with its bot check`);
+        if (isGuard(html) || !/<main[\s>]/i.test(html)) throw new Stop(`${what} was answered with a page that is not Checkbook NYC's own`);
         fail(`${what} gave a page and not a file`);
       }
     }
@@ -208,7 +210,7 @@ export async function askFor(site, r, to) {
 /** Where a file that was asked for is now: its path, or undefined while it is being made. */
 export async function lookFor(site, { id, code }) {
   const html = await site.page(`/track-data-feed?code=${encodeURIComponent(code)}`);
-  if (!new RegExp(`Tracking Number: ?${code}(?!\\w)`, "i").test(words(html))) fail(`the tracking page is not about ${id}`); // never another request's file
+  if (!new RegExp(`Tracking Number: ?${code}(?!\\w)`, "i").test(words(html))) throw new Lost(`the tracking page is not about ${id}`); // never another request's file
   const found = [...new Set([...html.matchAll(/\/sites\/default\/files\/datafeeds\/[\w./-]+\.(?:zip|csv)(?=["<\s])/g)].map((m) => m[0]))];
   if (found.length > 1) fail(`more than one file for ${id}`);
   return found[0];
@@ -266,8 +268,9 @@ async function run({ saved, work, only, max, today, site, note }) {
     } catch (e) {
       if (e instanceof Stop) throw e;
       problems.push(e.message);
-      if ((Date.parse(today) - Date.parse(w.day)) / 86_400_000 >= KEPT_DAYS) await forget(w.id);
-      break; // no answer now: the next run looks again
+      // One the site has lost is forgotten the next day, so that it is asked for again.
+      if ((Date.parse(today) - Date.parse(w.day)) / 86_400_000 >= (e instanceof Lost ? 1 : KEPT_DAYS)) await forget(w.id);
+      if (problems.length > 1) break; // one bad file does not hold up the others; two are more than bad luck
     }
   }
 
@@ -288,6 +291,7 @@ async function run({ saved, work, only, max, today, site, note }) {
       await writeJson(at("waiting.json"), waiting);
       note(`${r.id}: asked for, ${got.rows} records`);
     } else await file({ id: r.id, day: today, rows: got.rows }, got.file);
+    if (problems.length) break; // what is wrong with one file may be wrong with all
   }
 
   if (problems.length) fail(problems.slice(0, 3).join("; "));
