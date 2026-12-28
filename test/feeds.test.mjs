@@ -166,6 +166,7 @@ test("a no stops everything, in this run and the next, until a person moves the 
     redirect: () => new Response("", { status: 302, headers: { location: "/x" } }),
     "a guard page with another status": () => new Response("<main>Incapsula incident ID: 12345</main>", { status: 503 }),
     "a guard page that looks real": () => new Response("<main>Incapsula incident ID: 12345</main>"),
+    "a bot check with another status": () => new Response('<html><script src="/_Incapsula_Resource?a"></script></html>', { status: 503 }),
     "bot check": () => new Response('<html><script src="/_Incapsula_Resource?a"></script></html>', { status: 200 }),
   };
   for (const [name, make] of Object.entries(no)) for (const step of ["start", "summary", "confirm", "track", "file"]) {
@@ -196,6 +197,13 @@ test("when the stop cannot be written down, the next run still sends nothing", a
   assert.equal(s.calls.length, 1);
 });
 
+test("a longer tracking number is another one", async () => {
+  const [saved, work] = dirs();
+  const s = site({ queued: () => true, change: (h, step) => (step === "track" ? h.replace(/Number: CODE(\d+)/, "Number: CODE$15") : h) });
+  await go(s, DAY, saved, work, "--only", "contracts");
+  assert.match((await go(s, DAY, saved, work, "--only", "contracts")).line, /the tracking page is not about contracts/);
+});
+
 test("the file of another request is never taken, and an id named twice is asked for once", async () => {
   const [saved, work] = dirs();
   const s = site({ queued: () => true, change: (h, step) => (step === "track" ? h.replace("Tracking Number: CODE", "Tracking Number: OTHER") : h) });
@@ -208,7 +216,7 @@ test("the file of another request is never taken, and an id named twice is asked
 
 test("an older year that is gone from the list is not filed as empty", async () => {
   const [saved, work] = dirs();
-  assert.match((await go(site({ lists: { year: ["0", "FY2027"] } }), DAY, saved, work, "--only", "spending-2019")).line, /^FAIL \(spending-2019 - the form for spending-2019 does not offer 2019\)$/);
+  for (const [year, day] of [[["0", "FY2027"], DAY], [["0", "FY2018"], "2026-12-29"]]) assert.match((await go(site({ lists: { year } }), day, saved, work, "--only", "spending-2019")).line, /^FAIL \(spending-2019 - the form for spending-2019 does not offer 2019\)$/);
 });
 
 test("a form or a summary this version does not know is not confirmed, and not tried again that day", async () => {

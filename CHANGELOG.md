@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Stays on BetaNYC's shared module 1.6.0.
+
 ### Added
 
 - `scripts/local-data/feeds.mjs` asks Checkbook NYC's data feeds for the weekly files, picks them up and files them

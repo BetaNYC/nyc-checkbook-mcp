@@ -119,7 +119,7 @@ export function client({ fetch = globalThis.fetch, wait = sleep, agent, pace = P
       const html = await r.text().catch(() => "");
       const id = /incident ID:?\s*([\d-]+)/i.exec(html)?.[1];
       const line = `${what} was answered with HTTP ${r.status}${id ? ` and the incident ID ${id}` : ""}`;
-      if (redirect || r.status === 403 || r.status === 429 || BLOCKED.test(html)) throw new Stop(line);
+      if (redirect || r.status === 403 || r.status === 429 || isGuard(html)) throw new Stop(line);
       fail(line);
     }
     return use(r, what);
@@ -156,7 +156,7 @@ const encode = (form, fields, button) => {
   return body;
 };
 
-/** Asks for one file. {none: true}: the site has nothing for it. {file, rows}: it came at once. {code, rows}: it is being made. */
+/** Asks for one file; `current` marks the newest year there is. {none: true}: the site has nothing for it. {file, rows}: it came at once. {code, rows}: it is being made. */
 export async function askFor(site, r, to) {
   const f = FORMS[r.table];
   const first = readForm(await site.page("/data-feeds"));
@@ -171,7 +171,7 @@ export async function askFor(site, r, to) {
     if (!second.options[name].includes(prefix + r.year)) {
       // A year that just began is not on the list yet. An older one that is gone is news.
       const newest = Math.max(...second.options[name].map((y) => Number(/\d{4}$/.exec(y)?.[0] ?? 0)));
-      if (newest !== r.year - 1) fail(`the form for ${r.id} does not offer ${r.year}`);
+      if (!r.current || newest !== r.year - 1) fail(`the form for ${r.id} does not offer ${r.year}`);
       return { none: true };
     }
     fields[name] = prefix + r.year;
@@ -208,7 +208,7 @@ export async function askFor(site, r, to) {
 /** Where a file that was asked for is now: its path, or undefined while it is being made. */
 export async function lookFor(site, { id, code }) {
   const html = await site.page(`/track-data-feed?code=${encodeURIComponent(code)}`);
-  if (!words(html).includes(code)) fail(`the tracking page is not about ${id}`); // never another request's file
+  if (!new RegExp(`(?<!\\w)${code}(?!\\w)`).test(words(html))) fail(`the tracking page is not about ${id}`); // never another request's file
   const found = [...new Set([...html.matchAll(/\/sites\/default\/files\/datafeeds\/[\w./-]+\.(?:zip|csv)(?=["<\s])/g)].map((m) => m[0]))];
   if (found.length > 1) fail(`more than one file for ${id}`);
   return found[0];
@@ -277,7 +277,8 @@ async function run({ saved, work, only, max, today, site, note }) {
   for (const r of problems.length ? [] : todo.slice(0, max)) {
     asked[r.id] = today; // before it is sent: a run that dies does not ask again today
     await writeJson(at("asked.json"), asked);
-    const got = await askFor(site, r, at(r.id)).catch((e) => { if (e instanceof Stop) throw e; problems.push(`${r.id} - ${e.message}`); });
+    const current = r.year !== undefined && !requestOf(`${r.table}-${r.year + 1}`, today);
+    const got = await askFor(site, { ...r, current }, at(r.id)).catch((e) => { if (e instanceof Stop) throw e; problems.push(`${r.id} - ${e.message}`); });
     if (!got) break; // the form is not what we know: do not try it sixteen times more
     if (got.none) {
       if (!r.year || countsFor(r, have)?.rows) problems.push(`the site has nothing for ${r.id} and had before`);
