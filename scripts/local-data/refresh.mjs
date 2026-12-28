@@ -33,7 +33,7 @@ import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
-import { ALL_YEARS, COUNTED, measuresOf, OURS, QUARTER, REQUESTS, requestOf, requestsOn, WEEK } from "./requests.mjs";
+import { acceptable, ALL_YEARS, COUNTED, measuresOf, OURS, QUARTER, REQUESTS, requestOf, requestsOn, WEEK } from "./requests.mjs";
 import { q } from "./tables.mjs";
 
 const run = promisify(execFile);
@@ -247,7 +247,7 @@ async function buildOne(table, { parts, replaced, first, last }, out, { memory, 
 export async function totals(all, table, file) {
   const spec = REQUESTS[table];
   const measures = Object.entries(measuresOf(spec));
-  const rows = await all(`select ${spec.group ? `${spec.group}::varchar` : "'all'"} g, count(*) n${measures.map(([, sql], i) => `, ${sql} s${i}`).join("")} from read_parquet(${q(file)}) group by 1 order by 1`);
+  const rows = await all(`select ${spec.group ? `${spec.group}::varchar` : "'all'"} g, count(*) n${measures.map(([, sql], i) => `, ${sql} s${i}`).join("")} from (select *${spec.latest ? `, ${spec.latest}` : ""} from read_parquet(${q(file)})) group by 1 order by 1`);
   return new Map(rows.map((r) => [r.g, { rows: Number(r.n), sums: Object.fromEntries(measures.map(([name], i) => [name, r[`s${i}`]])) }]));
 }
 
@@ -296,7 +296,7 @@ function reportOf(day, last, results) {
 
 async function build(o) {
   // Before anything is written down: a typing mistake is not a build that stopped.
-  for (const a of o.accept) if (!Object.hasOwn(REQUESTS, a.split(":")[0])) fail(`--accept ${a} is not a table and a year`);
+  for (const a of o.accept) if (!acceptable(a)) fail(`--accept ${a} is not a table with one of its years or kinds`);
   await mkdir(o.builds, { recursive: true });
   // One at a time. A killed run leaves it: a person looks, and removes it.
   const work = join(o.builds, `.building`);
@@ -311,7 +311,7 @@ async function build(o) {
     await ended(true, line);
     return line;
   } catch (e) {
-    await ended(false, failure(e));
+    if (!e.notABuild) await ended(false, failure(e));
     throw e;
   } finally {
     await rm(work, { recursive: true, force: true }); // only this run's own: a finished or stopped build has its own name by now
@@ -335,7 +335,7 @@ async function buildInto(work, { saved, builds, accept, today, memory, threads }
     plan.push({ table, from, old, built: !old || old.edition !== REQUESTS[table].edition || JSON.stringify(made?.[table]) !== JSON.stringify(from.sources) });
   }
   if (plan.every((p) => !p.built)) return `none newer (${previous})`;
-  if (previous === today) fail(`there is a build of ${today} already: build the new downloads tomorrow`);
+  if (previous === today) throw Object.assign(new Error(`there is a build of ${today} already: build the new downloads tomorrow`), { notABuild: true }); // that one is still good
   const need = 2 * plan.filter((p) => p.built).flatMap((p) => p.from.parts).flatMap((d) => d.files).reduce((n, f) => n + f.bytes, 0);
   const disk = await statfs(builds);
   if (disk.bavail * disk.bsize < need) fail(`the disk has too little room: this needs ${Math.ceil(need / 1e9)} GB free`);

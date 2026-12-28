@@ -21,15 +21,20 @@ const SPENDING_COLUMNS = [
 ];
 
 /** One entry per table. `first` is the first year Checkbook NYC has, `yearColumn` the download's own year. `leftOut`
- * marks the records the answers do not add up (for the City's sub vendors: that they give as a sum of its own). */
+ * marks the records the answers do not add up (for the City's sub vendors: that they give as a sum of its own),
+ * `onlyWhen` the ones a sum takes, and `latest` a column worked out over all of them, as the server does (src/local-*.ts). `groups` are the kinds there are. */
 const LIST = {
   spending: { ask: "Spending, Citywide (All Agencies), Total Spending, by fiscal year", year: cityYear, first: 2010, yearColumn: "Fiscal year", columns: SPENDING_COLUMNS, money: ["check_amount"], group: "fiscal_year", leftOut: "is_sub_vendor", alsoSummed: true },
-  "spending-nycha": { ask: "Spending, New York City Housing Authority, by fiscal year", year: nychaYear, first: 2010, group: "fiscal_year", leftOut: "is_void" },
+  // Not its check_amount: that is the whole check, again on each of its lines.
+  "spending-nycha": { ask: "Spending, New York City Housing Authority, by fiscal year", year: nychaYear, first: 2010, group: "fiscal_year", money: ["amount_spent"], leftOut: "is_void" },
   "spending-nycedc": { ask: "Spending, NYC Economic Development Corporation, all years (one small file)", group: "fiscal_year", closedBefore: cityYear },
-  contracts: { ask: "Contracts, Citywide (All Agencies), registered, all years", group: "kind", leftOut: "is_repeat" },
-  "contracts-pending": { ask: "Contracts, Citywide (All Agencies), pending", changesDaily: true },
-  "contracts-nycha": { ask: "Contracts, New York City Housing Authority, all years", group: "kind", leftOut: "is_repeat" },
-  "contracts-nycedc": { ask: "Contracts, NYC Economic Development Corporation, all years", group: "document_code" },
+  contracts: { ask: "Contracts, Citywide (All Agencies), registered, all years", group: "kind", groups: ["contract", "order", "master", "delivery_order", "revenue", "sub_vendor"], leftOut: "is_repeat" },
+  "contracts-pending": { ask: "Contracts, Citywide (All Agencies), pending", changesDaily: true, leftOut: "not is_latest", latest: "row_number() over (partition by contract_id order by version desc, received_date desc) = 1 as is_latest" },
+  "contracts-nycha": { ask: "Contracts, New York City Housing Authority, all years", group: "kind", groups: ["contract", "release", "line"], leftOut: "is_repeat",
+    // An order with a line two times, each with the whole amount: the answers leave its lines out of the sum.
+    onlyWhen: { current_amount: "(kind <> 'line' or amount_adds_up)", invoiced_amount: "(kind <> 'line' or invoiced_adds_up)" },
+  },
+  "contracts-nycedc": { ask: "Contracts, NYC Economic Development Corporation, all years", group: "document_code", groups: ["CTA1", "MMA1"] },
   budget: { ask: "Budget, Citywide (All Agencies), by fiscal year", year: cityYear, first: 2011, group: "fiscal_year" },
   "budget-nycha": { ask: "Budget, New York City Housing Authority, by fiscal year", year: nychaYear, first: 2018, group: "fiscal_year" },
   revenue: { ask: "Revenue, Citywide (All Agencies), by budget fiscal year", year: cityYear, first: 2011, group: "budget_fiscal_year" },
@@ -41,14 +46,23 @@ export const REQUESTS = Object.fromEntries(
 );
 /** What two builds of a table are compared by, beside all its records: the records in the answers, and each sum. */
 export const COUNTED = "records in the answers";
-export function measuresOf({ money, leftOut, alsoSummed }) {
-  const [only, others] = leftOut ? [` filter (not ${leftOut})`, ` filter (${leftOut})`] : ["", ""];
-  const sum = (m, which) => `coalesce(sum(${m})${which}, 0)::varchar`;
+export function measuresOf({ money, leftOut, alsoSummed, onlyWhen = {} }) {
+  const counted = leftOut ? [`not (${leftOut})`] : [];
+  const filter = (all) => (all.length ? ` filter (${all.join(" and ")})` : "");
+  const sum = (m, all) => `coalesce(sum(${m})${filter(all)}, 0)::varchar`;
   return {
-    ...(leftOut && { [COUNTED]: `(count(*)${only})::varchar` }),
-    ...Object.fromEntries(money.map((m) => [m, sum(m, only)])),
-    ...(alsoSummed && Object.fromEntries(money.map((m) => [`${m} of sub vendors`, sum(m, others)]))),
+    ...(leftOut && { [COUNTED]: `(count(*)${filter(counted)})::varchar` }),
+    ...Object.fromEntries(money.map((m) => [m, sum(m, [...counted, ...(onlyWhen[m] ? [onlyWhen[m]] : [])])])),
+    ...(alsoSummed && Object.fromEntries(money.map((m) => [`${m} of sub vendors`, sum(m, [leftOut])]))),
   };
+}
+/** Whether --accept can name it: a table, or one of its years or kinds. */
+export function acceptable(text) {
+  const [table, group, ...more] = text.split(":");
+  if (!Object.hasOwn(REQUESTS, table) || more.length) return false;
+  if (group === undefined) return true;
+  const { year, closedBefore, groups = ["all"] } = REQUESTS[table];
+  return year || closedBefore ? /^\d{4}$/.test(group) : groups.includes(group);
 }
 /** A download of every year at once. Only the City's spending has one: the first file, of December 2026. */
 export const ALL_YEARS = "spending-all";

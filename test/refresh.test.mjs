@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { TABLES } from "../scripts/local-data/tables.mjs";
-import { compare, main } from "../scripts/local-data/refresh.mjs";
-import { REQUESTS, requestsOn } from "../scripts/local-data/requests.mjs";
+import { compare, main, totals } from "../scripts/local-data/refresh.mjs";
+import { COUNTED, REQUESTS, requestsOn } from "../scripts/local-data/requests.mjs";
 import { newDir, removeDir, row, toCsv as spendingCsv } from "./helpers/local-data.mjs";
 import { budget, city, edc, nycedcCheck, nycha, nychaBudget, nychaCheck, nychaRevenue, pending, revenue, toCsv, withCopies } from "./helpers/local-tables.mjs";
 
@@ -180,6 +180,7 @@ test("a second week: new years beside the saved ones, the City's too, and both d
   assert.equal((await refresh(NEXT, "build", saved, builds)).line, `none newer (${NEXT})`);
   assert.match(await file(saved, NEXT, "budget-2020", YEARLY.budget(2020)), /^OK/);
   assert.match((await refresh(NEXT, "build", saved, builds)).line, /^FAIL \(there is a build of 2025-12-22 already/);
+  assert.equal((await refresh(NEXT, "check", saved, builds)).line, `OK (built ${NEXT})`, "that one is still good");
   assert.equal((await refresh("2025-12-23", "build", saved, builds)).line, "OK (2025-12-23, 1 table built of 11)");
   assert.ok(existsSync(join(builds, MONDAY)), "the older build stays");
 });
@@ -354,9 +355,27 @@ test("a download that is changed while its table is built stops the build", asyn
   assert.match((await going).line, /^FAIL \(.*during\.csv was changed while budget was built from it\)$/);
 });
 
+test("the sums are the server's: lines that do not add up, checks on more than one line, versions of a pending contract", async () => {
+  const dir = join(work, "sums");
+  const c = await (await DuckDBInstance.create(":memory:")).connect();
+  mkdirSync(dir);
+  const of = async (table, sql) => {
+    const path = join(dir, `${n++}.parquet`);
+    await c.run(`copy (${sql}) to '${path}' (format parquet)`);
+    return Object.fromEntries(await totals(async (q) => (await c.runAndReadAll(q)).getRowObjectsJson(), table, path));
+  };
+  const lines = await of("contracts-nycha", `select * from (values ('line', 10.00, 10.00, 10.00, false, false, true), ('line', 20.00, 20.00, 20.00, false, true, true), ('release', 60.00, 60.00, 60.00, false, false, false)) t(kind, current_amount, original_amount, invoiced_amount, is_repeat, amount_adds_up, invoiced_adds_up)`);
+  assert.deepEqual([lines.line.sums.current_amount, lines.line.sums.invoiced_amount, lines.release.sums.current_amount], ["20.00", "30.00", "60.00"]);
+  const checks = await of("spending-nycha", `select * from (values (2015, 50.00, 100.00, false), (2015, 50.00, 100.00, false), (2015, 7.00, 7.00, true)) t(fiscal_year, amount_spent, check_amount, is_void)`);
+  assert.deepEqual(checks["2015"], { rows: 3, sums: { [COUNTED]: "2", amount_spent: "100.00" } });
+  const versions = await of("contracts-pending", `select 'A' contract_id, v as version, date '2026-01-01' received_date, m::decimal(18,2) current_amount, m::decimal(18,2) original_amount from (values (1, 10), (2, 90)) t(v, m)`);
+  assert.deepEqual([versions.all.rows, versions.all.sums[COUNTED], versions.all.sums.current_amount], [2, "1", "90.00"]);
+  c.closeSync();
+});
+
 test("a typing mistake is not a stopped build, and a year is one download", async () => {
   const [saved, builds] = after1();
-  assert.match((await refresh(MONDAY, "build", saved, builds, "--accept", "bogus:2024")).line, /^FAIL \(--accept bogus/);
+  for (const a of ["bogus:2024", "budget:20x5", "budget:2015:1", "contracts:contrct"]) assert.match((await refresh("2025-12-16", "build", saved, builds, "--accept", a)).line, /^FAIL \(--accept .* is not a table with/);
   assert.equal((await refresh(MONDAY, "check", saved, builds)).line, `OK (built ${MONDAY})`);
   assert.match(await file(saved, "2025-12-16", "budget-2026", YEARLY.budget(2026), { args: ["--downloads", "2"] }), /^FAIL \(--downloads is for/);
 });
