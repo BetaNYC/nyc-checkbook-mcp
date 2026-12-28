@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `scripts/local-data/feeds.mjs` asks Checkbook NYC's data feeds for the weekly files, picks them up and files them
+  (#93). It is for the people who make BetaNYC's copies; the server and its tools do not change.
+
 ## [1.10.0] - 2026-12-28
 
 Moves to BetaNYC's shared module 1.6.0.

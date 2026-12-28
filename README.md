@@ -595,19 +595,22 @@ The spending script stops at an agency name it does not know. Add the name to `s
 
 ### Refreshing the files every week
 
-An answer says its copy is old after 14 days. `scripts/local-data/refresh.mjs` makes a new set of files from new downloads and the saved older ones. It sends nothing: a person asks for each file on the [data feeds page](https://www.checkbooknyc.com/data-feeds).
+An answer says its copy is old after 14 days. `scripts/local-data/refresh.mjs` makes a new set of files from new downloads and the saved older ones. It sends nothing: `scripts/local-data/feeds.mjs` asks for the files on the [data feeds page](https://www.checkbooknyc.com/data-feeds), or a person does.
 
 ```bash
+node scripts/local-data/feeds.mjs SAVED WORK                                       # ask for what is due, pick up what is ready, and file it
 node scripts/local-data/refresh.mjs ask SAVED                                      # what to ask for now
 node scripts/local-data/refresh.mjs add SAVED spending-2027 file.zip --rows 1418174  # file one download
 node scripts/local-data/refresh.mjs build SAVED BUILDS                             # build, and compare with the last build
 node scripts/local-data/refresh.mjs check SAVED BUILDS                             # for a daily job: is a week missed?
 ```
 
-1. **Ask.** Every week that is 17 files: this year and last year of spending, budget and revenue, and the contracts whole. Older years are listed again after three months, because the City can change old records. Ask for one file at a time, at most one request a second. On a 403, a 429 or a page that checks for bots, stop.
+1. **Ask.** `feeds.mjs` does this step and the next. It fills in the public form, one request at a time with five seconds between them, and says who it is. Checkbook NYC makes the bigger files in the background, so run it again, every hour or so, until it says `OK` or `none due`. It asks for a file once a day at most, and it sends nothing more if the form, the columns or the site's own summary of the request are not what it knows. After a 403, a 429, a redirect or a bot check it stops, and stays stopped until a person has looked and moved `WORK/stopped.json` away. Only one copy of it may run on a network.
+
+   Every week that is 17 files: this year and last year of spending, budget and revenue, and the contracts whole. Older years are listed again after three months, because the City can change old records. By hand: ask for one file at a time, at most one request a second, and on a 403, a 429 or a page that checks for bots, stop.
 2. **Add** each download with `--rows`, the count the site gave. A file with a lost or new column, another year or another count is refused, and so is the same file twice. `SAVED` keeps every download, or with `--in-place` notes where it is. If the site has nothing yet for a year that just began, use `--rows 0` and no file. To replace a download of the same day, move its folder out of `SAVED` first.
 3. **Build.** It makes `BUILDS/<today>`, with the newest download of each year. Tables with no newer download are copied from the last build. `report.md` in it shows every year or kind whose records or money changed.
-4. **Publish** that folder with `publish.mjs` (it comes with [#94](https://github.com/BetaNYC/nyc-checkbook-mcp/pull/94)). That stays a person's step.
+4. **Publish** that folder with `publish.mjs`.
 
 These stop a build, and the last one stays as it is: a closed year whose records or money moved by more than 1%; this year or last year with over 1% fewer records; a year that is gone; a kind of contract with over 1% fewer records or less money (not the pending ones: they come and go every day). That build is kept as `BUILDS/<today>-stopped-<time>`, with its report. If a person finds the change right, `--accept budget:2024` lets it through.
 
