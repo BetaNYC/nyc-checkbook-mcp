@@ -151,6 +151,8 @@ export function parseCurrent(text: string, table: string, today: Date = new Date
 }
 
 /** The day of the download, or the first and the last. */
+/** The last day a download was made: the copy can be asked about any day up to it. */
+export const lastDownload = (t: Pick<LocalTable, "dataDate" | "dataDateTo">) => t.dataDateTo ?? t.dataDate;
 export const downloadedOn = (t: Pick<LocalTable, "dataDate" | "dataDateTo">) => (t.dataDateTo ? `${t.dataDate} to ${t.dataDateTo}` : t.dataDate);
 
 interface Slot {

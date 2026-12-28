@@ -8,7 +8,7 @@
  * answered with "no records", and a filter is never dropped.
  */
 import type { Criteria } from "./checkbook.js";
-import { downloadedOn, type LocalQuery, type LocalRow, type LocalStore, type LocalTable, type LocalTableSpec } from "./local-store.js";
+import { downloadedOn, lastDownload, type LocalQuery, type LocalRow, type LocalStore, type LocalTable, type LocalTableSpec } from "./local-store.js";
 
 /** Days after which an answer says the copy is old. */
 export const LOCAL_OLD_AFTER_DAYS = 14;
@@ -38,9 +38,6 @@ export function amount(s: string): string {
 }
 /** The City's fiscal year of a day or month: July 2024 is in fiscal year 2025. */
 export const fiscalYearOf = (day: string) => Number(day.slice(0, 4)) + (Number(day.slice(5, 7)) >= 7 ? 1 : 0);
-
-/** The last day a record can be from. */
-const lastDay = (t: LocalTable) => t.dataDateTo ?? t.dataDate;
 
 /** Whole days from the copy's date to now. */
 export function copyAgeDays(table: LocalTable, now: Date = new Date()): number {
@@ -133,7 +130,7 @@ export const daysInYears = (column: string, what: string, years: string): Filter
   // A fiscal_year beside it is such a year, so then nothing is open.
   if (c.start === undefined && c.end !== undefined && !sql.asked(years) && realDate(c.end) >= first) throw new NotInCopyError(`BetaNYC's copy starts on ${first}, and ${what}_to alone asks for everything before it too`, `Add ${what}_from="${first}", or a later day.`);
   if ((c.start !== undefined && (realDate(c.start) < first || realDate(c.start) > last)) || (c.end !== undefined && (realDate(c.end) < first || realDate(c.end) > last))) {
-    throw new NotInCopyError(`BetaNYC's copy has ${first} to ${last < lastDay(sql.table) ? last : lastDay(sql.table)}, and those dates go beyond it`, "Ask about dates inside it.");
+    throw new NotInCopyError(`BetaNYC's copy has ${first} to ${last < lastDownload(sql.table) ? last : lastDownload(sql.table)}, and those dates go beyond it`, "Ask about dates inside it.");
   }
   return days(column, what, true)(c, sql);
 };
@@ -168,7 +165,7 @@ export const days = (column: string, what: string, past = false): Filter => (c, 
   const from = c.start === undefined ? undefined : realDate(c.start);
   const to = c.end === undefined ? undefined : realDate(c.end);
   if (from !== undefined && to !== undefined && from > to) throw new BadFilterError(`${what}_from is after ${what}_to. Swap them.`);
-  if (past && from !== undefined && from > lastDay(table)) throw new NotInCopyError(`BetaNYC's copy was downloaded on ${downloadedOn(table)}, before those dates`, "Ask about earlier dates.");
+  if (past && from !== undefined && from > lastDownload(table)) throw new NotInCopyError(`BetaNYC's copy was downloaded on ${downloadedOn(table)}, before those dates`, "Ask about earlier dates.");
   return [from !== undefined && `${column} >= ${p(from)}::date`, to !== undefined && `${column} <= ${p(to)}::date`].filter(Boolean).join(" and ") || "true";
 };
 export const amounts = (column: string): Filter => (c, { p }) => {
