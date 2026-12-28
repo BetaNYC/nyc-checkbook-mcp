@@ -2,13 +2,13 @@
 // put it in place (#32). Reads the download, never changes it. No network.
 //
 //   node scripts/local-data/build-spending.mjs --input spending.parquet --out DATA_DIR --data-date 2026-12-26 --downloads 1
-//     [--expect-rows N] [--memory 4GB] [--threads 4]
+//     [--data-date-to 2027-01-02] [--expect-rows N] [--memory 4GB] [--threads 4]
 //
 // --input is Checkbook NYC's spending download (its 22 columns, all text), as Parquet or CSV
-// (a glob works). --data-date is the day it was downloaded. --downloads is how many
+// (a glob works). --data-date is the day it was downloaded, and --data-date-to the last day when that was more than one. --downloads is how many
 // downloads were joined to make the input: 1 for a plain download. Each answer says it. It writes
 //   DATA_DIR/spending/spending-<data date>-<first 8 of sha256>.parquet
-//   DATA_DIR/spending/current.json   {format, table, file, rows, data_date, sha256, downloads}
+//   DATA_DIR/spending/current.json   {format, table, file, rows, data_date, data_date_to (when there is one), sha256, downloads}
 // First it checks every value as Checkbook NYC wrote it. A blank or odd amount, date, year,
 // category or sub-vendor mark stops the build; nothing is rounded or guessed.
 // The data file is written under a temporary name and checked (rows and dollars against the
@@ -22,7 +22,7 @@ import { parseArgs } from "node:util";
 
 const { values: o } = parseArgs({
   options: {
-    input: { type: "string" }, out: { type: "string" }, "data-date": { type: "string" }, downloads: { type: "string" },
+    input: { type: "string" }, out: { type: "string" }, "data-date": { type: "string" }, "data-date-to": { type: "string" }, downloads: { type: "string" },
     "expect-rows": { type: "string" }, memory: { type: "string", default: "4GB" }, threads: { type: "string", default: "4" },
   },
 });
@@ -32,8 +32,13 @@ function fail(msg) {
 if (!o.input || !o.out || !o["data-date"] || !o.downloads) fail("--input, --out, --data-date and --downloads are needed");
 if (!/^[1-9]\d?$/.test(o.downloads)) fail("--downloads must be a number, 1 or more");
 const date = o["data-date"];
-if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || new Date(`${date}T00:00:00Z`).toJSON()?.slice(0, 10) !== date) fail("--data-date must be a real date, YYYY-MM-DD");
-if (Date.parse(date) > Date.now() + 86_400_000) fail("--data-date is in the future");
+// The last day, when the downloads were made on more than one.
+const dateTo = o["data-date-to"];
+for (const [name, day] of [["--data-date", date], ...(dateTo === undefined ? [] : [["--data-date-to", dateTo]])]) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || new Date(`${day}T00:00:00Z`).toJSON()?.slice(0, 10) !== day) fail(`${name} must be a real date, YYYY-MM-DD`);
+  if (Date.parse(day) > Date.now() + 86_400_000) fail(`${name} is in the future`);
+}
+if (dateTo !== undefined && dateTo <= date) fail("--data-date-to must be after --data-date");
 
 const q = (s) => `'${s.replaceAll("'", "''")}'`;
 const CODES = JSON.parse(readFileSync(new URL("./agency-codes.json", import.meta.url), "utf8"));
@@ -108,7 +113,7 @@ try {
   const file = `spending-${date}-${sha256.slice(0, 8)}.parquet`;
   // Same input, same file: keep the one that is there, unless it was damaged since.
   if (!existsSync(join(dir, file)) || (await hashOf(join(dir, file))) !== sha256) renameSync(tmp, join(dir, file));
-  const current = { format: "betanyc-local-table/1", table: "spending", file, rows: Number(b.n), data_date: date, sha256, downloads: Number(o.downloads) };
+  const current = { format: "betanyc-local-table/1", table: "spending", file, rows: Number(b.n), data_date: date, ...(dateTo && { data_date_to: dateTo }), sha256, downloads: Number(o.downloads) };
   writeFileSync(join(work, "current.json"), `${JSON.stringify(current, null, 2)}\n`);
   renameSync(join(work, "current.json"), join(dir, "current.json"));
   console.log(JSON.stringify({ ...current, megabytes: Math.round(statSync(join(dir, file)).size / 1e6), dollars_with_sub_vendor_rows: b.s, sub_vendor_rows: Number(b.v) }, null, 2));
