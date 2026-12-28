@@ -18,9 +18,10 @@
 //   a lost or new column, an agency or a category the build scripts do not know, or other rows than the site said
 //   a closed year whose records or money moved by more than 1%, either way
 //   this year or last year with over 1% fewer records, a year that is gone
-//   contracts, which have no closed year: a kind with over 1% fewer records or less money
-// A stopped build stays in BUILDS/<today>-stopped-<time> with its report.md. After a person has looked,
-// --accept budget:2024 lets that one change through, or --accept contracts a whole table's.
+//   contracts, which have no closed year: a kind with over 1% fewer records or less money (not the pending
+//   ones: they come and go every day)
+// When only what moved stops it, the build stays in BUILDS/<today>-stopped-<time> with its report.md. After a
+// person has looked, --accept budget:2024 lets that one change through, or --accept contracts a whole table's.
 //
 // The last line on stdout is the result, "checkbook refresh: OK (...)", "none newer", "LATE" or "FAIL";
 // LATE and FAIL exit with 1. Everything else but the list is on stderr.
@@ -42,6 +43,11 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const isDay = (s) => DAY.test(s) && new Date(`${s}T00:00:00Z`).toJSON()?.slice(0, 10) === s;
 const newYork = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
 const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
+const sha256 = async (path) => {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path, { highWaterMark: 1 << 20 })) hash.update(chunk);
+  return hash.digest("hex");
+};
 const names = async (dir) => (await readdir(dir).catch((e) => { if (e.code === "ENOENT") return []; throw e; })).sort();
 const readJson = async (path) => {
   const text = await readFile(path, "utf8").catch((e) => { if (e.code !== "ENOENT") throw e; });
@@ -70,21 +76,24 @@ const reader = (files) => (isParquet(files[0]) ? `read_parquet([${files.map(q).j
 
 // ─── The downloads ───────────────────────────────────────────────────────────
 
-/** The newest download of each request, by id: {id, day, rows, downloads, files}. */
+/** The newest download of each request, by id: {id, day, rows, downloads, files}, and `years` for the one of all years. */
 async function newest(saved, today) {
   const all = new Map();
-  for (const id of await names(saved)) {
+  // Finder and others leave files of their own in a folder.
+  const folders = (await readdir(saved, { withFileTypes: true }).catch((e) => { if (e.code === "ENOENT") return []; throw e; })).filter((x) => x.isDirectory() && !x.name.startsWith("."));
+  for (const id of folders.map((x) => x.name).sort()) {
     const day = (await names(join(saved, id))).filter((d) => isDay(d) && d <= today).at(-1);
     if (!day) continue;
     const d = await readJson(join(saved, id, day, "download.json"));
-    if (d?.id !== id || d.day !== day || !Number.isSafeInteger(d.rows) || !Array.isArray(d.files)) throw new Error(`${id} of ${day} has no usable download.json`);
+    if (d?.id !== id || d.day !== day || !Number.isSafeInteger(d.rows) || !Array.isArray(d.files) || d.files.some((f) => !f?.path || !f.sha256) || (id === ALL_YEARS && !Array.isArray(d.years))) throw new Error(`${id} of ${day} has no usable download.json`);
     all.set(id, { ...d, files: d.files.map((f) => ({ ...f, path: resolve(saved, id, day, f.path) })) });
   }
   return all;
 }
-/** The download that counts for a request: its own, or for a year of the City's spending the one of all years. */
+/** The download that counts for a request: its own, or for a year of the City's spending the one of all years, if it has that year. */
 function countsFor(r, have) {
-  const [own, whole] = [have.get(r.id), r.table === "spending" ? have.get(ALL_YEARS) : undefined];
+  const all = r.table === "spending" ? have.get(ALL_YEARS) : undefined;
+  const [own, whole] = [have.get(r.id), all?.years.includes(r.year) ? all : undefined];
   return own && whole ? (own.day >= whole.day ? own : whole) : (own ?? whole);
 }
 /** What to ask for on a day. */
@@ -141,7 +150,11 @@ async function add({ saved, id, files, rows, day, inPlace, downloads, today }) {
     }
     if (new Set(list.map(isParquet)).size > 1) fail("either .csv files or .parquet files");
     if (list.some(isParquet) && id !== ALL_YEARS) fail("only the City's first file of all years is a .parquet");
+    const entries = [];
+    for (const f of list) entries.push({ path: inPlace ? f : f.slice(work.length + 1), bytes: (await stat(f)).size, sha256: await sha256(f) });
+    if (new Set(entries.map((e) => e.sha256)).size < entries.length) fail("two of the files are the same");
     let n = 0;
+    let years;
     await duck(async (all) => {
       for (const f of list) {
         const have = (await all(`select column_name from (describe select * from ${reader([f])})`)).map((c) => c.column_name);
@@ -154,11 +167,10 @@ async function add({ saved, id, files, rows, day, inPlace, downloads, today }) {
         if (got === "0" && want) fail(`${basename(f)} has no records in it`);
         n += Number(got);
       }
+      if (id === ALL_YEARS) years = (await all(`select distinct "${spec.yearColumn}"::varchar y from ${reader(list)}`)).map((x) => Number(x.y)).sort((a, b) => a - b);
     });
     if (n !== want) fail(`the download has ${n} records and the site said ${want}`);
-    const entries = [];
-    for (const f of list) entries.push({ path: inPlace ? f : f.slice(work.length + 1), bytes: (await stat(f)).size });
-    await writeFile(join(work, "download.json"), `${JSON.stringify({ id, day, rows: want, downloads: Number(downloads), files: entries }, null, 2)}\n`, { flag: "wx" });
+    await writeFile(join(work, "download.json"), `${JSON.stringify({ id, day, rows: want, downloads: Number(downloads), ...(years && { years }), files: entries }, null, 2)}\n`, { flag: "wx" });
     await rename(work, to);
   } catch (e) {
     await rm(work, { recursive: true, force: true }); // only what this run made: the download itself is where it was
@@ -170,7 +182,6 @@ async function add({ saved, id, files, rows, day, inPlace, downloads, today }) {
 // ─── A build ─────────────────────────────────────────────────────────────────
 
 const isBuild = (name) => /^\d{4}-\d{2}-\d{2}$/.test(name) && isDay(name);
-const lastDay = (current) => current.data_date_to ?? current.data_date;
 
 /** What a table is made of: the downloads that count, and for the City's spending which years come from the file of all years. */
 function partsOf(table, have, today) {
@@ -186,11 +197,13 @@ function partsOf(table, have, today) {
   if (!whole && table === "spending" && have.has(ALL_YEARS)) parts.push(have.get(ALL_YEARS));
   // An empty download has no records to add, but it was made that day, and a year that is gone is news.
   const days = [...new Set([...counted, ...parts].map((d) => d.day))].sort();
-  return { parts, replaced, first: days[0], last: days.at(-1) };
+  // What the build keeps of it, to see later whether another download counts now. Not where the files are.
+  const sources = [...new Set([...counted, ...parts])].map(({ id, day, rows, years, files }) => ({ id, day, rows, ...(years && { years }), files: files.map((f) => f.sha256) }));
+  return { parts, replaced, sources, first: days[0], last: days.at(-1) };
 }
 
 async function buildOne(table, { parts, replaced, first, last }, out, { memory, threads }) {
-  for (const f of parts.flatMap((d) => d.files)) if ((await stat(f.path).catch(() => undefined))?.size !== f.bytes) fail(`${f.path} is gone or was changed since it was filed`);
+  for (const f of parts.flatMap((d) => d.files)) if ((await stat(f.path).catch(() => undefined))?.size !== f.bytes || (await sha256(f.path)) !== f.sha256) fail(`${f.path} is gone or was changed since it was filed`);
   const common = ["--out", out, "--data-date", first, ...(last > first ? ["--data-date-to", last] : []), "--downloads", String(parts.reduce((n, d) => n + d.downloads, 0)), "--memory", memory, "--threads", threads];
   let args;
   let work;
@@ -220,19 +233,13 @@ async function buildOne(table, { parts, replaced, first, last }, out, { memory, 
   }
 }
 
-const sha256 = async (path) => {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path, { highWaterMark: 1 << 20 })) hash.update(chunk);
-  return hash.digest("hex");
-};
-
-/** Records and money of a table, by year or by kind: a map of group to {rows, money: {column: [sum, sum without signs]}}. */
+/** Records and money of a table, by year or by kind: a map of group to {rows, money: {column: sum}}. */
 async function totals(all, table, file) {
   const { group, money, table: name } = REQUESTS[table];
   // What the answers add up: a voided check is in no sum.
   const counted = name === "spending-nycha" ? " filter (not is_void)" : "";
-  const rows = await all(`select ${group ? `${group}::varchar` : "'all'"} g, count(*) n${money.map((m, i) => `, coalesce(sum(${m})${counted}, 0)::varchar s${i}, coalesce(sum(abs(${m}))${counted}, 0)::varchar a${i}`).join("")} from read_parquet(${q(file)}) group by 1 order by 1`);
-  return new Map(rows.map((r) => [r.g, { rows: Number(r.n), money: Object.fromEntries(money.map((m, i) => [m, [r[`s${i}`], r[`a${i}`]]])) }]));
+  const rows = await all(`select ${group ? `${group}::varchar` : "'all'"} g, count(*) n${money.map((m, i) => `, coalesce(sum(${m})${counted}, 0)::varchar s${i}`).join("")} from read_parquet(${q(file)}) group by 1 order by 1`);
+  return new Map(rows.map((r) => [r.g, { rows: Number(r.n), money: Object.fromEntries(money.map((m, i) => [m, r[`s${i}`]])) }]));
 }
 
 /** What moved between two builds of one table, and which of it stops the build. */
@@ -245,17 +252,16 @@ export function compare(table, before, after, today) {
     // This year and last year are asked for every week because they still change; before that a year is closed.
     const closed = thisYear !== undefined && Number(g) < thisYear - 1;
     const stops = [];
-    const share = (from, to, base) => (from === to ? 0 : (to - from) / (base || Number.EPSILON));
-    const rows = share(a?.rows ?? 0, b?.rows ?? 0, a?.rows ?? 0);
+    const share = (from, to) => (from === to ? 0 : (to - from) / (Math.abs(from) || Number.EPSILON));
     if (a && !b) stops.push("it is gone");
     else if (!a) {
       if (closed) stops.push("a closed year that was not there");
     } else if (!spec.changesDaily) {
       const beyond = (x, both) => (both ? Math.abs(x) : -x) > 0.01 + 1e-9; // 1% itself is within it, however it is rounded
-      if (beyond(rows, closed)) stops.push("records");
-      if (closed || thisYear === undefined) for (const m of spec.money) if (beyond(share(Number(a.money[m][0]), Number(b.money[m][0]), Number(a.money[m][1])), closed)) stops.push(m);
+      if (beyond(share(a.rows, b.rows), closed)) stops.push("records");
+      if (closed || thisYear === undefined) for (const m of spec.money) if (beyond(share(Number(a.money[m]), Number(b.money[m])), closed)) stops.push(m);
     }
-    const changed = a?.rows !== b?.rows || spec.money.some((m) => a?.money[m][0] !== b?.money[m][0]);
+    const changed = a?.rows !== b?.rows || spec.money.some((m) => a?.money[m] !== b?.money[m]);
     if (changed) lines.push({ group: g, closed, before: a, after: b, stops });
   }
   return lines;
@@ -263,14 +269,15 @@ export function compare(table, before, after, today) {
 
 function reportOf(day, last, results) {
   const out = [`# Checkbook copies: build of ${day}`, "", last ? `Compared with ${basename(last)}.` : "The first build: nothing to compare with.", ""];
-  for (const { table, current, built, lines, accepted } of results) {
+  for (const { table, current, old, built, lines, accepted } of results) {
     out.push(`## ${table}`, "", `${count(current.rows)} records, downloaded ${current.data_date}${current.data_date_to ? ` to ${current.data_date_to}` : ""}.${built ? "" : " No newer download: as it was."}`, "");
     if (!built || !last) continue;
-    if (!lines.length) out.push("The same records and money in every group.", "");
+    if (!old) out.push("Not compared: the last build did not have it (accepted by a person).", "");
+    else if (!lines.length) out.push("The same records and money in every group.", "");
     else {
       const money = REQUESTS[table].money;
       out.push(`| ${REQUESTS[table].year || REQUESTS[table].closedBefore ? "Year" : "Kind"} | Records before | Records now | ${money.map((m) => `${m} before | ${m} now | `).join("")}Stops the build |`, `|---|${"---|".repeat(2 + 2 * money.length + 1)}`);
-      for (const l of lines) out.push(`| ${l.group}${l.closed ? " (closed)" : ""} | ${l.before ? count(l.before.rows) : "none"} | ${l.after ? count(l.after.rows) : "none"} | ${money.map((m) => `${l.before?.money[m][0] ?? "none"} | ${l.after?.money[m][0] ?? "none"} | `).join("")}${l.stops.length ? `${l.stops.join(" and ")}${accepted(l) ? " (accepted by a person)" : ""}` : "no"} |`);
+      for (const l of lines) out.push(`| ${l.group}${l.closed ? " (closed)" : ""} | ${l.before ? count(l.before.rows) : "none"} | ${l.after ? count(l.after.rows) : "none"} | ${money.map((m) => `${l.before?.money[m] ?? "none"} | ${l.after?.money[m] ?? "none"} | `).join("")}${l.stops.length ? `${l.stops.join(" and ")}${accepted(l) ? " (accepted by a person)" : ""}` : "no"} |`);
       out.push("");
     }
   }
@@ -281,14 +288,18 @@ async function build(o) {
   await mkdir(o.builds, { recursive: true });
   // One at a time. A killed run leaves it: a person looks, and removes it.
   const work = join(o.builds, `.building`);
-  await mkdir(work).catch((e) => fail(e.code === "EEXIST" ? `another build is running or was killed: look at ${work}` : `the builds folder cannot be written to (${e.code})`));
-  let line;
+  const ended = (ok, line) => writeFile(join(o.builds, "last-run.json"), `${JSON.stringify({ day: o.today, ok, line }, null, 2)}\n`);
+  await mkdir(work).catch(async (e) => {
+    const why = new Error(e.code === "EEXIST" ? `another build is running or was killed: look at ${work}` : `the builds folder cannot be written to (${e.code})`);
+    await ended(false, failure(why)).catch(() => {}); // the daily check says it too; a build that is running still writes its own end over this
+    throw why;
+  });
   try {
-    line = await buildInto(work, o);
-    await writeFile(join(o.builds, "last-run.json"), `${JSON.stringify({ day: o.today, ok: true, line }, null, 2)}\n`);
+    const line = await buildInto(work, o);
+    await ended(true, line);
     return line;
   } catch (e) {
-    await writeFile(join(o.builds, "last-run.json"), `${JSON.stringify({ day: o.today, ok: false, line: failure(e) }, null, 2)}\n`);
+    await ended(false, failure(e));
     throw e;
   } finally {
     await rm(work, { recursive: true, force: true }); // only this run's own: a finished or stopped build has its own name by now
@@ -302,15 +313,18 @@ async function buildInto(work, { saved, builds, accept, today, memory, threads }
   if (late.length) fail(`not downloaded this week: ${late.map((r) => r.id).join(" and ")}`);
   const previous = (await names(builds)).filter(isBuild).at(-1);
   const last = previous && join(builds, previous);
-  if (previous === today) fail(`there is a build of ${today} already`);
+  const made = last && (await readJson(join(last, "downloads.json"))); // not there when the build was made by hand
 
   const plan = [];
   for (const table of Object.keys(REQUESTS)) {
     const from = partsOf(table, have, today);
     const old = last && (await readJson(join(last, table, "current.json")));
-    plan.push({ table, from, old, built: !old || old.edition !== REQUESTS[table].edition || from.last > lastDay(old) });
+    // Without it nothing would be compared, and any change would go through.
+    if (last && !old && !accept.includes(table)) fail(`the last build has no ${table}: look at ${last}. If that is right use --accept ${table}`);
+    plan.push({ table, from, old, built: !old || old.edition !== REQUESTS[table].edition || JSON.stringify(made?.[table]) !== JSON.stringify(from.sources) });
   }
   if (plan.every((p) => !p.built)) return `none newer (${previous})`;
+  if (previous === today) fail(`there is a build of ${today} already`);
   const need = 2 * plan.filter((p) => p.built).flatMap((p) => p.from.parts).flatMap((d) => d.files).reduce((n, f) => n + f.bytes, 0);
   const disk = await statfs(builds);
   if (disk.bavail * disk.bsize < need) fail(`the disk has too little room: this needs ${Math.ceil(need / 1e9)} GB free`);
@@ -329,8 +343,9 @@ async function buildInto(work, { saved, builds, accept, today, memory, threads }
     }
     const current = await readJson(join(work, table, "current.json"));
     const lines = built && old ? await duck(async (all) => compare(table, await totals(all, table, join(last, table, old.file)), await totals(all, table, join(work, table, current.file)), today), { memory, threads }) : [];
-    results.push({ table, current, built, lines, accepted: (l) => accept.includes(table) || accept.includes(`${table}:${l.group}`) });
+    results.push({ table, current, old, built, lines, accepted: (l) => accept.includes(table) || accept.includes(`${table}:${l.group}`) });
   }
+  await writeFile(join(work, "downloads.json"), `${JSON.stringify(Object.fromEntries(plan.map((p) => [p.table, p.from.sources])), null, 2)}\n`);
   await writeFile(join(work, "report.md"), reportOf(today, last, results));
   const stops = results.flatMap((r) => r.lines.filter((l) => l.stops.length && !r.accepted(l)).map((l) => `${r.table}:${l.group} ${l.stops.join(" and ")}`));
   if (stops.length) {
@@ -346,11 +361,18 @@ async function buildInto(work, { saved, builds, accept, today, memory, threads }
 
 async function check({ saved, builds, today }) {
   const ran = await readJson(join(builds, "last-run.json"));
+  // A killed build writes no end. A real one takes minutes.
+  const since = (await stat(join(builds, ".building")).catch(() => undefined))?.mtimeMs;
+  if (since < Date.now() - 3 * 3_600_000) return "LATE (a build was killed: look at .building in the builds folder)";
   if (ran && !ran.ok) return `LATE (the build of ${ran.day} stopped: ${plain(ran.line)})`;
   const late = due(await newest(saved, today), today, 1).filter((r) => r.weekly);
   if (late.length) return `LATE (not downloaded this week: ${late.map((r) => r.id).join(" and ")})`;
   const last = (await names(builds)).filter(isBuild).at(-1);
-  if (!last || daysBetween(last, today) > WEEK + 1) return `LATE (${last ? `the last build is of ${last}` : "nothing was built yet"})`;
+  if (!last) return "LATE (nothing was built yet)";
+  // By the downloads in it, not by its own day: a build of one table has the others as they were.
+  const made = Object.values((await readJson(join(builds, last, "downloads.json"))) ?? {}).flat();
+  const old = due(new Map(made.map((d) => [d.id, d])), today, 1).filter((r) => r.weekly);
+  if (old.length) return `LATE (downloaded and not built: ${old.map((r) => r.id).join(" and ")})`;
   return `OK (built ${last})`;
 }
 

@@ -31,6 +31,8 @@ const names = (list) => ["", ...Object.values(CODES[list])];
 const code = (sql, list) => `case ${sql} ${Object.entries(CODES[list]).map(([k, name]) => `when ${q(name)} then ${q(k)}`).join(" ")} end`;
 /** The three digits of the agency are part of every citywide contract number. */
 const agencyCode = (c) => `regexp_extract("${c}", '^(CTR|MAR|[A-Z]+1)([0-9]{3})', 2)`;
+/** A new code stops the build, so a person looks whether the tools know that agency. 096, the Human Resources Administration, is not on the form. */
+const KNOWN_AGENCY = { "every agency code is one these scripts know (contract-codes.json)": `agency_code not in (${["096", ...Object.keys(CODES.agency)].map(q).join(", ")})` };
 
 /** Agency names in the budget and revenue downloads, with their codes: the form's names, and the
  * other spellings in agency-codes.json. 128 is left out: a second name may share it. */
@@ -155,7 +157,7 @@ export const TABLES = {
       { where: `"Vendor Record Type" = 'Sub Vendor'`, by: ["Prime Contract ID", "Sub Contract Reference ID"], mayDiffer: ["Sub Vendor M/WBE Category"] },
       { where: `"Vendor Record Type" = 'Prime Vendor'`, by: ["Prime Contract ID"], mayDiffer: ["Prime Contract Version", "Prime Vendor Spend to Date"] },
     ],
-    rules: { "every row has a kind and an agency code": "kind is null or not regexp_full_match(coalesce(agency_code, ''), '[0-9]{3}')" },
+    rules: { "every row has a kind and an agency code": "kind is null or not regexp_full_match(coalesce(agency_code, ''), '[0-9]{3}')", ...KNOWN_AGENCY },
   },
 
   "contracts-pending": {
@@ -200,7 +202,7 @@ export const TABLES = {
     money: ["current_amount", "original_amount"],
     unique: [{ where: "true", by: ["Contract ID", "Version"] }],
     order: "agency_code, received_date, contract_id, version",
-    rules: { "every row has a kind and an agency code": "kind is null or not regexp_full_match(coalesce(agency_code, ''), '[0-9]{3}')" },
+    rules: { "every row has a kind and an agency code": "kind is null or not regexp_full_match(coalesce(agency_code, ''), '[0-9]{3}')", ...KNOWN_AGENCY },
   },
 
   "contracts-nycedc": {
