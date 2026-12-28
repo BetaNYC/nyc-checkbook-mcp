@@ -91,4 +91,7 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" --generate-notes
+        # Notes since the last v* release: the data-* releases (#91) are not versions of the program.
+        run: |
+          LAST="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '[.[].tagName | select(startswith("v"))][0] // empty')"
+          gh release create "${GITHUB_REF_NAME}" --generate-notes --latest ${LAST:+--notes-start-tag "$LAST"}

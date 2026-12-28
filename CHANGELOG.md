@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.10.0] — Unreleased
+## [1.10.0] - Unreleased
 
 Moves to BetaNYC's shared module 1.6.0.
 
@@ -48,6 +48,10 @@ Moves to BetaNYC's shared module 1.6.0.
   mirrors the public record and hides nothing because it names a person.
   The four NYCHA files are edition 2 (`edition` in `current.json`); an older file is refused, and the search goes
   to the live API where it can.
+- `scripts/local-data/pull.mjs DATA_DIR` puts BetaNYC's newest files into a server's data folder (#91), from this
+  repository's `data-*` releases: only the ones it lacks, each checked, and all of them before any is used. Every run
+  also checks the files in use, and fetches a missing or damaged one again. A release
+  this version cannot read is refused. `publish.mjs` makes such a release; without `--publish` it only shows it.
 - `scripts/local-data/build-table.mjs` builds and checks those files. `about_data` lists each copy.
 - An answer from a copy says it is old by its last day of download, not its first: a weekly refresh keeps older years of an
   earlier day beside the new ones (#93).

@@ -441,7 +441,7 @@ The list is public: [BetaNYC/mcp-notices](https://github.com/BetaNYC/mcp-notices
 
 ## BetaNYC's copies of the data
 
-A server can answer spending, contracts, budget and revenue questions from files instead of the live API. This is **off** unless `CHECKBOOK_LOCAL_DATA_DIR` is set, and nothing in this package downloads the files. When it is off, the only difference is that `about_data` lists the copies as not available on this server. Payroll always comes from the live API.
+A server can answer spending, contracts, budget and revenue questions from files instead of the live API. This is **off** unless `CHECKBOOK_LOCAL_DATA_DIR` is set, and the server itself never downloads the files (a script you run [does](#getting-the-files-betanyc-made)). When it is off, the only difference is that `about_data` lists the copies as not available on this server. Payroll always comes from the live API.
 
 Each table is its own file and works without the others. If one is missing or damaged, its questions go to the live API, and the answers say so. NYCHA's budget and revenue, and NYCEDC's and NYCHA's spending, have no live version in this server, so there you get a plain error.
 
@@ -552,6 +552,26 @@ Do not install the engine inside the package's own folder with `--omit=dev`: npm
 If the server cannot use the copy, it says why in its log (stderr): the engine is missing, there is no file, or the file does not match its checksum. It checks when it starts, and again when questions come in, and writes each reason once. People who ask see only that the copy is not available.
 
 Two questions run at a time; up to 40 wait, at most 20 seconds each. A big question can use up to 256 MB in the system's temporary folder while it runs.
+
+### Getting the files BetaNYC made
+
+BetaNYC publishes its files as [releases](https://github.com/BetaNYC/nyc-checkbook-mcp/releases) of this repository named `data-` and a date, about 1.1 GB in all. From a clone of the version you run, with Node 18.15 or newer:
+
+```bash
+npm install && npm run build
+node scripts/local-data/pull.mjs DATA_DIR
+```
+
+It finds the newest data release, downloads only the files `DATA_DIR` lacks, and checks each one's size and SHA-256. Only when all are there does it point each `current.json` at its new file. A running server takes them without a restart. If a download fails, or the release is for another version of the program, every table keeps the file it has. The disk needs twice the size of the download free.
+
+The last line it prints is the result, for a nightly job to read: `checkbook copies: OK (…)`, `checkbook copies: none newer (…)` or `checkbook copies: FAIL (why; …)`. Only `FAIL` exits with code 1.
+
+* **Every run checks the files in use**, also when there is nothing newer: each table's `current.json` and its file are there, and the SHA-256 matches. One that is missing or damaged is fetched again. If that fails, the result is `FAIL` and names the table.
+* **It never deletes a data file.** The result gives the number and size of the older ones. Delete them by hand, when no question can still be running on them.
+* **To go back**, put the earlier `current.json` back in the table's folder. It is in the `manifest.json` of the earlier data release, under `tables`, the table's name, `current`: save that part as `current.json`. Its data file must still be in the folder. The next run leaves it so while that file is good, until a newer release comes. `DATA_DIR/release.json` is how it knows; without that file it installs the newest release again.
+* **`--from DIR`** takes the files from a folder instead: one the build scripts below made. It installs what is there, also when it is older.
+
+`scripts/local-data/publish.mjs BUILT_DIR` is how BetaNYC makes a release. It checks every file and shows what it would upload; only `--publish` sends anything.
 
 ### Building and replacing the files
 

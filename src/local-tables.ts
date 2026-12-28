@@ -428,12 +428,14 @@ export async function copyGroups(
   const [key, label] = g.byTime ? [g.sql, "g"] : [`upper(${g.sql})`, "label"];
   const { table, results } = await store.ask(def.spec.name, (t) => {
     const { where, values } = whereOf(def, t, r.criteria);
+    // A pending contract is in the group of its latest version that matches, and in no other.
+    const grouped = `${matching(def, where)} and ${r.only}${def.over ? " and is_latest" : ""}`;
     return [
       { sql: `select ${r.kind} as kind, count(*) as n, ${r.measures} from ${matching(def, where)} group by 1 order by 1`, values },
-      { sql: `select count(*) k from (select ${key} g from t where ${where} and ${r.only} group by 1)`, values },
+      { sql: `select count(*) k from (select ${key} g from ${grouped} group by 1)`, values },
       {
         sql:
-          `select coalesce(${label}::varchar, '') as "group", * exclude (g, label) from (select ${key} g, max(${g.sql}) as label, ${r.groupMeasures} from ${matching(def, where)} and ${r.only} group by 1) ` +
+          `select coalesce(${label}::varchar, '') as "group", * exclude (g, label) from (select ${key} g, max(${g.sql}) as label, ${r.groupMeasures} from ${grouped} group by 1) ` +
           `order by ${g.byTime ? "g nulls last" : `${r.largest}, g nulls last`} limit ${r.pageSize} offset ${offset}`,
         values,
       },
