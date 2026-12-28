@@ -2,7 +2,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -273,6 +273,10 @@ test("a person who goes back to an older file is not overruled until a newer rel
       writeFileSync(join(d, "spending", "current.json"), earlier);
       assert.match(await pulled(d), /^none newer \(data-2026-12-21, 11 tables, kept spending, 1 old file/);
       assert.deepEqual(readFileSync(join(d, "spending", "current.json")), earlier);
+      // Put back by a person whose files are closed to others: the server must be able to read it.
+      chmodSync(join(d, "spending", "current.json"), 0o600);
+      await pulled(d);
+      assert.equal(statSync(join(d, "spending", "current.json")).mode & 0o777, 0o644);
     });
     const third = releaseOf(two, (m) => ((m.release = "data-2026-12-22"), m));
     await onGitHub({ ...both(), "data-2026-12-22": third }, async (calls) => {
@@ -317,6 +321,7 @@ test("every run checks the files in use; one that cannot be repaired is a FAIL w
       "no file": () => renameSync(fileOf("revenue"), join(d, "revenue", "moved")),
       "no current.json": () => renameSync(join(d, "revenue", "current.json"), join(d, "revenue", "moved")),
       "half a current.json": () => writeFileSync(join(d, "revenue", "current.json"), "{"),
+      "no folder": () => renameSync(join(d, "revenue"), join(d, "moved")),
       "a file that is a folder": () => (renameSync(fileOf("revenue"), join(d, "revenue", "moved")), mkdirSync(fileOf("revenue"))),
     };
     for (const [what, damage] of Object.entries(breaks)) {
@@ -331,7 +336,7 @@ test("every run checks the files in use; one that cannot be repaired is a FAIL w
         assert.match(await pulled(d), /^none newer/, what);
       });
       const now = snapshot(d);
-      for (const f of Object.keys(was)) assert.equal(now[f], was[f], `${what}: ${f}`);
+      for (const f of Object.keys(was)) if (f !== "/release.json") assert.equal(now[f], was[f], `${what}: ${f}`);
     }
     await offline(async () => assert.match(await pulled(d), /; kept the files in use\)$/, "all in order"));
   }));
@@ -359,6 +364,15 @@ test("one table repaired and another not: only the other is named", () =>
     const [first, second] = Object.keys(m).filter((n) => n === "budget" || n === "revenue"); // the order they are fetched in
     delete releases[FIRST].files[m[second].asset];
     await onGitHub(releases, async () => assert.ok((await pulled(d)).endsWith(`; ${second} missing or damaged)`)));
+    // A file that is good again does not help a table whose current.json is wrong.
+    const pointer = readJson(d, first, "current.json");
+    pointer.sha256 = pointer.sha256.slice(0, -4) + (pointer.sha256.endsWith("0000") ? "1111" : "0000");
+    writeFileSync(join(d, first, "current.json"), JSON.stringify(pointer));
+    writeFileSync(join(d, first, m[first].current.file), "broken");
+    await onGitHub(releases, async () => {
+      const line = await pulled(d);
+      for (const name of [first, second]) assert.ok(line.split(";")[1].includes(name), line);
+    });
     assert.deepEqual(readFileSync(join(d, first, m[first].current.file)), readFileSync(join(one, first, m[first].current.file)));
   }));
 
@@ -508,6 +522,20 @@ test("one pull at a time; a lock left by a stopped one does not hold the next", 
       writeFileSync(join(d, ".pull.lock"), JSON.stringify({ pid, host: hostname(), at: Date.now() }));
       assert.match(await pulled(d), /^none newer/);
       assert.equal(existsSync(join(d, ".pull.lock")), false);
+      // Several find the same old lock at once: never two at work, and none removes another's.
+      for (let i = 0; i < 10; i++) {
+        writeFileSync(join(d, ".pull.lock"), JSON.stringify({ pid, host: hostname(), at: Date.now(), id: i }));
+        const lines = await Promise.all(Array.from({ length: 5 }, () => pulled(d)));
+        assert.ok(lines.some((l) => l.startsWith("none newer")), lines.join("\n"));
+        for (const l of lines) assert.match(l, /^none newer|^FAIL \(another pull is running/);
+        assert.deepEqual(readdirSync(d).filter((f) => f.startsWith(".pull")), []);
+      }
+      // One stopped while it took a lock away holds up one run at most.
+      writeFileSync(join(d, ".pull.lock"), JSON.stringify({ pid, host: hostname(), at: Date.now() }));
+      writeFileSync(join(d, ".pull.lock.turn"), "");
+      utimesSync(join(d, ".pull.lock.turn"), 1, 1);
+      assert.match(await pulled(d), /^FAIL \(another pull/);
+      assert.match(await pulled(d), /^none newer/);
     });
   }));
 
@@ -530,7 +558,7 @@ test("files that were here before are opened to other users; a data folder that 
     assert.deepEqual(snapshot(d), was);
   }));
 
-test("a list or a manifest cut short is asked for again", () =>
+for (const how of ["with an error", "with no error"]) test(`a list or a manifest cut short ${how} is asked for again`, () =>
   inFolder((d) =>
     onGitHub({ [FIRST]: releaseOf(one) }, async (calls) => {
       const whole = globalThis.fetch;
@@ -539,6 +567,7 @@ test("a list or a manifest cut short is asked for again", () =>
         const res = await whole(url);
         if (url.endsWith(".parquet") || seen.has(url)) return res;
         seen.add(url);
+        if (how === "with no error") return new Response((await res.text()).slice(0, -5));
         return new Response(new ReadableStream({ start: (c) => (c.enqueue(Buffer.from("{")), c.error(new Error("cut"))) }));
       };
       assert.match(await pulled(d), /^OK/);

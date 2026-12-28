@@ -133,8 +133,28 @@ async function lock(root) {
     // A lock without its text yet was made this moment.
     if (held === null && (await stat(path).catch(missing))?.mtimeMs > Date.now() - 60_000) running = true;
     if (running || i) throw new Error("another pull is running on this data folder");
+    await takeAway(path, held);
+  }
+}
+
+/** Removes the lock of a pull that was stopped. Two runs can find it at the same moment, and the second must
+ * not remove the first one's new lock: only one at a time gets here, and it looks again before it removes. */
+async function takeAway(path, held) {
+  const turn = `${path}.turn`;
+  try {
+    await writeFile(turn, "", { flag: "wx" });
+  } catch (e) {
+    if (e.code !== "EEXIST") throw e;
+    // Left by a run that was stopped right here: the next run can go on.
+    if ((await stat(turn).catch(missing))?.mtimeMs < Date.now() - 60_000) await rm(turn, { force: true });
+    throw new Error("another pull is running on this data folder");
+  }
+  try {
+    if (JSON.stringify(await json(path)) !== JSON.stringify(held)) throw new Error("another pull is running on this data folder");
     note("The last pull was stopped before its end: going on.");
     await rm(path, { force: true });
+  } finally {
+    await rm(turn, { force: true });
   }
 }
 
@@ -171,13 +191,13 @@ async function isGood(path, sha256) {
 }
 
 /** The tables in the data folder, each file read in full: `inUse` has the good ones, and `bad` the others, with
- * the file their current.json names. A table that was never here is in neither. */
-async function filesInUse(server, root) {
+ * what their current.json says. A table that was never here is in neither: `installed` are the ones that were. */
+async function filesInUse(server, root, installed) {
   const inUse = new Map();
   const bad = new Map();
   for (const name of server.specs.keys()) {
     const files = await readdir(join(root, name)).catch(missing);
-    if (!files?.some((f) => f === "current.json" || f.endsWith(".parquet"))) continue;
+    if (!installed.includes(name) && !files?.some((f) => f === "current.json" || f.endsWith(".parquet"))) continue;
     let table;
     try {
       const current = await json(join(root, name, "current.json"));
@@ -187,7 +207,7 @@ async function filesInUse(server, root) {
       inUse.set(name, table);
     } catch (e) {
       note(`Not usable: ${e.message}.`);
-      bad.set(name, table?.file);
+      bad.set(name, table);
     }
   }
   return { inUse, bad };
@@ -221,9 +241,11 @@ export async function pull({ dataDir, from, waits }) {
   if (source === root) throw new Error("--from is the data folder itself");
   const unlock = await lock(root);
   try {
-    const { inUse, bad } = await filesInUse(server, root);
+    const marker = await json(join(root, "release.json"));
+    const last = { release: marker?.release, tables: Array.isArray(marker?.tables) ? marker.tables : [] };
+    const { inUse, bad } = await filesInUse(server, root, last.tables);
     try {
-      return await update(server, root, source, waits, inUse, bad);
+      return await update(server, root, source, waits, last, inUse, bad);
     } catch (e) {
       throw Object.assign(e, { bad: [...bad.keys()] });
     }
@@ -233,7 +255,7 @@ export async function pull({ dataDir, from, waits }) {
 }
 
 /** `bad` loses a table once it is in order again. */
-async function update(server, root, source, waits, inUse, bad) {
+async function update(server, root, source, waits, last, inUse, bad) {
   // 1. What there is to have.
   let release;
   if (source === undefined) {
@@ -253,8 +275,7 @@ async function update(server, root, source, waits, inUse, bad) {
 
   // 2. What to change. A table in good order stays when it is the release's, when a person went back
   // from this very release, and when it was downloaded from Checkbook NYC later than the release's.
-  const last = (await json(join(root, "release.json")))?.release;
-  const seen = source === undefined && isTag(last) && compareTags(release.release, last) <= 0;
+  const seen = source === undefined && isTag(last.release) && compareTags(release.release, last.release) <= 0;
   const todo = [];
   const kept = [];
   for (const t of release.tables) {
@@ -293,14 +314,15 @@ async function update(server, root, source, waits, inUse, bad) {
       if (!found) throw new Error(`the folder has no ${t.asset}`);
       await place(path, t, () => createReadStream(found));
     }
-    if (bad.get(t.name) === t.table.file) bad.delete(t.name);
+    const was = bad.get(t.name);
+    if (was?.file === t.table.file && was.sha256 === t.table.sha256) bad.delete(t.name); // its current.json is right
   }
 
   // Files that were here before can be closed to other users.
-  for (const t of release.tables.filter((x) => !kept.includes(x.name))) {
-    await openUp(join(root, t.name), 0o555);
-    await openUp(join(root, t.name, t.table.file), 0o444);
-    if (!todo.includes(t)) await openUp(join(root, t.name, "current.json"), 0o444);
+  for (const [name, table] of [...inUse, ...todo.map((t) => [t.name, t.table])]) {
+    await openUp(join(root, name), 0o555);
+    await openUp(join(root, name, table.file), 0o444);
+    if (inUse.has(name)) await openUp(join(root, name, "current.json"), 0o444);
   }
 
   // 4. All the files are there: now the switch, and a note of which release it was.
@@ -312,7 +334,11 @@ async function update(server, root, source, waits, inUse, bad) {
       bad.delete(t.name);
       note(`${t.name}: now ${t.table.file}`);
     }
-    if (source === undefined && !(isTag(last) && compareTags(last, release.release) >= 0)) await putText(join(root, "release.json"), `${JSON.stringify({ release: release.release }, null, 2)}\n`);
+    // Also the tables that were ever put here, so that one whose whole folder is lost is missed.
+    const tables = [...new Set([...last.tables, ...release.tables.map((t) => t.name)])];
+    if (source === undefined && (!seen || tables.length > last.tables.length)) {
+      await putText(join(root, "release.json"), `${JSON.stringify({ release: seen ? last.release : release.release, tables }, null, 2)}\n`);
+    }
   } catch (e) {
     throw Object.assign(e, { switched, of: todo.length });
   }

@@ -107,14 +107,21 @@ export async function get(url, what, signal = AbortSignal.timeout(60_000), heade
   return res;
 }
 
-/** The same, with its whole text: an answer cut short can be asked for again too. */
+/** The same, with its whole text, which is JSON: an answer cut short can be asked for again too. */
 export async function getText(url, what, headers) {
   const res = await get(url, what, undefined, headers);
+  let text;
   try {
-    return await res.text();
+    text = await res.text();
   } catch {
     throw Object.assign(new Error(`${what} stopped coming before its end`), { again: true });
   }
+  try {
+    JSON.parse(text);
+  } catch {
+    throw Object.assign(new Error(`${what} is not whole JSON`), { again: true });
+  }
+  return text;
 }
 
 /** Runs `job` up to three times, when it failed in a way that can pass. */
@@ -150,12 +157,7 @@ export const hasAsset = (assets, name, bytes, sha256) => {
 export async function newestTag(waits) {
   let newest;
   for (let page = 1; page <= 20; page++) {
-    let list;
-    try {
-      list = JSON.parse(await api(`releases?per_page=100&page=${page}`, "the list of releases", waits));
-    } catch (e) {
-      throw e instanceof SyntaxError ? new Error("GitHub's list of releases is not JSON") : e;
-    }
+    const list = JSON.parse(await api(`releases?per_page=100&page=${page}`, "the list of releases", waits));
     if (!Array.isArray(list)) throw new Error("GitHub's list of releases is not a list");
     for (const r of list) {
       if (r.draft === false && r.prerelease === false && isTag(r.tag_name) && (!newest || compareTags(r.tag_name, newest) > 0)) newest = r.tag_name;
