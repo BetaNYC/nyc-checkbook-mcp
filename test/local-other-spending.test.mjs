@@ -190,9 +190,17 @@ test("a list has the main fields and says how to get the rest; one record, or al
 test("downloads made on two days: the file and every answer give both", async () => {
   const d = newDir();
   try {
-    buildTable(d, "spending-nycha", [nychaCheck({ "Amount Spent": "30.00" })], { args: ["--data-date-to", "2026-12-21"] });
+    buildTable(d, "spending-nycha", [nychaCheck({ "Amount Spent": "30.00", Year: "2026", "Issue Date": "2026-12-21" })], { args: ["--data-date-to", "2026-12-21"] });
     assert.equal(JSON.parse(readFileSync(join(d, "spending-nycha", "current.json"), "utf8")).data_date_to, "2026-12-21");
     await withCopies(d, async ({ ask }) => assert.match((await ask("sum_spending", { entity: "nycha" })).json.answered_by, /downloaded (.* on )?2026-12-20 to 2026-12-21[.,]/));
+    // A day after the first download and up to the last can be asked for, alone too; a later one cannot.
+    await withCopies(d, async ({ ask }) => {
+      const on = (from, to) => ask("search_spending", { entity: "nycha", issue_date_from: from, issue_date_to: to });
+      assert.equal((await on("2026-12-21", "2026-12-21")).json.total_records, 1);
+      assert.equal((await on("2026-12-20", "2026-12-21")).json.total_records, 1);
+      assert.match((await on("2026-12-22", "2026-12-22")).text, /was downloaded on 2026-12-20 to 2026-12-21, before those dates/);
+      assert.match((await on("2025-12-21", "2026-12-21")).text, /has 2026-01-01 to 2026-12-21, and those dates go beyond it/);
+    });
     for (const to of ["2026-12-20", "2026-12-19", "2026-02-30", "2099-01-01"]) assert.throws(() => buildTable(d, "spending-nycha", [nychaCheck({ "Amount Spent": "30.00" })], { args: ["--data-date-to", to] }), /--data-date-to/);
   } finally {
     removeDir(d);
