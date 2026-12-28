@@ -49,7 +49,8 @@ Moves to BetaNYC's shared module 1.6.0.
   The four NYCHA files are edition 2 (`edition` in `current.json`); an older file is refused, and the search goes
   to the live API where it can.
 - `scripts/local-data/pull.mjs DATA_DIR` puts BetaNYC's newest files into a server's data folder (#91), from this
-  repository's `data-*` releases: only the ones it lacks, each checked, and all of them before any is used. A release
+  repository's `data-*` releases: only the ones it lacks, each checked, and all of them before any is used. Every run
+  also checks the files in use, and fetches a missing or damaged one again. A release
   this version cannot read is refused. `publish.mjs` makes such a release; without `--publish` it only shows it.
 - `scripts/local-data/build-table.mjs` builds and checks those files. `about_data` lists each copy.
 - `src/local-store.ts`, which opens a table by name and knows nothing about spending, so other

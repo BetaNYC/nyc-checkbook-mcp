@@ -306,6 +306,62 @@ test("a damaged or missing file is fetched again, and the damaged one is renamed
     });
   }));
 
+test("every run checks the files in use; one that cannot be repaired is a FAIL with the table's name", () =>
+  inFolder(async (d) => {
+    await onGitHub(both(), () => pulled(d));
+    const was = snapshot(d);
+    const fileOf = (name) => join(d, name, readJson(one, name, "current.json").file);
+    const offline = (fn) => onGitHub({}, () => ((globalThis.fetch = async () => { throw new TypeError("fetch failed"); }), fn()));
+    const breaks = {
+      "a flipped byte": () => { const b = readFileSync(fileOf("revenue")); b[100] ^= 1; writeFileSync(fileOf("revenue"), b); },
+      "no file": () => renameSync(fileOf("revenue"), join(d, "revenue", "moved")),
+      "no current.json": () => renameSync(join(d, "revenue", "current.json"), join(d, "revenue", "moved")),
+      "half a current.json": () => writeFileSync(join(d, "revenue", "current.json"), "{"),
+      "a file that is a folder": () => (renameSync(fileOf("revenue"), join(d, "revenue", "moved")), mkdirSync(fileOf("revenue"))),
+    };
+    for (const [what, damage] of Object.entries(breaks)) {
+      damage();
+      await offline(async () => assert.match(await pulled(d), /^FAIL \([^,():]*no connection; revenue missing or damaged\)$/, what));
+      // A release without the table cannot repair it either, and says so.
+      const lacks = releaseOf(two, (m) => (delete m.tables.revenue, m));
+      await onGitHub({ ...both(), [SECOND]: lacks }, async () => assert.equal(await pulled(d), "FAIL (the release has no file to repair it with; revenue missing or damaged)", what));
+      await onGitHub(both(), async (calls) => {
+        assert.match(await pulled(d), /^OK \(data-2026-12-21, 11 tables, 1 changed/, what);
+        assert.ok(data(calls).length <= 1, what);
+        assert.match(await pulled(d), /^none newer/, what);
+      });
+      const now = snapshot(d);
+      for (const f of Object.keys(was)) assert.equal(now[f], was[f], `${what}: ${f}`);
+    }
+    await offline(async () => assert.match(await pulled(d), /; kept the files in use\)$/, "all in order"));
+  }));
+
+test("an older file a person went back to is checked too: kept when good, the release's when damaged", () =>
+  inFolder(async (d) => {
+    await onGitHub({ [FIRST]: releaseOf(one) }, () => pulled(d));
+    const earlier = readFileSync(join(d, "spending", "current.json"));
+    await onGitHub(both(), async () => {
+      await pulled(d);
+      writeFileSync(join(d, "spending", "current.json"), earlier);
+      assert.match(await pulled(d), /^none newer \(.*kept spending/);
+      writeFileSync(join(d, "spending", JSON.parse(earlier).file), "broken");
+      assert.match(await pulled(d), /^OK \(.*1 changed/);
+      assert.equal(readJson(d, "spending", "current.json").file, manifestOf(two).tables.spending.current.file);
+    });
+  }));
+
+test("one table repaired and another not: only the other is named", () =>
+  inFolder(async (d) => {
+    await onGitHub(both(), () => pulled(d));
+    const m = manifestOf(one).tables;
+    for (const name of ["budget", "revenue"]) writeFileSync(join(d, name, m[name].current.file), "broken");
+    const releases = both();
+    const [first, second] = Object.keys(m).filter((n) => n === "budget" || n === "revenue"); // the order they are fetched in
+    delete releases[FIRST].files[m[second].asset];
+    await onGitHub(releases, async () => assert.ok((await pulled(d)).endsWith(`; ${second} missing or damaged)`)));
+    assert.deepEqual(readFileSync(join(d, first, m[first].current.file)), readFileSync(join(one, first, m[first].current.file)));
+  }));
+
 test("the same content downloaded on a later day is not downloaded again", () =>
   inFolder(async (d) => {
     await onGitHub({ [FIRST]: releaseOf(one) }, () => pulled(d));

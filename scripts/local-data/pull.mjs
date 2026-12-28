@@ -8,6 +8,9 @@
 // current.json at its new file, by a rename. A running server takes them without a restart. If anything
 // fails before that, every table keeps the file it has.
 //
+// Every run first reads all the files in use, also when there is nothing newer: a current.json or a data file
+// that is missing or damaged is fetched again. When it cannot be, the result is FAIL with the table's name.
+//
 // --from takes a folder instead of GitHub: one made by the build scripts (DIR/<table>/current.json), or
 // one that also has a manifest.json, as publish.mjs --out writes.
 //
@@ -15,6 +18,7 @@
 //   checkbook copies: OK (data-2026-12-27, 11 tables)
 //   checkbook copies: none newer (data-2026-12-27, 11 tables)
 //   checkbook copies: FAIL (why; kept the files in use)      and exit code 1
+//   checkbook copies: FAIL (why; budget and spending missing or damaged)      the same
 // Everything else is on stderr.
 //
 // It never deletes a data file. Older ones stay, and the last line gives their number and size. A file with the right
@@ -157,10 +161,36 @@ async function place(path, t, source) {
   await commit();
 }
 
-/** Whether a file has this SHA-256. False also when there is none. */
+/** Whether a file has this SHA-256. False also when there is none, or the disk cannot read it. */
 async function isGood(path, sha256) {
-  const s = await stat(path).catch(missing);
-  return !!s?.isFile() && (await sha256Of(path)) === sha256;
+  try {
+    return (await stat(path)).isFile() && (await sha256Of(path)) === sha256;
+  } catch {
+    return false;
+  }
+}
+
+/** The tables in the data folder, each file read in full: `inUse` has the good ones, and `bad` the others, with
+ * the file their current.json names. A table that was never here is in neither. */
+async function filesInUse(server, root) {
+  const inUse = new Map();
+  const bad = new Map();
+  for (const name of server.specs.keys()) {
+    const files = await readdir(join(root, name)).catch(missing);
+    if (!files?.some((f) => f === "current.json" || f.endsWith(".parquet"))) continue;
+    let table;
+    try {
+      const current = await json(join(root, name, "current.json"));
+      if (!current) throw new Error(`${name}'s current.json is ${current === undefined ? "missing" : "damaged"}`);
+      table = readCurrent(server, name, current);
+      if (!(await isGood(join(root, name, table.file), table.sha256))) throw new Error(`${table.file} is missing or damaged`);
+      inUse.set(name, table);
+    } catch (e) {
+      note(`Not usable: ${e.message}.`);
+      bad.set(name, table?.file);
+    }
+  }
+  return { inUse, bad };
 }
 
 /** What a folder made by the build scripts has, as a manifest would say it. */
@@ -191,13 +221,19 @@ export async function pull({ dataDir, from, waits }) {
   if (source === root) throw new Error("--from is the data folder itself");
   const unlock = await lock(root);
   try {
-    return await update(server, root, source, waits);
+    const { inUse, bad } = await filesInUse(server, root);
+    try {
+      return await update(server, root, source, waits, inUse, bad);
+    } catch (e) {
+      throw Object.assign(e, { bad: [...bad.keys()] });
+    }
   } finally {
     await unlock();
   }
 }
 
-async function update(server, root, source, waits) {
+/** `bad` loses a table once it is in order again. */
+async function update(server, root, source, waits, inUse, bad) {
   // 1. What there is to have.
   let release;
   if (source === undefined) {
@@ -222,17 +258,7 @@ async function update(server, root, source, waits) {
   const todo = [];
   const kept = [];
   for (const t of release.tables) {
-    const now = await json(join(root, t.name, "current.json"));
-    let table;
-    try {
-      if (now) table = readCurrent(server, t.name, now);
-    } catch (e) {
-      note(`In use now, and not usable: ${e.message}`);
-    }
-    if (table && !(await isGood(join(root, t.name, table.file), table.sha256))) {
-      note(`${table.file} is missing or damaged.`);
-      table = undefined;
-    }
+    const table = inUse.get(t.name);
     if (table && ["file", "sha256", "rows", "downloads", "dataDateTo"].every((k) => table[k] === t.table[k])) continue;
     if (table && source === undefined && (seen || server.lastDownload(table) > server.lastDownload(t.table))) {
       kept.push(t.name);
@@ -267,6 +293,7 @@ async function update(server, root, source, waits) {
       if (!found) throw new Error(`the folder has no ${t.asset}`);
       await place(path, t, () => createReadStream(found));
     }
+    if (bad.get(t.name) === t.table.file) bad.delete(t.name);
   }
 
   // Files that were here before can be closed to other users.
@@ -282,6 +309,7 @@ async function update(server, root, source, waits) {
     for (const t of todo) {
       await putText(join(root, t.name, "current.json"), `${JSON.stringify(t.current, null, 2)}\n`);
       switched++;
+      bad.delete(t.name);
       note(`${t.name}: now ${t.table.file}`);
     }
     if (source === undefined && !(isTag(last) && compareTags(last, release.release) >= 0)) await putText(join(root, "release.json"), `${JSON.stringify({ release: release.release }, null, 2)}\n`);
@@ -289,12 +317,14 @@ async function update(server, root, source, waits) {
     throw Object.assign(e, { switched, of: todo.length });
   }
 
+  if (bad.size) throw Object.assign(new Error("the release has no file to repair it with"), { switched, of: todo.length });
+
   // 5. What is left lying around, for a person to clean up.
   const old = { n: 0, bytes: 0 };
   for (const name of server.specs.keys()) {
-    const inUse = (await json(join(root, name, "current.json")))?.file;
+    const used = (await json(join(root, name, "current.json")))?.file;
     for (const f of await readdir(join(root, name)).catch((e) => missing(e) ?? [])) {
-      if (f === "current.json" || f === inUse) continue;
+      if (f === "current.json" || f === used) continue;
       const s = await stat(join(root, name, f)).catch(missing);
       if (!s?.isFile()) continue;
       old.n++;
@@ -316,7 +346,8 @@ async function update(server, root, source, waits) {
 /** One line, with nothing in it that the nightly summary reads as another result. */
 export function failure(e) {
   const why = String(e?.message ?? e).split("\n")[0].replaceAll(/[,()]/g, " ").replaceAll(/:\s/g, " - ").replaceAll(/\s+/g, " ").trim().slice(0, 200);
-  return `FAIL (${why}; ${e?.switched ? `${e.switched} of ${e.of} tables switched` : "kept the files in use"})`;
+  const state = [...(e?.switched ? [`${e.switched} of ${e.of} tables switched`] : []), ...(e?.bad?.length ? [`${e.bad.join(" and ")} missing or damaged`] : [])];
+  return `FAIL (${why}; ${state.join("; ") || "kept the files in use"})`;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(await realpath(process.argv[1])).href) {

@@ -566,8 +566,9 @@ It finds the newest data release, downloads only the files `DATA_DIR` lacks, and
 
 The last line it prints is the result, for a nightly job to read: `checkbook copies: OK (…)`, `checkbook copies: none newer (…)` or `checkbook copies: FAIL (why; …)`. Only `FAIL` exits with code 1.
 
+* **Every run checks the files in use**, also when there is nothing newer: each table's `current.json` and its file are there, and the SHA-256 matches. One that is missing or damaged is fetched again. If that fails, the result is `FAIL` and names the table.
 * **It never deletes a data file.** The result gives the number and size of the older ones. Delete them by hand, when no question can still be running on them.
-* **To go back**, put the earlier `current.json` back. The next run leaves it so, until a newer release comes. `DATA_DIR/release.json` is how it knows; without that file it installs the newest release again.
+* **To go back**, put the earlier `current.json` back in the table's folder. It is in the `manifest.json` of the earlier data release, under `tables`, the table's name, `current`: save that part as `current.json`. Its data file must still be in the folder. The next run leaves it so while that file is good, until a newer release comes. `DATA_DIR/release.json` is how it knows; without that file it installs the newest release again.
 * **`--from DIR`** takes the files from a folder instead: one the build scripts below made. It installs what is there, also when it is older.
 
 `scripts/local-data/publish.mjs BUILT_DIR` is how BetaNYC makes a release. It checks every file and shows what it would upload; only `--publish` sends anything.
