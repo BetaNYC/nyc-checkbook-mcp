@@ -105,7 +105,7 @@ readManifest(text, server, tag); // what pull.mjs will read
 const count = (n) => n.toLocaleString("en-US");
 const notes = `Data files for [nyc-checkbook-mcp](https://github.com/${REPO}), for people who run the server themselves. Version ${version} or newer reads them. This is not a release of the program.
 
-**Source.** [Checkbook NYC](https://www.checkbooknyc.com/data-feeds), published by the New York City Comptroller. BetaNYC modified the data: it wrote the downloads into smaller files. Names and fields are as Checkbook NYC publishes them. What changed in each table is in [DATA-SOURCES.json](https://github.com/${REPO}/blob/main/DATA-SOURCES.json). The official record is Checkbook NYC.
+**Source.** [Checkbook NYC](https://www.checkbooknyc.com/data-feeds), published by the New York City Comptroller. BetaNYC modified the data: it wrote the downloads into smaller files. Names and notes are as Checkbook NYC publishes them. The spending copies have every field; the contracts copies leave some out. What changed in each table is in [DATA-SOURCES.json](https://github.com/${REPO}/blob/main/DATA-SOURCES.json). The official record is Checkbook NYC.
 
 | Table | Records | Downloaded | Size | File |
 |---|---|---|---|---|
