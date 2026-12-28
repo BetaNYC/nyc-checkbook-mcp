@@ -93,5 +93,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # Notes since the last v* release: the data-* releases (#91) are not versions of the program.
         run: |
-          LAST="$(gh release list --exclude-drafts --limit 200 --json tagName --jq '[.[].tagName | select(startswith("v"))][0] // empty')"
+          LAST="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '[.[].tagName | select(startswith("v"))][0] // empty')"
           gh release create "${GITHUB_REF_NAME}" --generate-notes --latest ${LAST:+--notes-start-tag "$LAST"}

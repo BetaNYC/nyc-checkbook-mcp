@@ -224,6 +224,20 @@ test("what only the live API can answer goes there and says so; what only the co
   });
 });
 
+test("a pending contract whose versions differ is in the group of the latest one only", async () => {
+  const d = newDir();
+  try {
+    buildTable(d, "contracts-pending", [pending(), pending({ Version: "3", "Received Date": "2026-12-10", Industry: "Professional Services", "Current Amount": "34.00" })]);
+    await withTools(async ({ ask }) => {
+      const groups = async (args = {}) => { const { json } = await ask("search_contracts", { status: "pending", group_by: "industry", ...args }); return [json.total_groups, json.groups.map((g) => [g.industry, g.contracts, g.contract_amount])]; };
+      assert.deepEqual(await groups(), [1, [["Professional Services", 1, "34.00"]]]);
+      assert.deepEqual(await groups({ received_date_to: "2026-12-05" }), [1, [["Goods", 1, "12.00"]]], "the latest that matches");
+    }, d);
+  } finally {
+    removeDir(d);
+  }
+});
+
 test("pending contracts", async () => {
   await withTools(async ({ ask, calls }) => {
     const r = (await ask("search_contracts", { status: "pending" })).json;
