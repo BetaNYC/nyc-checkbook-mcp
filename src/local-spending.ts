@@ -7,7 +7,7 @@
  * and everything else is an exact match (checked against the live API, 2026-12-26).
  */
 import type { Criteria } from "./checkbook.js";
-import { LocalStore, LocalStoreError, type LocalQuery, type LocalRow, type LocalTable, type LocalTableSpec } from "./local-store.js";
+import { downloadedOn, LocalStore, LocalStoreError, type LocalQuery, type LocalRow, type LocalTable, type LocalTableSpec } from "./local-store.js";
 import { amount, BadFilterError, copyAgeDays, fiscalYearOf, LOCAL_OLD_AFTER_DAYS, namesMet, namesSql, NotInCopyError, realDate, withoutNames, type NamesMet } from "./local-tables.js";
 
 export const SPENDING_TABLE: LocalTableSpec = {
@@ -342,8 +342,8 @@ export class LocalSpending {
 export function aboutCopy(table: LocalTable, live: string, now: Date = new Date()): string {
   const days = copyAgeDays(table, now);
   return days > LOCAL_OLD_AFTER_DAYS
-    ? `This copy is old: BetaNYC downloaded it from Checkbook NYC on ${table.dataDate}, ${days} days ago, so newer checks are missing. It has ${covers(knownIn(table))}. ${live}`
-    : `From BetaNYC's copy of Checkbook NYC spending, downloaded ${table.dataDate}. It has ${covers(knownIn(table))}. Checks added since then are not in it. ${live}`;
+    ? `This copy is old: BetaNYC downloaded it from Checkbook NYC on ${downloadedOn(table)}, ${days} days ago, so newer checks are missing. It has ${covers(knownIn(table))}. ${live}`
+    : `From BetaNYC's copy of Checkbook NYC spending, downloaded ${downloadedOn(table)}. It has ${covers(knownIn(table))}. Checks added since then are not in it. ${live}`;
 }
 
 /** The local copies in the folder CHECKBOOK_LOCAL_DATA_DIR names, or undefined when that is not set:

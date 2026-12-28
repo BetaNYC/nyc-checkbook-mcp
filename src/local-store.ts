@@ -133,7 +133,8 @@ export function parseCurrent(text: string, table: string, today: Date = new Date
   const j = JSON.parse(text) as Record<string, unknown> | null;
   if (j === null || typeof j !== "object" || j.format !== LOCAL_TABLE_FORMAT) throw new Error(`current.json is not ${LOCAL_TABLE_FORMAT}`);
   if (j.table !== table) throw new Error("current.json is for another table");
-  if ((j.edition ?? 1) !== edition) throw new Error(`current.json is for edition ${String(j.edition ?? 1)} of the table, and this server reads edition ${edition}: build it again with this version's script`);
+  const built = j.edition === undefined ? 1 : j.edition;
+  if (built !== edition) throw new Error(`current.json is for edition ${String(built)} of the table, and this server reads edition ${edition}: build it again with this version's script`);
   if (!Number.isSafeInteger(j.rows) || (j.rows as number) <= 0) throw new Error("current.json has no usable row count");
   if (!isDate(j.data_date)) throw new Error("current.json has no usable data_date");
   // One day of room, for a server in another time zone.

@@ -80,7 +80,7 @@ export async function spendingPage(
         `page_size can be at most ${LOCAL_PAGE_MAX.toLocaleString("en-US")} from BetaNYC's copy. Use page_size=${LOCAL_PAGE_MAX} and page through, or use sum_spending for totals${criteria.some((c) => c.name === "payee_name_exact") ? "" : ", or send live=true for Checkbook NYC's live API (up to 20,000)"}.`
       );
     }
-    found = await withRest(input.all_fields, (all) => local.search(criteria, page, page_size, signal, all), (r) => r.total);
+    found = await withRest(input.all_fields, (all) => local.search(criteria, page, page_size, signal, all), (r) => (r.records.length === 1 ? r.total : 0));
   } catch (err) {
     // A canceled question sends nothing to Checkbook NYC.
     if (signal?.aborted) throw new LocalStoreError("canceled", "the question was canceled");
