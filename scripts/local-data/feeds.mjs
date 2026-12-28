@@ -119,7 +119,7 @@ export function client({ fetch = globalThis.fetch, wait = sleep, agent, pace = P
       const html = await r.text().catch(() => "");
       const id = /incident ID:?\s*([\d-]+)/i.exec(html)?.[1];
       const line = `${what} was answered with HTTP ${r.status}${id ? ` and the incident ID ${id}` : ""}`;
-      if (redirect || r.status === 403 || r.status === 429 || isGuard(html)) throw new Stop(line);
+      if (redirect || r.status === 403 || r.status === 429 || /Incapsula/i.test(html)) throw new Stop(line);
       fail(line);
     }
     return use(r, what);
@@ -208,7 +208,7 @@ export async function askFor(site, r, to) {
 /** Where a file that was asked for is now: its path, or undefined while it is being made. */
 export async function lookFor(site, { id, code }) {
   const html = await site.page(`/track-data-feed?code=${encodeURIComponent(code)}`);
-  if (!new RegExp(`(?<!\\w)${code}(?!\\w)`).test(words(html))) fail(`the tracking page is not about ${id}`); // never another request's file
+  if (!new RegExp(`Tracking Number: ?${code}(?!\\w)`, "i").test(words(html))) fail(`the tracking page is not about ${id}`); // never another request's file
   const found = [...new Set([...html.matchAll(/\/sites\/default\/files\/datafeeds\/[\w./-]+\.(?:zip|csv)(?=["<\s])/g)].map((m) => m[0]))];
   if (found.length > 1) fail(`more than one file for ${id}`);
   return found[0];

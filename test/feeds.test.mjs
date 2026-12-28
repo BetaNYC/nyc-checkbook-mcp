@@ -167,6 +167,7 @@ test("a no stops everything, in this run and the next, until a person moves the 
     "a guard page with another status": () => new Response("<main>Incapsula incident ID: 12345</main>", { status: 503 }),
     "a guard page that looks real": () => new Response("<main>Incapsula incident ID: 12345</main>"),
     "a bot check with another status": () => new Response('<html><script src="/_Incapsula_Resource?a"></script></html>', { status: 503 }),
+    "a guard page with another status and a main part": () => new Response('<script src="/_Incapsula_Resource?a"></script><main>Verify you are human</main>', { status: 503 }),
     "bot check": () => new Response('<html><script src="/_Incapsula_Resource?a"></script></html>', { status: 200 }),
   };
   for (const [name, make] of Object.entries(no)) for (const step of ["start", "summary", "confirm", "track", "file"]) {
@@ -206,7 +207,7 @@ test("a longer tracking number is another one", async () => {
 
 test("the file of another request is never taken, and an id named twice is asked for once", async () => {
   const [saved, work] = dirs();
-  const s = site({ queued: () => true, change: (h, step) => (step === "track" ? h.replace("Tracking Number: CODE", "Tracking Number: OTHER") : h) });
+  const s = site({ queued: () => true, change: (h, step) => (step === "track" ? h.replace("Tracking Number: CODE000000", "Search: CODE000000 Tracking Number: OTHER12345") : h) });
   const args = [saved, work, "--only", "contracts", "--only", "contracts"];
   assert.match((await go(s, DAY, ...args)).line, /1 being made/);
   assert.equal(s.steps().filter((x) => x === "confirm").length, 1);
