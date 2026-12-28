@@ -18,12 +18,13 @@
 // Everything else is on stderr.
 //
 // It never deletes a data file. Older ones stay, and the last line gives their number and size. A file with the right
-// name and the wrong content is renamed, not removed. DATA_DIR/release.json remembers the last release
+// name and the wrong content gets another name once a good one is there. DATA_DIR/release.json remembers the last release
 // put in place: when a person then points current.json back at an older file, the next run leaves it so,
 // until a newer release comes.
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { chmod, mkdir, open, readdir, readFile, realpath, rename, rm, stat, statfs } from "node:fs/promises";
+import { chmod, link, mkdir, open, readdir, readFile, realpath, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -96,7 +97,44 @@ async function* download(url, what, stallMs = 60_000) {
   }
 }
 
-/** Copies `source()` to `path`, if it has the size and SHA-256 the table says. */
+/** Lets another user read what is here already. Only when needed: a server drops a file that was touched. */
+async function openUp(path, bits) {
+  const { mode } = await stat(path);
+  if ((mode & bits) !== bits) await chmod(path, (mode & 0o777) | bits);
+}
+
+/** One pull at a time in a data folder. Gives the function that ends it. */
+async function lock(root) {
+  const path = join(root, ".pull.lock");
+  const mine = JSON.stringify({ pid: process.pid, host: hostname(), at: Date.now(), id: unique() });
+  for (let i = 0; ; i++) {
+    try {
+      await writeFile(path, mine, { flag: "wx" });
+      return async () => {
+        if ((await readFile(path, "utf8").catch(missing)) === mine) await rm(path, { force: true });
+      };
+    } catch (e) {
+      if (e.code !== "EEXIST") throw new Error(`the data folder cannot be written to (${e.code})`);
+    }
+    // Left by one that was killed: its process is gone, or it is from another day.
+    const held = await json(path);
+    let running = held?.at > Date.now() - 86_400_000;
+    if (running && held.host === hostname()) {
+      try {
+        process.kill(held.pid, 0);
+      } catch (e) {
+        running = e.code === "EPERM";
+      }
+    }
+    // A lock without its text yet was made this moment.
+    if (held === null && (await stat(path).catch(missing))?.mtimeMs > Date.now() - 60_000) running = true;
+    if (running || i) throw new Error("another pull is running on this data folder");
+    note("The last pull was stopped before its end: going on.");
+    await rm(path, { force: true });
+  }
+}
+
+/** Copies `source()` to `path`, if it has the size and SHA-256 the table says. What is at `path` stays until then. */
 async function place(path, t, source) {
   const hash = createHash("sha256");
   let bytes = 0;
@@ -112,13 +150,17 @@ async function place(path, t, source) {
     if (bytes !== t.bytes) throw Object.assign(new Error(`${t.asset} has ${bytes} bytes and should have ${t.bytes}`), { again: true });
     if (hash.digest("hex") !== t.table.sha256) throw Object.assign(new Error(`${t.asset} does not match its SHA-256`), { again: true });
   });
+  // The file that was there is known to be bad. It gets another name, and there is no moment without a file.
+  const aside = `${path}.bad-${unique()}`;
+  await link(path, aside).catch((e) => (e.code === "ENOENT" ? undefined : rename(path, aside))); // some disks have no links
+  if (await stat(aside).catch(missing)) note(`${basename(path)} had the wrong content: it is now ${basename(aside)}.`);
   await commit();
 }
 
-/** Whether a file has this size and SHA-256. False also when there is none. */
-async function isGood(path, sha256, bytes) {
+/** Whether a file has this SHA-256. False also when there is none. */
+async function isGood(path, sha256) {
   const s = await stat(path).catch(missing);
-  return !!s?.isFile() && (bytes === undefined || s.size === bytes) && (await sha256Of(path)) === sha256;
+  return !!s?.isFile() && (await sha256Of(path)) === sha256;
 }
 
 /** What a folder made by the build scripts has, as a manifest would say it. */
@@ -147,7 +189,15 @@ export async function pull({ dataDir, from, waits }) {
   if (!(await stat(root)).isDirectory()) throw new Error("the data folder is not a folder");
   const source = from === undefined ? undefined : await realpath(from).catch(() => { throw new Error("the --from folder is not there"); });
   if (source === root) throw new Error("--from is the data folder itself");
+  const unlock = await lock(root);
+  try {
+    return await update(server, root, source, waits);
+  } finally {
+    await unlock();
+  }
+}
 
+async function update(server, root, source, waits) {
   // 1. What there is to have.
   let release;
   if (source === undefined) {
@@ -194,7 +244,7 @@ export async function pull({ dataDir, from, waits }) {
   const files = [];
   for (const t of todo) {
     const path = join(root, t.name, t.table.file);
-    if (!(await isGood(path, t.table.sha256, t.bytes))) files.push({ t, path });
+    if (!(await isGood(path, t.table.sha256))) files.push({ t, path });
   }
   const need = 2 * files.reduce((n, { t }) => n + t.bytes, 0);
   const disk = await statfs(root);
@@ -203,15 +253,10 @@ export async function pull({ dataDir, from, waits }) {
   for (const { t, path } of files) {
     const dir = join(root, t.name);
     await openFolder(dir);
-    if (await stat(path).catch(missing)) {
-      const aside = `${path}.bad-${unique()}`;
-      await rename(path, aside);
-      note(`${basename(path)} had the wrong content: renamed to ${basename(aside)}.`);
-    }
     // The same content under an earlier date is here already when only the day of the download changed.
     const same = (await readdir(dir)).filter((f) => f.endsWith(`-${t.table.sha256.slice(0, 8)}.parquet`) && !f.startsWith("."));
     let twin;
-    for (const f of same) if (await isGood(join(dir, f), t.table.sha256, t.bytes)) twin = join(dir, f);
+    for (const f of same) if (await isGood(join(dir, f), t.table.sha256)) twin = join(dir, f);
     if (twin) await place(path, t, () => createReadStream(twin));
     else if (source === undefined) {
       note(`Downloading ${t.asset} (${size(t.bytes)}) from ${t.release}.`);
@@ -224,7 +269,14 @@ export async function pull({ dataDir, from, waits }) {
     }
   }
 
-  // 4. All the files are there: now the switch.
+  // Files that were here before can be closed to other users.
+  for (const t of release.tables.filter((x) => !kept.includes(x.name))) {
+    await openUp(join(root, t.name), 0o555);
+    await openUp(join(root, t.name, t.table.file), 0o444);
+    if (!todo.includes(t)) await openUp(join(root, t.name, "current.json"), 0o444);
+  }
+
+  // 4. All the files are there: now the switch, and a note of which release it was.
   let switched = 0;
   try {
     for (const t of todo) {
@@ -232,10 +284,10 @@ export async function pull({ dataDir, from, waits }) {
       switched++;
       note(`${t.name}: now ${t.table.file}`);
     }
+    if (source === undefined && !(isTag(last) && compareTags(last, release.release) >= 0)) await putText(join(root, "release.json"), `${JSON.stringify({ release: release.release }, null, 2)}\n`);
   } catch (e) {
     throw Object.assign(e, { switched, of: todo.length });
   }
-  if (source === undefined && !(isTag(last) && compareTags(last, release.release) >= 0)) await putText(join(root, "release.json"), `${JSON.stringify({ release: release.release }, null, 2)}\n`);
 
   // 5. What is left lying around, for a person to clean up.
   const old = { n: 0, bytes: 0 };

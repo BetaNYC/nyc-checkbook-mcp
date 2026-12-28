@@ -9,17 +9,18 @@
 // npm install and npm run build first, and for --publish the GitHub CLI (gh), signed in.
 //
 // --release is data- and the last day of download unless given. --code-version is the oldest version that reads
-// these files: package.json's unless given. --previous is the last release's manifest: from GitHub unless
+// these files: READS_FROM in release.mjs unless given. --previous is the last release's manifest: from GitHub unless
 // given; `none` when there is none, and every file is uploaded. A file that did not change stays in the
-// release that has it, and the new manifest says which. --out is where manifest.json and notes.md go: a
+// release that has it, and the new manifest says which: GitHub is asked whether it is still there (not in a dry
+// run with a --previous FILE), and one that is gone is uploaded again. --out is where manifest.json and notes.md go: a
 // new temporary folder unless given. With --out BUILT_DIR, pull.mjs --from BUILT_DIR reads the manifest.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { DuckDBInstance } from "@duckdb/node-api";
-import { compareTags, get, isTag, MANIFEST_FORMAT, manifestText, newestTag, readCurrent, readManifest, REPO, serverTables, sha256Of, size, wrongColumns } from "./release.mjs";
+import { assetsOf, compareTags, hasAsset, isTag, MANIFEST_FORMAT, manifestText, newestTag, readCurrent, readManifest, READS_FROM, REPO, serverTables, sha256Of, size, wrongColumns } from "./release.mjs";
 
 const { values: o, positionals } = parseArgs({
   allowPositionals: true,
@@ -30,7 +31,7 @@ function fail(msg) {
 }
 if (positionals.length !== 1) fail("use it as publish.mjs BUILT_DIR [--out DIR] [--release TAG] [--code-version X.Y.Z] [--previous FILE|none] [--publish]");
 const [built] = positionals;
-const version = o["code-version"] ?? JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
+const version = o["code-version"] ?? READS_FROM;
 if (!/^\d+\.\d+\.\d+$/.test(version)) fail("--code-version must be like 1.10.0");
 if (o.release !== undefined && !isTag(o.release)) fail("--release must be data-YYYY-MM-DD, or data-YYYY-MM-DD.2 for a second one that day");
 const server = await serverTables();
@@ -78,8 +79,19 @@ db.closeSync();
 const tag = o.release ?? `data-${lastDay}`;
 if (before && compareTags(tag, before.release) <= 0) fail(`${tag} is not after the last release, ${before.release}: give a later --release, such as ${before.release.slice(0, 15)}.2`);
 for (const t of Object.values(tables)) t.release ??= tag;
+// The files that stay where they are must be there.
+if (o.previous === undefined || o.publish) {
+  const releases = new Map();
+  for (const t of Object.values(tables).filter((x) => x.release !== tag)) {
+    if (!releases.has(t.release)) releases.set(t.release, await assetsOf(t.release));
+    if (hasAsset(releases.get(t.release), t.asset, t.bytes, t.current.sha256)) continue;
+    console.log(`${t.release} no longer has ${t.asset}: it is uploaded again.`);
+    Object.assign(t, { release: tag, asset: t.current.file });
+  }
+} else if (before) console.log("Not checked: whether the earlier releases still have the files that did not change.");
 const upload = Object.entries(tables).filter(([, t]) => t.release === tag);
-if (!upload.length) fail(`nothing changed since ${before.release}`);
+// The same content downloaded on a later day is news: the answers give that day.
+if (!upload.length && Object.entries(tables).every(([name, t]) => isDeepStrictEqual(t.current, before.tables[name].current))) fail(`nothing changed since ${before.release}`);
 const manifest = {
   format: MANIFEST_FORMAT,
   release: tag,
@@ -119,11 +131,11 @@ if (!o.publish) {
 } else {
   // gh makes a draft, uploads, and only then publishes, so nobody can pull half a release.
   execFileSync("gh", args, { stdio: ["ignore", "inherit", "inherit"] });
-  const made = JSON.parse(await (await get(`https://api.github.com/repos/${REPO}/releases/tags/${tag}`, "the new release")).text());
+  const url = `https://github.com/${REPO}/releases/tag/${tag}`;
+  const made = await assetsOf(tag);
   for (const [, t] of upload) {
-    const a = made.assets.find((x) => x.name === t.asset);
-    if (a?.size !== t.bytes || (a.digest && a.digest !== `sha256:${t.current.sha256}`)) fail(`${t.asset} is not in the release as it is here: look at ${made.html_url}`);
+    if (!hasAsset(made, t.asset, t.bytes, t.current.sha256)) fail(`${t.asset} is not in the release as it is here: look at ${url}`);
   }
-  if ((await manifestText(tag)) !== text) fail(`the release's manifest is not the one made here: look at ${made.html_url}`);
-  console.log(`Published: ${made.html_url}`);
+  if ((await manifestText(tag)) !== text) fail(`the release's manifest is not the one made here: look at ${url}`);
+  console.log(`Published: ${url}`);
 }

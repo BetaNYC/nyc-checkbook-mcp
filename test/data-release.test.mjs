@@ -3,6 +3,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OTHER_COPIES } from "../dist/copy-answers.js";
@@ -29,10 +30,10 @@ before(() => {
   buildBudgets(one);
   buildOtherSpending(one);
   cpSync(one, two, { recursive: true });
-  let r = run("publish.mjs", one, "--previous", "none", "--code-version", "1.10.0", "--out", one);
+  let r = run("publish.mjs", one, "--previous", "none", "--out", one);
   assert.equal(r.status, 0, r.stderr);
   build(two, { rows: [...ROWS, row({ "Payee Name": "NEWER INC" })], date: "2026-12-21" });
-  r = run("publish.mjs", two, "--previous", join(one, "manifest.json"), "--code-version", "1.10.0", "--out", two);
+  r = run("publish.mjs", two, "--previous", join(one, "manifest.json"), "--out", two);
   assert.equal(r.status, 0, r.stderr);
 });
 after(() => removeDir(work));
@@ -375,3 +376,116 @@ test("a switch that stops half way says how far it came", { skip: process.getuid
       assert.match(await pulled(d), /^OK \(data-2026-12-21, 11 tables, 1 changed/, "the next run finishes it");
     });
   }));
+
+/** publish.mjs with a stub of GitHub: `site` is URL → text, and anything else is a 404. */
+function publishOn(site, dir, ...args) {
+  const at = join(work, "site.json");
+  writeFileSync(at, JSON.stringify(site));
+  const stub = `import { readFileSync } from "node:fs"; const site = JSON.parse(readFileSync(${JSON.stringify(at)}, "utf8")); globalThis.fetch = async (u) => new Response(site[u] ?? "", { status: site[u] === undefined ? 404 : 200 });`;
+  return spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(stub)}`, script("publish.mjs"), dir, ...args], { encoding: "utf8" });
+}
+const API = `https://api.github.com/repos/${REPO}/releases`;
+const siteOf = (dir, assets) => ({
+  [`${API}?per_page=100&page=1`]: JSON.stringify([listed(manifestOf(dir).release)]),
+  [`https://github.com/${REPO}/releases/download/${manifestOf(dir).release}/manifest.json`]: JSON.stringify(manifestOf(dir)),
+  [`${API}/tags/${manifestOf(dir).release}`]: JSON.stringify({ assets }),
+});
+const assetsIn = (dir) => Object.values(manifestOf(dir).tables).map((t) => ({ name: t.asset, size: t.bytes, digest: `sha256:${t.current.sha256}` }));
+
+test("publish.mjs asks GitHub for the files it does not upload, and uploads again one that is gone or different", () =>
+  inFolder((out) => {
+    let r = publishOn(siteOf(one, assetsIn(one)), two, "--out", out);
+    assert.match(r.stdout, /The last release is data-2026-12-20\.\ndata-2026-12-21: 1 of 11 files/, r.stderr);
+    const budget = manifestOf(one).tables.budget.asset;
+    const assets = assetsIn(one).filter((a) => a.name !== budget).map((a) => (a.name.startsWith("revenue-2") ? { ...a, digest: `sha256:${"0".repeat(64)}` } : a));
+    r = publishOn(siteOf(one, assets), two, "--out", out);
+    assert.match(r.stdout, /3 of 11 files/, r.stderr);
+    assert.deepEqual(Object.entries(manifestOf(out).tables).filter(([, t]) => t.release === SECOND).map(([n]) => n).sort(), ["budget", "revenue", "spending"]);
+  }));
+
+test("the same content downloaded on a later day can be published, without a file, and pulled", () =>
+  inFolder(async (d) => {
+    const later = `${d}-later`;
+    cpSync(one, later, { recursive: true });
+    build(later, { date: "2026-12-21" });
+    const r = run("publish.mjs", later, "--previous", join(one, "manifest.json"), "--out", later);
+    assert.match(r.stdout, /data-2026-12-21: 0 of 11 files to upload/, r.stderr);
+    assert.equal(manifestOf(later).tables.spending.current.data_date, "2026-12-21");
+    await onGitHub({ [FIRST]: releaseOf(one), [SECOND]: releaseOf(later) }, async (calls) => {
+      assert.equal(await pulled(d), `OK (${SECOND}, 11 tables)`);
+      assert.equal(data(calls).length, TABLES);
+    });
+    assert.equal(readJson(d, "spending", "current.json").data_date, "2026-12-21");
+  }));
+
+test("a file in use stays where it is until a good one is there, whatever the manifest says", () =>
+  inFolder(async (d) => {
+    await onGitHub({ [FIRST]: releaseOf(one) }, () => pulled(d));
+    const spending = join(d, "spending", readJson(d, "spending", "current.json").file);
+    // A manifest with the wrong size: the file here has the right SHA-256, so it is good.
+    const next = releaseOf(one, (m) => ((m.release = SECOND), (m.tables.spending.current.downloads = 9), m.tables.spending.bytes++, m));
+    await onGitHub({ [FIRST]: releaseOf(one), [SECOND]: next }, async (calls) => {
+      assert.match(await pulled(d), /^OK/);
+      assert.deepEqual(data(calls), []);
+    });
+    // A damaged one that cannot be fetched keeps its name.
+    writeFileSync(spending, "broken");
+    const gone = releaseOf(one);
+    delete gone.files[manifestOf(one).tables.spending.asset];
+    await onGitHub({ [FIRST]: gone }, async () => assert.match(await pulled(d), /^FAIL \(.*GitHub answered 404/));
+    assert.equal(readFileSync(spending, "utf8"), "broken");
+    assert.equal(readdirSync(join(d, "spending")).length, 2);
+  }));
+
+test("one pull at a time; a lock left by a stopped one does not hold the next", () =>
+  inFolder(async (d) => {
+    const first = releaseOf(one);
+    const name = manifestOf(one).tables.contracts.asset;
+    const body = first.files[name];
+    let second;
+    first.files[name] = async () => ((second ??= await pulled(d)), new Response(body));
+    await onGitHub({ [FIRST]: first }, async () => {
+      assert.match(await pulled(d), /^OK/);
+      assert.match(second, /^FAIL \(another pull is running on this data folder;/);
+      assert.equal(existsSync(join(d, ".pull.lock")), false);
+      const { pid } = spawnSync(process.execPath, ["-e", "0"]);
+      writeFileSync(join(d, ".pull.lock"), JSON.stringify({ pid, host: hostname(), at: Date.now() }));
+      assert.match(await pulled(d), /^none newer/);
+      assert.equal(existsSync(join(d, ".pull.lock")), false);
+    });
+  }));
+
+test("files that were here before are opened to other users; a data folder that cannot be written to changes nothing", { skip: process.getuid?.() === 0 }, () =>
+  inFolder(async (d) => {
+    cpSync(one, d, { recursive: true });
+    const { file } = readJson(d, "budget", "current.json");
+    for (const f of [file, "current.json"]) chmodSync(join(d, "budget", f), 0o600);
+    chmodSync(join(d, "budget"), 0o700);
+    await onGitHub({ [FIRST]: releaseOf(one) }, async () => assert.match(await pulled(d), /^none newer/));
+    for (const f of [file, "current.json"]) assert.equal(statSync(join(d, "budget", f)).mode & 0o777, 0o644);
+    assert.equal(statSync(join(d, "budget")).mode & 0o777, 0o755);
+    const was = snapshot(d);
+    chmodSync(d, 0o555);
+    try {
+      await onGitHub(both(), async () => assert.match(await pulled(d), /^FAIL \(the data folder cannot be written to EACCES; kept the files in use\)$/));
+    } finally {
+      chmodSync(d, 0o755);
+    }
+    assert.deepEqual(snapshot(d), was);
+  }));
+
+test("a list or a manifest cut short is asked for again", () =>
+  inFolder((d) =>
+    onGitHub({ [FIRST]: releaseOf(one) }, async (calls) => {
+      const whole = globalThis.fetch;
+      const seen = new Set();
+      globalThis.fetch = async (url) => {
+        const res = await whole(url);
+        if (url.endsWith(".parquet") || seen.has(url)) return res;
+        seen.add(url);
+        return new Response(new ReadableStream({ start: (c) => (c.enqueue(Buffer.from("{")), c.error(new Error("cut"))) }));
+      };
+      assert.match(await pulled(d), /^OK/);
+      assert.equal(calls.filter((c) => !c.endsWith(".parquet")).length, 4);
+    })
+  ));

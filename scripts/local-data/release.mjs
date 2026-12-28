@@ -12,6 +12,8 @@ import { createReadStream } from "node:fs";
 
 export const REPO = "BetaNYC/nyc-checkbook-mcp";
 export const MANIFEST_FORMAT = "betanyc-data-release/1";
+/** The oldest version of the server that reads the files built now. Raise it with a table's edition or columns. */
+export const READS_FROM = "1.10.0";
 const AGENT = { "User-Agent": "nyc-checkbook-mcp-data" };
 
 const TAG = /^data-(\d{4}-\d{2}-\d{2})(?:\.([2-9]|[1-9]\d))?$/;
@@ -105,6 +107,16 @@ export async function get(url, what, signal = AbortSignal.timeout(60_000), heade
   return res;
 }
 
+/** The same, with its whole text: an answer cut short can be asked for again too. */
+export async function getText(url, what, headers) {
+  const res = await get(url, what, undefined, headers);
+  try {
+    return await res.text();
+  } catch {
+    throw Object.assign(new Error(`${what} stopped coming before its end`), { again: true });
+  }
+}
+
 /** Runs `job` up to three times, when it failed in a way that can pass. */
 export async function retry(job, waits = [2_000, 10_000]) {
   for (let i = 0; ; i++) {
@@ -117,7 +129,22 @@ export async function retry(job, waits = [2_000, 10_000]) {
   }
 }
 
-const api = async (path, waits) => (await retry(async () => (await get(`https://api.github.com/repos/${REPO}/${path}`, "the list of releases", undefined, { Accept: "application/vnd.github+json" })).text(), waits));
+const api = (path, what, waits) => retry(() => getText(`https://api.github.com/repos/${REPO}/${path}`, what, { Accept: "application/vnd.github+json" }), waits);
+/** What one release has: name → {size, digest}. Undefined when there is no such release. */
+export async function assetsOf(tag, waits) {
+  try {
+    const { assets } = JSON.parse(await api(`releases/tags/${tag}`, `the release ${tag}`, waits));
+    return new Map(assets.map((a) => [a.name, a]));
+  } catch (e) {
+    if (e.status === 404) return undefined;
+    throw e;
+  }
+}
+/** Whether a release's list of files has this one, whole. GitHub gives the SHA-256 of newer files only. */
+export const hasAsset = (assets, name, bytes, sha256) => {
+  const a = assets?.get(name);
+  return a?.size === bytes && (!a.digest || a.digest === `sha256:${sha256}`);
+};
 
 /** The newest data release's tag, or undefined when there is none. By its name: GitHub sorts by the day of the commit. */
 export async function newestTag(waits) {
@@ -125,7 +152,7 @@ export async function newestTag(waits) {
   for (let page = 1; page <= 20; page++) {
     let list;
     try {
-      list = JSON.parse(await api(`releases?per_page=100&page=${page}`, waits));
+      list = JSON.parse(await api(`releases?per_page=100&page=${page}`, "the list of releases", waits));
     } catch (e) {
       throw e instanceof SyntaxError ? new Error("GitHub's list of releases is not JSON") : e;
     }
@@ -137,7 +164,7 @@ export async function newestTag(waits) {
   }
   throw new Error("GitHub's list of releases does not end");
 }
-export const manifestText = (tag, waits) => retry(async () => (await get(assetUrl(tag, "manifest.json"), `${tag}'s manifest.json`)).text(), waits);
+export const manifestText = (tag, waits) => retry(() => getText(assetUrl(tag, "manifest.json"), `${tag}'s manifest.json`), waits);
 
 export async function sha256Of(path) {
   const hash = createHash("sha256");
