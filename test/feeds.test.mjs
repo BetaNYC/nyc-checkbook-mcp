@@ -36,7 +36,7 @@ const SUMMARY = {
   spending: (q) => `${ALL} Spending Category: Total Spending Year: ${q.year.replace("FY", "FY ")}`, "spending-nycha": (q) => `Other Government Entity: ${NYCHA} Spending Category: Total Spending Purchase Order Type: All Year: ${q.nycha_year.replace("FY", "FY ")}`,
   "spending-nycedc": () => `Other Government Entity: ${EDC} Spending Category: Total Spending Year: All Years`,
   contracts: (q) => `Status: registered Category: ${q.category} ${ALL} Year: All Years`, "contracts-pending": () => `Status: pending Category: all ${ALL}`,
-  "contracts-nycha": () => `Purchase Order Type: All Other Government Entities: ${NYCHA} Year: All Years`, "contracts-nycedc": (q) => `Status: registered Other Government Entities: ${EDC} Category: ${q.category} Year: All Years`,
+  "contracts-nycha": (q) => `Purchase Order Type: All Other Government Entities: ${q.agency} Year: All Years`, "contracts-nycedc": (q) => `Status: registered Other Government Entities: ${EDC} Category: ${q.category} Year: All Years`,
   budget: (q) => `${ALL} Year: ${q.fiscal_year}`, "budget-nycha": (q) => `Other Government Entity: ${NYCHA} Year: ${q.nycha_fiscal_year}`,
   revenue: (q) => `Budget Fiscal Year: ${q.budget_fiscal_year} ${ALL} Revenue Category: All Revenue Categories Fiscal Year: All Fiscal Years Funding Class: All Funding Classes Fund Class: General Fund [001]`,
   "revenue-nycha": (q) => `Other Government Entity: ${NYCHA} Budget Fiscal Year: ${q.nycha_budget_year}`,

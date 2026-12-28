@@ -40,6 +40,7 @@ const FILE_TIMEOUT = 60 * 60_000;
 const KEPT_DAYS = 7;
 
 /** How each table is asked for: the kind, whose, the field for the year, other choices, and the list of columns.
+ * `also`: what the page's own script puts in a field when this is chosen, and is not on the list of the page as it comes.
  * `summary` is what Checkbook NYC then says was asked for, with YEAR for the year. Any other words, such as a filter
  * nobody chose, stop it before anything is confirmed. */
 const CITY = "checkbook";
@@ -52,7 +53,7 @@ const FORMS = {
   "spending-nycedc": { type: "spending", domain: "checkbook_oge", columns: "oge_column_select", summary: `Other Government Entity: ${NYCEDC} Spending Category: Total Spending Year: All Years` },
   contracts: { type: "contracts", domain: CITY, set: { df_contract_status: "registered", category: "all" }, columns: "column_select_all", summary: `Status: registered Category: all ${ALL} Year: All Years` },
   "contracts-pending": { type: "contracts", domain: CITY, set: { df_contract_status: "pending", category: "all" }, columns: "column_select_pending_all", summary: `Status: pending Category: all ${ALL}` },
-  "contracts-nycha": { type: "contracts", domain: "checkbook_nycha", columns: "column_select_nycha", summary: `Purchase Order Type: All Other Government Entities: ${NYCHA} Year: All Years` },
+  "contracts-nycha": { type: "contracts", domain: "checkbook_nycha", also: { agency: NYCHA }, columns: "column_select_nycha", summary: `Purchase Order Type: All Other Government Entities: ${NYCHA} Year: All Years` },
   "contracts-nycedc": { type: "contracts", domain: "checkbook_oge", set: { category: "expense" }, columns: "column_select_oge_expense", summary: `Status: registered Other Government Entities: ${NYCEDC} Category: expense Year: All Years` },
   budget: { type: "budget", domain: CITY, year: ["fiscal_year", ""], columns: "column_select_expense", summary: `${ALL} Year: YEAR` },
   "budget-nycha": { type: "budget", domain: "checkbook_nycha", year: ["nycha_fiscal_year", ""], columns: "nycha_column_select", summary: `Other Government Entity: ${NYCHA} Year: YEAR` },
@@ -163,7 +164,7 @@ export async function askFor(site, r, to) {
   const second = readForm(await site.page("/data-feeds", encode(first, { type: f.type, format: "csv" }, "edit-next")));
 
   const pick = (name, value) => (second.options[name]?.includes(value) ? { [name]: value } : fail(`the form for ${r.id} has no ${name} ${value}`));
-  const fields = { ...pick(`datafeeds-${f.type}-domain-filter`, f.domain), ...Object.assign({}, ...Object.entries(f.set ?? {}).map(([k, v]) => pick(k, v))) };
+  const fields = { ...pick(`datafeeds-${f.type}-domain-filter`, f.domain), ...Object.assign({}, ...Object.entries(f.set ?? {}).map(([k, v]) => pick(k, v))), ...f.also };
   if (r.year) {
     const [name, prefix] = f.year;
     if (!second.options[name]?.length) fail(`the form for ${r.id} has no ${name}`);
