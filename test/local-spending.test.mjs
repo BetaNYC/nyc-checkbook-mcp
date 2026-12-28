@@ -266,6 +266,7 @@ test("wrong input is refused with what to send: page size, year, dates, amounts"
 test("past 14 days the answer says the copy is old and offers the live API", () => {
   const t = { name: "spending", file: "x.parquet", rows: 1, dataDate: "2026-12-01", sha256: "", downloads: 2, facts: [[], [], [], [{ c: 2025, n: "3" }], [{ c: "2025-02", n: "3", d: "2025-02-03" }]] };
   assert.doesNotMatch(aboutCopy(t, "LIVE.", new Date("2026-12-15T23:00:00Z")), /old/);
+  assert.match(aboutCopy({ ...t, dataDateTo: "2026-12-14" }, "LIVE.", new Date("2026-12-16T01:00:00Z")), /^From BetaNYC's copy/, "by the last download: a refresh keeps older years of an earlier day");
   assert.equal(aboutCopy(t, "LIVE.", new Date("2026-12-16T01:00:00Z")), "This copy is old: BetaNYC downloaded it from Checkbook NYC on 2026-12-01, 15 days ago, so newer checks are missing. It has fiscal year 2025, with checks dated February 2025. LIVE.");
 });
 

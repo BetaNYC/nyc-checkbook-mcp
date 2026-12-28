@@ -49,6 +49,8 @@ Moves to BetaNYC's shared module 1.6.0.
   The four NYCHA files are edition 2 (`edition` in `current.json`); an older file is refused, and the search goes
   to the live API where it can.
 - `scripts/local-data/build-table.mjs` builds and checks those files. `about_data` lists each copy.
+- An answer from a copy says it is old by its last day of download, not its first: a weekly refresh keeps older years of an
+  earlier day beside the new ones (#93).
 - `scripts/local-data/refresh.mjs`, for a weekly refresh (#93): lists what to ask Checkbook NYC for, files each download
   after checking it, builds the new years beside the saved ones, and stops when a closed year moves by more than 1%. It
   sends no request.

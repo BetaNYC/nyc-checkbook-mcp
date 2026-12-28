@@ -20,15 +20,16 @@ const SPENDING_COLUMNS = [
   "Expense Category Code", "Fiscal year", "Industry", "Issue Date", "M/WBE Category", "MOCS Registered", "Payee Name", "Spending Category", "Sub Contract Reference ID", "Sub Vendor", "Woman Owned Business",
 ];
 
-/** One entry per table. `first` is the first year Checkbook NYC has, `yearColumn` the download's own year. */
+/** One entry per table. `first` is the first year Checkbook NYC has, `yearColumn` the download's own year. `leftOut`
+ * marks the records the answers do not add up (for the City's sub vendors: that they give as a sum of its own). */
 const LIST = {
-  spending: { ask: "Spending, Citywide (All Agencies), Total Spending, by fiscal year", year: cityYear, first: 2010, yearColumn: "Fiscal year", columns: SPENDING_COLUMNS, money: ["check_amount"], group: "fiscal_year" },
-  "spending-nycha": { ask: "Spending, New York City Housing Authority, by fiscal year", year: nychaYear, first: 2010, group: "fiscal_year" },
+  spending: { ask: "Spending, Citywide (All Agencies), Total Spending, by fiscal year", year: cityYear, first: 2010, yearColumn: "Fiscal year", columns: SPENDING_COLUMNS, money: ["check_amount"], group: "fiscal_year", leftOut: "is_sub_vendor", alsoSummed: true },
+  "spending-nycha": { ask: "Spending, New York City Housing Authority, by fiscal year", year: nychaYear, first: 2010, group: "fiscal_year", leftOut: "is_void" },
   "spending-nycedc": { ask: "Spending, NYC Economic Development Corporation, all years (one small file)", group: "fiscal_year", closedBefore: cityYear },
-  contracts: { ask: "Contracts, Citywide (All Agencies), registered, all years", group: "kind" },
+  contracts: { ask: "Contracts, Citywide (All Agencies), registered, all years", group: "kind", leftOut: "is_repeat" },
   "contracts-pending": { ask: "Contracts, Citywide (All Agencies), pending", changesDaily: true },
-  "contracts-nycha": { ask: "Contracts, New York City Housing Authority, all years", group: "kind" },
-  "contracts-nycedc": { ask: "Contracts, NYC Economic Development Corporation, all years" },
+  "contracts-nycha": { ask: "Contracts, New York City Housing Authority, all years", group: "kind", leftOut: "is_repeat" },
+  "contracts-nycedc": { ask: "Contracts, NYC Economic Development Corporation, all years", group: "document_code" },
   budget: { ask: "Budget, Citywide (All Agencies), by fiscal year", year: cityYear, first: 2011, group: "fiscal_year" },
   "budget-nycha": { ask: "Budget, New York City Housing Authority, by fiscal year", year: nychaYear, first: 2018, group: "fiscal_year" },
   revenue: { ask: "Revenue, Citywide (All Agencies), by budget fiscal year", year: cityYear, first: 2011, group: "budget_fiscal_year" },
@@ -38,8 +39,21 @@ const LIST = {
 export const REQUESTS = Object.fromEntries(
   Object.entries(LIST).map(([table, r]) => [table, { table, edition: TABLES[table]?.edition, columns: TABLES[table]?.columns, money: TABLES[table]?.money, yearColumn: TABLES[table]?.yearly, ...r }]),
 );
+/** What two builds of a table are compared by, beside all its records: the records in the answers, and each sum. */
+export const COUNTED = "records in the answers";
+export function measuresOf({ money, leftOut, alsoSummed }) {
+  const [only, others] = leftOut ? [` filter (not ${leftOut})`, ` filter (${leftOut})`] : ["", ""];
+  const sum = (m, which) => `coalesce(sum(${m})${which}, 0)::varchar`;
+  return {
+    ...(leftOut && { [COUNTED]: `(count(*)${only})::varchar` }),
+    ...Object.fromEntries(money.map((m) => [m, sum(m, only)])),
+    ...(alsoSummed && Object.fromEntries(money.map((m) => [`${m} of sub vendors`, sum(m, others)]))),
+  };
+}
 /** A download of every year at once. Only the City's spending has one: the first file, of December 2026. */
 export const ALL_YEARS = "spending-all";
+/** The one column it has beside the download's: BetaNYC noted there which download a record is from. */
+export const OURS = "betanyc_source_file";
 
 /** All the requests there are on a day: {id, table, year, weekly}. */
 export function requestsOn(day) {

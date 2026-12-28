@@ -39,9 +39,9 @@ export function amount(s: string): string {
 /** The City's fiscal year of a day or month: July 2024 is in fiscal year 2025. */
 export const fiscalYearOf = (day: string) => Number(day.slice(0, 4)) + (Number(day.slice(5, 7)) >= 7 ? 1 : 0);
 
-/** Whole days from the copy's date to now. */
+/** Whole days from the copy's last download to now. A weekly refresh asks for the years that still change, and keeps older ones of an earlier day. */
 export function copyAgeDays(table: LocalTable, now: Date = new Date()): number {
-  return Math.floor((now.getTime() - Date.parse(`${table.dataDate}T00:00:00Z`)) / 86_400_000);
+  return Math.floor((now.getTime() - Date.parse(`${lastDownload(table)}T00:00:00Z`)) / 86_400_000);
 }
 
 /** What a filter needs to write its SQL: `p` adds a value and returns its place ($1, $2, …). */

@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DuckDBInstance } from "@duckdb/node-api";
 import { TABLES } from "../scripts/local-data/tables.mjs";
 import { compare, main } from "../scripts/local-data/refresh.mjs";
 import { REQUESTS, requestsOn } from "../scripts/local-data/requests.mjs";
@@ -173,7 +174,7 @@ test("a second week: new years beside the saved ones, the City's too, and both d
   const spending = readJson(d, "spending", "current.json");
   assert.deepEqual([spending.data_date, spending.data_date_to, spending.downloads, spending.rows], [MONDAY, NEXT, 4, 17 * 200 + 50 + 1]);
   const report = readFileSync(join(d, "report.md"), "utf8");
-  assert.match(report, /\| 2026 \| 200 \| 250 \| 200\.00 \| 250\.00 \| no \|/);
+  assert.match(report, /\| 2026 \| 200 \| 250 \| 200 \| 250 \| 200\.00 \| 250\.00 \| 0\.00 \| 0\.00 \| no \|/);
   assert.match(report, /## budget\n[^#]*The same records and money/);
   await withCopies(d, async ({ ask }) => assert.match((await ask("sum_spending", { fiscal_year: "2026" })).json.answered_by, /2025-12-15 to 2025-12-22/));
   assert.equal((await refresh(NEXT, "build", saved, builds)).line, `none newer (${NEXT})`);
@@ -193,7 +194,7 @@ test("a closed year that moves stops the build, until a person accepts it; the l
   const { line } = await refresh(NEXT, "build", saved, builds);
   assert.equal(line, "FAIL (moved more than it may - spending:2015 check_amount; revenue:2015 records and adopted and modified and recognized)");
   assert.deepEqual(readdirSync(builds).filter((f) => /^\d/.test(f)).map((f) => f.replace(/-\d{6}$/, "")).sort(), [MONDAY, `${NEXT}-stopped`]);
-  assert.match((await refresh(NEXT, "check", saved, builds)).line, /^LATE \(the build of 2025-12-22 stopped: FAIL moved more/);
+  assert.match((await refresh(NEXT, "check", saved, builds)).line, /^LATE \(the build of 2025-12-22 stopped - moved more/);
   assert.match((await refresh(NEXT, "build", saved, builds, "--accept", "spending:2015")).line, /^FAIL \(moved more than it may - revenue:2015/);
   assert.match((await refresh(NEXT, "build", saved, builds, "--accept", "spending:2015", "--accept", "revenue")).line, /^OK/);
   assert.match(readFileSync(join(builds, NEXT, "report.md"), "utf8"), /check_amount \(accepted by a person\)/);
@@ -297,15 +298,75 @@ test("a build of one table does not hide that the others wait; Finder's files ar
   assert.equal((await refresh(NEXT, "build", saved, builds)).line, `OK (${NEXT}, 1 table built of 11)`);
   assert.match((await refresh(NEXT, "ask", saved)).line, /^OK \(16 /);
   for (const r of requestsOn(NEXT).filter((x) => x.weekly && x.id !== "budget-2026")) assert.match(await file(saved, NEXT, r.id, rowsOf(r)), /^OK/);
-  assert.match((await refresh("2025-12-23", "check", saved, builds)).line, /^LATE \(downloaded and not built: spending-2026 and .*contracts/);
+  assert.match((await refresh("2025-12-23", "check", saved, builds)).line, /^LATE \(downloaded and not built - spending-2026 and .*contracts/);
+});
+
+test("records that leave the answers stop the build, though all are still there", async () => {
+  const [saved, builds] = after1();
+  const day = "2025-12-16";
+  assert.match(await file(saved, day, "spending-2015", YEARLY.spending(2015, 200, { "Sub Vendor": "Yes" })), /^OK/);
+  assert.match((await refresh(day, "build", saved, builds)).line, /^FAIL \(moved more than it may - spending:2015 records in the answers and check_amount and check_amount of sub vendors\)$/);
+});
+
+test("a year that begins in the middle of a week is asked for at once, and is late after a week", async () => {
+  const [saved, builds] = after1();
+  await week(saved, "2025-12-29");
+  assert.match((await refresh("2025-12-29", "build", saved, builds)).line, /^OK/);
+  assert.equal((await refresh("2026-01-01", "ask", saved)).out.length, 3);
+  assert.equal((await refresh("2026-01-01", "check", saved, builds)).line, "OK (built 2025-12-29)");
+  assert.match((await refresh("2026-01-01", "build", saved, builds)).line, /^none newer/);
+  for (const r of requestsOn("2026-01-05").filter((x) => x.weekly && !/-nycha-2026$/.test(x.id))) assert.match(await file(saved, "2026-01-05", r.id, rowsOf(r)), /^OK/);
+  assert.match((await refresh("2026-01-08", "check", saved, builds)).line, /^LATE \(downloaded and not built/);
+  assert.match((await refresh("2026-01-09", "check", saved, builds)).line, /^LATE \(not downloaded this week - spending-nycha-2026 and budget-nycha-2026 and revenue-nycha-2026\)$/);
+});
+
+test("NYCEDC's kinds of contract are compared each by itself", async () => {
+  const [saved, builds] = after1();
+  const was = edc()["Document Code"];
+  assert.match(await file(saved, "2025-12-16", "contracts-nycedc", [edc({ "Document Code": was === "CTA1" ? "MMA1" : "CTA1" })]), /^OK/);
+  assert.match((await refresh("2025-12-16", "build", saved, builds)).line, new RegExp(`contracts-nycedc:${was} it is gone`));
+});
+
+test("the .parquet of all years is held to the same columns, and may have the one BetaNYC added", async () => {
+  const saved = join(work, "parquet");
+  mkdirSync(saved);
+  const csv = join(work, "p.csv");
+  writeFileSync(csv, spendingCsv(YEARLY.spending(2026, 3)));
+  const c = await (await DuckDBInstance.create(":memory:")).connect();
+  for (const [column, want] of [["surprise", /New - surprise\)$/], ["betanyc_source_file", /^OK/]]) {
+    const path = join(work, `${column}.parquet`);
+    await c.run(`copy (select *, 'x' as ${column} from read_csv('${csv}', header=true, all_varchar=true)) to '${path}' (format parquet)`);
+    assert.match((await refresh(MONDAY, "add", saved, "spending-all", path, "--rows", "3")).line, want);
+  }
+  c.closeSync();
+});
+
+test("a download that is changed while its table is built stops the build", async () => {
+  const [saved, builds] = after1();
+  const day = "2025-12-16";
+  const path = join(work, "during.csv");
+  writeFileSync(path, toCsv("budget", YEARLY.budget(2026)));
+  assert.match((await refresh(day, "add", saved, "budget-2026", path, "--rows", "200", "--in-place")).line, /^OK/);
+  const going = refresh(day, "build", saved, builds);
+  // The builder's own folder is there: the files were checked, and are being read.
+  while (!existsSync(join(builds, ".building", "budget"))) await new Promise((ok) => setTimeout(ok, 5));
+  utimesSync(path, new Date(), new Date(Date.now() - 60_000));
+  assert.match((await going).line, /^FAIL \(.*during\.csv was changed while budget was built from it\)$/);
+});
+
+test("a typing mistake is not a stopped build, and a year is one download", async () => {
+  const [saved, builds] = after1();
+  assert.match((await refresh(MONDAY, "build", saved, builds, "--accept", "bogus:2024")).line, /^FAIL \(--accept bogus/);
+  assert.equal((await refresh(MONDAY, "check", saved, builds)).line, `OK (built ${MONDAY})`);
+  assert.match(await file(saved, "2025-12-16", "budget-2026", YEARLY.budget(2026), { args: ["--downloads", "2"] }), /^FAIL \(--downloads is for/);
 });
 
 test("a missed week and a killed build are said", async () => {
   const [saved, builds] = after1();
   assert.match((await refresh("2025-12-22", "check", saved, builds)).line, /^OK/, "a day of grace");
-  assert.match((await refresh("2025-12-23", "check", saved, builds)).line, /^LATE \(not downloaded this week: spending-2026 and /);
+  assert.match((await refresh("2025-12-23", "check", saved, builds)).line, /^LATE \(not downloaded this week - spending-2026 and /);
   await week(saved, "2025-12-23");
-  assert.match((await refresh("2025-12-24", "check", saved, builds)).line, /^LATE \(downloaded and not built: spending-2026 and /);
+  assert.match((await refresh("2025-12-24", "check", saved, builds)).line, /^LATE \(downloaded and not built - spending-2026 and /);
   mkdirSync(join(builds, ".building"));
   const old = new Date(Date.now() - 4 * 3_600_000);
   utimesSync(join(builds, ".building"), old, old);
@@ -313,16 +374,16 @@ test("a missed week and a killed build are said", async () => {
   assert.match((await refresh("2025-12-24", "build", saved, builds)).line, /another build is running or was killed: look at|another build is running or was killed - look at/);
   assert.ok(existsSync(join(builds, ".building")), "not taken away");
   utimesSync(join(builds, ".building"), new Date(), new Date());
-  assert.match((await refresh("2025-12-24", "check", saved, builds)).line, /^LATE \(the build of 2025-12-24 stopped/, "at once, too");
+  assert.match((await refresh("2025-12-24", "check", saved, builds)).line, /^LATE \(the build of 2025-12-24 stopped - another/, "at once, too");
 });
 
 test("compare: what counts for a year, for contracts and for pending ones", () => {
-  const g = (rows, sum) => ({ rows, money: Object.fromEntries(["current_amount", "original_amount", "spent_to_date", "check_amount"].map((k) => [k, String(sum)])) });
+  const g = (rows, sum) => ({ rows, sums: Object.fromEntries(["current_amount", "original_amount", "spent_to_date", "check_amount", "check_amount of sub vendors", "records in the answers"].map((k) => [k, String(k.startsWith("rec") ? rows : sum)])) });
   const stops = (table, a, b) => compare(table, new Map(a), new Map(b), "2026-12-28").map((l) => [l.group, l.stops]);
   assert.deepEqual(stops("spending", [["2027", g(100, 5)], ["2024", g(1000, 5)]], [["2027", g(500, 90)], ["2024", g(1010, 5)]]), [["2024", []], ["2027", []]]);
-  assert.deepEqual(stops("spending", [["2026", g(1000, 5)]], [["2026", g(980, 5)]]), [["2026", ["records"]]], "last year lost records");
-  assert.deepEqual(stops("spending", [["2015", g(1000, 100)]], [["2015", g(1000, 102)]]), [["2015", ["check_amount"]]], "of the money as it is added up, not of payments and reversals");
-  assert.deepEqual(stops("spending", [["2015", g(1000, 0)]], [["2015", g(1000, 1)]]), [["2015", ["check_amount"]]]);
+  assert.deepEqual(stops("spending", [["2026", g(1000, 5)]], [["2026", g(980, 5)]]), [["2026", ["records", "records in the answers"]]], "last year lost records");
+  assert.deepEqual(stops("spending", [["2015", g(1000, 100)]], [["2015", g(1000, 102)]]), [["2015", ["check_amount", "check_amount of sub vendors"]]], "of the money as it is added up, not of payments and reversals");
+  assert.deepEqual(stops("spending", [["2015", g(1000, 0)]], [["2015", g(1000, 1)]]), [["2015", ["check_amount", "check_amount of sub vendors"]]]);
   assert.deepEqual(stops("spending", [], [["2015", g(1, 1)]]), [["2015", ["a closed year that was not there"]]]);
   assert.deepEqual(stops("contracts", [["contract", g(1000, 100)]], [["contract", g(1200, 150)]]), [["contract", []]], "contracts grow");
   assert.deepEqual(stops("contracts", [["contract", g(1000, 100)]], [["contract", g(1000, 90)]]), [["contract", ["current_amount", "original_amount", "spent_to_date"]]]);

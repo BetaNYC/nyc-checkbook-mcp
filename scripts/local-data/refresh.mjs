@@ -33,7 +33,7 @@ import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
-import { ALL_YEARS, QUARTER, REQUESTS, requestOf, requestsOn, WEEK } from "./requests.mjs";
+import { ALL_YEARS, COUNTED, measuresOf, OURS, QUARTER, REQUESTS, requestOf, requestsOn, WEEK } from "./requests.mjs";
 import { q } from "./tables.mjs";
 
 const run = promisify(execFile);
@@ -96,6 +96,10 @@ function countsFor(r, have) {
   const [own, whole] = [have.get(r.id), all?.years.includes(r.year) ? all : undefined];
   return own && whole ? (own.day >= whole.day ? own : whole) : (own ?? whole);
 }
+/** Whether a year began in the last week: a week that was fine on Monday is still fine on the first of January. */
+const justBegan = (r, today) => r.year !== undefined && !requestOf(r.id, new Date(Date.parse(today) - (WEEK + 1) * 86_400_000).toJSON().slice(0, 10));
+/** The weekly requests that were missed, a day of grace included. */
+const missed = (have, today) => due(have, today, 1).filter((r) => r.weekly && (countsFor(r, have) || !justBegan(r, today)));
 /** What to ask for on a day. */
 function due(have, today, slack = 0) {
   return requestsOn(today).filter((r) => {
@@ -121,13 +125,14 @@ async function add({ saved, id, files, rows, day, inPlace, downloads, today }) {
   if (!/^\d+$/.test(rows ?? "")) fail("--rows N is needed: the count the site gave for the download");
   if (!isDay(day) || day > today) fail("--day must be a real day and not in the future");
   if (!/^[1-9]\d?$/.test(downloads)) fail("--downloads must be a number and 1 or more");
+  if (r.year && downloads !== "1") fail("--downloads is for a file put together from more than one download: a year is one");
   const want = Number(rows);
   if (!want && !r.year) fail(`${id} cannot be empty`);
   if (!files.length && want) fail("which file?");
   const parent = join(saved, id);
   const to = join(parent, day);
   await mkdir(parent, { recursive: true });
-  if ((await names(parent)).includes(day)) fail(`${id} has a download of ${day} already`);
+  if ((await names(parent)).includes(day)) fail(`${id} has a download of ${day} already. If this one is better move ${to} out of SAVED first`);
   const work = await mkdtemp(join(parent, ".new-"));
   try {
     const list = [];
@@ -159,7 +164,7 @@ async function add({ saved, id, files, rows, day, inPlace, downloads, today }) {
       for (const f of list) {
         const have = (await all(`select column_name from (describe select * from ${reader([f])})`)).map((c) => c.column_name);
         const lost = spec.columns.filter((c) => !have.includes(c));
-        const extra = isParquet(f) ? [] : have.filter((c) => !spec.columns.includes(c));
+        const extra = have.filter((c) => !spec.columns.includes(c) && !(isParquet(f) && c === OURS));
         if (lost.length || extra.length) fail(`${basename(f)} does not have the columns this version knows. Lost: ${lost.join(" and ") || "none"}. New: ${extra.join(" and ") || "none"}`);
         const [{ rows: got, other }] = await all(`select count(*) rows, ${r.year ? `count(*) filter ("${spec.yearColumn}" is distinct from '${r.year}')` : "0"} other from ${reader([f])}`);
         if (Number(other)) fail(`${basename(f)} has ${count(other)} records of another year than ${r.year}`);
@@ -185,7 +190,7 @@ const isBuild = (name) => /^\d{4}-\d{2}-\d{2}$/.test(name) && isDay(name);
 
 /** What a table is made of: the downloads that count, and for the City's spending which years come from the file of all years. */
 function partsOf(table, have, today) {
-  const wanted = requestsOn(today).filter((r) => r.table === table);
+  const wanted = requestsOn(today).filter((r) => r.table === table && (countsFor(r, have) || !justBegan(r, today)));
   const missing = wanted.filter((r) => !countsFor(r, have));
   if (missing.length) fail(`no download was ever filed for ${missing.map((r) => r.id).join(" and ")}`);
   const counted = [...new Set(wanted.map((r) => countsFor(r, have)))];
@@ -203,7 +208,10 @@ function partsOf(table, have, today) {
 }
 
 async function buildOne(table, { parts, replaced, first, last }, out, { memory, threads }) {
-  for (const f of parts.flatMap((d) => d.files)) if ((await stat(f.path).catch(() => undefined))?.size !== f.bytes || (await sha256(f.path)) !== f.sha256) fail(`${f.path} is gone or was changed since it was filed`);
+  const files = parts.flatMap((d) => d.files);
+  const mark = async (f) => { const x = await stat(f.path).catch(() => undefined); return x && `${x.ino} ${x.size} ${x.mtimeMs} ${x.ctimeMs}`; };
+  const marks = await Promise.all(files.map(mark));
+  for (const [i, f] of files.entries()) if (!marks[i] || (await sha256(f.path)) !== f.sha256) fail(`${f.path} is gone or was changed since it was filed`);
   const common = ["--out", out, "--data-date", first, ...(last > first ? ["--data-date-to", last] : []), "--downloads", String(parts.reduce((n, d) => n + d.downloads, 0)), "--memory", memory, "--threads", threads];
   let args;
   let work;
@@ -228,23 +236,25 @@ async function buildOne(table, { parts, replaced, first, last }, out, { memory, 
       note(e.stderr ?? "");
       fail(`${table} was not built: ${/^Error: (.*)$/m.exec(e.stderr ?? "")?.[1] ?? e.message}`);
     });
+    // The builder reads each file again, minutes later.
+    for (const [i, f] of files.entries()) if ((await mark(f)) !== marks[i]) fail(`${f.path} was changed while ${table} was built from it`);
   } finally {
     if (work) await rm(work, { recursive: true, force: true });
   }
 }
 
-/** Records and money of a table, by year or by kind: a map of group to {rows, money: {column: sum}}. */
-async function totals(all, table, file) {
-  const { group, money, table: name } = REQUESTS[table];
-  // What the answers add up: a voided check is in no sum.
-  const counted = name === "spending-nycha" ? " filter (not is_void)" : "";
-  const rows = await all(`select ${group ? `${group}::varchar` : "'all'"} g, count(*) n${money.map((m, i) => `, coalesce(sum(${m})${counted}, 0)::varchar s${i}`).join("")} from read_parquet(${q(file)}) group by 1 order by 1`);
-  return new Map(rows.map((r) => [r.g, { rows: Number(r.n), money: Object.fromEntries(money.map((m, i) => [m, r[`s${i}`]])) }]));
+/** Records of a table, by year or by kind, and what the answers add up: a map of group to {rows, sums: {name: text}}. */
+export async function totals(all, table, file) {
+  const spec = REQUESTS[table];
+  const measures = Object.entries(measuresOf(spec));
+  const rows = await all(`select ${spec.group ? `${spec.group}::varchar` : "'all'"} g, count(*) n${measures.map(([, sql], i) => `, ${sql} s${i}`).join("")} from read_parquet(${q(file)}) group by 1 order by 1`);
+  return new Map(rows.map((r) => [r.g, { rows: Number(r.n), sums: Object.fromEntries(measures.map(([name], i) => [name, r[`s${i}`]])) }]));
 }
 
 /** What moved between two builds of one table, and which of it stops the build. */
 export function compare(table, before, after, today) {
   const spec = REQUESTS[table];
+  const measures = Object.keys(measuresOf(spec));
   const thisYear = (spec.year ?? spec.closedBefore)?.(today);
   const lines = [];
   for (const g of [...new Set([...before.keys(), ...after.keys()])].sort()) {
@@ -259,9 +269,9 @@ export function compare(table, before, after, today) {
     } else if (!spec.changesDaily) {
       const beyond = (x, both) => (both ? Math.abs(x) : -x) > 0.01 + 1e-9; // 1% itself is within it, however it is rounded
       if (beyond(share(a.rows, b.rows), closed)) stops.push("records");
-      if (closed || thisYear === undefined) for (const m of spec.money) if (beyond(share(Number(a.money[m]), Number(b.money[m])), closed)) stops.push(m);
+      for (const m of measures) if ((closed || thisYear === undefined || m === COUNTED) && beyond(share(Number(a.sums[m]), Number(b.sums[m])), closed)) stops.push(m);
     }
-    const changed = a?.rows !== b?.rows || spec.money.some((m) => a?.money[m] !== b?.money[m]);
+    const changed = a?.rows !== b?.rows || measures.some((m) => a?.sums[m] !== b?.sums[m]);
     if (changed) lines.push({ group: g, closed, before: a, after: b, stops });
   }
   return lines;
@@ -275,9 +285,9 @@ function reportOf(day, last, results) {
     if (!old) out.push("Not compared: the last build did not have it (accepted by a person).", "");
     else if (!lines.length) out.push("The same records and money in every group.", "");
     else {
-      const money = REQUESTS[table].money;
-      out.push(`| ${REQUESTS[table].year || REQUESTS[table].closedBefore ? "Year" : "Kind"} | Records before | Records now | ${money.map((m) => `${m} before | ${m} now | `).join("")}Stops the build |`, `|---|${"---|".repeat(2 + 2 * money.length + 1)}`);
-      for (const l of lines) out.push(`| ${l.group}${l.closed ? " (closed)" : ""} | ${l.before ? count(l.before.rows) : "none"} | ${l.after ? count(l.after.rows) : "none"} | ${money.map((m) => `${l.before?.money[m] ?? "none"} | ${l.after?.money[m] ?? "none"} | `).join("")}${l.stops.length ? `${l.stops.join(" and ")}${accepted(l) ? " (accepted by a person)" : ""}` : "no"} |`);
+      const measures = Object.keys(measuresOf(REQUESTS[table]));
+      out.push(`| ${REQUESTS[table].year || REQUESTS[table].closedBefore ? "Year" : "Kind"} | Records before | Records now | ${measures.map((m) => `${m} before | ${m} now | `).join("")}Stops the build |`, `|---|${"---|".repeat(2 + 2 * measures.length + 1)}`);
+      for (const l of lines) out.push(`| ${l.group}${l.closed ? " (closed)" : ""} | ${l.before ? count(l.before.rows) : "none"} | ${l.after ? count(l.after.rows) : "none"} | ${measures.map((m) => `${l.before?.sums[m] ?? "none"} | ${l.after?.sums[m] ?? "none"} | `).join("")}${l.stops.length ? `${l.stops.join(" and ")}${accepted(l) ? " (accepted by a person)" : ""}` : "no"} |`);
       out.push("");
     }
   }
@@ -285,6 +295,8 @@ function reportOf(day, last, results) {
 }
 
 async function build(o) {
+  // Before anything is written down: a typing mistake is not a build that stopped.
+  for (const a of o.accept) if (!Object.hasOwn(REQUESTS, a.split(":")[0])) fail(`--accept ${a} is not a table and a year`);
   await mkdir(o.builds, { recursive: true });
   // One at a time. A killed run leaves it: a person looks, and removes it.
   const work = join(o.builds, `.building`);
@@ -307,9 +319,8 @@ async function build(o) {
 }
 
 async function buildInto(work, { saved, builds, accept, today, memory, threads }) {
-  for (const a of accept) if (!Object.hasOwn(REQUESTS, a.split(":")[0])) fail(`--accept ${a} is not a table and a year`);
   const have = await newest(saved, today);
-  const late = due(have, today, 1).filter((r) => r.weekly);
+  const late = missed(have, today);
   if (late.length) fail(`not downloaded this week: ${late.map((r) => r.id).join(" and ")}`);
   const previous = (await names(builds)).filter(isBuild).at(-1);
   const last = previous && join(builds, previous);
@@ -324,7 +335,7 @@ async function buildInto(work, { saved, builds, accept, today, memory, threads }
     plan.push({ table, from, old, built: !old || old.edition !== REQUESTS[table].edition || JSON.stringify(made?.[table]) !== JSON.stringify(from.sources) });
   }
   if (plan.every((p) => !p.built)) return `none newer (${previous})`;
-  if (previous === today) fail(`there is a build of ${today} already`);
+  if (previous === today) fail(`there is a build of ${today} already: build the new downloads tomorrow`);
   const need = 2 * plan.filter((p) => p.built).flatMap((p) => p.from.parts).flatMap((d) => d.files).reduce((n, f) => n + f.bytes, 0);
   const disk = await statfs(builds);
   if (disk.bavail * disk.bsize < need) fail(`the disk has too little room: this needs ${Math.ceil(need / 1e9)} GB free`);
@@ -363,16 +374,16 @@ async function check({ saved, builds, today }) {
   const ran = await readJson(join(builds, "last-run.json"));
   // A killed build writes no end. A real one takes minutes.
   const since = (await stat(join(builds, ".building")).catch(() => undefined))?.mtimeMs;
-  if (since < Date.now() - 3 * 3_600_000) return "LATE (a build was killed: look at .building in the builds folder)";
-  if (ran && !ran.ok) return `LATE (the build of ${ran.day} stopped: ${plain(ran.line)})`;
-  const late = due(await newest(saved, today), today, 1).filter((r) => r.weekly);
-  if (late.length) return `LATE (not downloaded this week: ${late.map((r) => r.id).join(" and ")})`;
+  if (since < Date.now() - 3 * 3_600_000) return "LATE (a build was killed - look at .building in the builds folder)";
+  if (ran && !ran.ok) return `LATE (the build of ${ran.day} stopped - ${plain(ran.line).replace(/^FAIL /, "")})`;
+  const late = missed(await newest(saved, today), today);
+  if (late.length) return `LATE (not downloaded this week - ${late.map((r) => r.id).join(" and ")})`;
   const last = (await names(builds)).filter(isBuild).at(-1);
   if (!last) return "LATE (nothing was built yet)";
   // By the downloads in it, not by its own day: a build of one table has the others as they were.
   const made = Object.values((await readJson(join(builds, last, "downloads.json"))) ?? {}).flat();
-  const old = due(new Map(made.map((d) => [d.id, d])), today, 1).filter((r) => r.weekly);
-  if (old.length) return `LATE (downloaded and not built: ${old.map((r) => r.id).join(" and ")})`;
+  const old = missed(new Map(made.map((d) => [d.id, d])), today);
+  if (old.length) return `LATE (downloaded and not built - ${old.map((r) => r.id).join(" and ")})`;
   return `OK (built ${last})`;
 }
 

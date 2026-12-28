@@ -585,7 +585,7 @@ node scripts/local-data/refresh.mjs check SAVED BUILDS                          
 ```
 
 1. **Ask.** Every week that is 17 files: this year and last year of spending, budget and revenue, and the contracts whole. Older years are listed again after three months, because the City can change old records. Ask for one file at a time, at most one request a second. On a 403, a 429 or a page that checks for bots, stop.
-2. **Add** each download with `--rows`, the count the site gave. A file with a lost or new column, another year or another count is refused, and so is the same file twice. `SAVED` keeps every download, or with `--in-place` notes where it is. If the site has nothing yet for a year that just began, use `--rows 0` and no file.
+2. **Add** each download with `--rows`, the count the site gave. A file with a lost or new column, another year or another count is refused, and so is the same file twice. `SAVED` keeps every download, or with `--in-place` notes where it is. If the site has nothing yet for a year that just began, use `--rows 0` and no file. To replace a download of the same day, move its folder out of `SAVED` first.
 3. **Build.** It makes `BUILDS/<today>`, with the newest download of each year. Tables with no newer download are copied from the last build. `report.md` in it shows every year or kind whose records or money changed.
 4. **Publish** that folder with `publish.mjs` (it comes with [#94](https://github.com/BetaNYC/nyc-checkbook-mcp/pull/94)). That stays a person's step.
 
