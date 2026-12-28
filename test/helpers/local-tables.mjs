@@ -19,14 +19,14 @@ export const toCsv = (table, rows, columns = TABLES[table].columns) =>
   [columns, ...rows.map((r) => columns.map((h) => r[h] ?? ""))].map((l) => l.map((v) => `"${v.replaceAll('"', '""')}"`).join(",")).join("\n") + "\n";
 
 /** Builds one table into `dir`. */
-export function buildTable(dir, table, rows, { date = "2026-12-20", expect = rows.length, columns, second, again, downloads = new Set(rows.map((r) => r[TABLES[table].yearly] ?? "")).size } = {}) {
+export function buildTable(dir, table, rows, { date = "2026-12-20", expect = rows.length, columns, second, again, args = [], downloads = new Set(rows.map((r) => r[TABLES[table].yearly] ?? "")).size } = {}) {
   const work = newDir();
   try {
     const input = join(work, "in.csv");
     writeFileSync(input, toCsv(table, rows, columns));
     const input2 = join(work, "in2.csv");
     if (second) writeFileSync(input2, toCsv(table, second, [...TABLES[table].columns, "Surprise"]));
-    execFileSync(process.execPath, [BUILD, "--table", table, "--input", input, ...(second ? ["--input", input2] : []), ...(again ? ["--input", relative(process.cwd(), input)] : []), "--out", dir, "--data-date", date, "--expect-rows", String(expect), "--downloads", String(downloads), "--memory", "500MB", "--threads", "1"], { stdio: ["ignore", "ignore", "pipe"] });
+    execFileSync(process.execPath, [BUILD, "--table", table, "--input", input, ...(second ? ["--input", input2] : []), ...(again ? ["--input", relative(process.cwd(), input)] : []), "--out", dir, "--data-date", date, "--expect-rows", String(expect), "--downloads", String(downloads), "--memory", "500MB", "--threads", "1", ...args], { stdio: ["ignore", "ignore", "pipe"] });
   } finally {
     removeDir(work);
   }
@@ -102,10 +102,10 @@ export function buildContracts(dir) {
   buildTable(dir, "contracts-pending", [pending(), pending({ "Contract ID": "CTR10220270000001", Version: "3", "Received Date": "2026-12-10" }), pending({ "Contract ID": "CT110220270000003", "Document Code": "CT1", "Current Amount": "5.00", Purpose: "COFFEE", "Parent Contract ID": "MA1X" }), pending({ "Contract ID": "MAR06820238200436", "Document Code": "RCT1", Agency: "Administration for Children's Services" }), pending({ "Contract ID": "RCT184620270000002", "Document Code": "RCT1", Agency: "Department of Parks and Recreation" })]);
   buildTable(dir, "contracts-nycedc", [edc({ "Contract ID": "MMA180120200000009", "Document Code": "MMA1", "Commodity Line": "", "Entity Contract #": "E9", "Start Date": "2020-01-01", "Prime Vendor": "Master Co" }), edc(), edc({ "Commodity Line": "2" }), edc({ "Contract ID": "CTA180120230000002", "Start Date": "2022-01-01", "Prime Vendor": "To Be Announced" })]);
   buildTable(dir, "contracts-nycha", [
-    nycha("Agreement"), nycha("Release"), nycha("Line"), nycha("Line", { "Line Number": "2", "Line Invoiced Amount": "" }), nycha("Line", { "Contract ID": "BA3000004", Vendor: "NO INVOICE CO", "Responsibility Center": "BALANCE SHEET", "Line Invoiced Amount": "" }),
+    nycha("Agreement"), nycha("Release"), nycha("Line"), nycha("Line", { "Line Number": "2", "Line Invoiced Amount": "" }), nycha("Line", { "Contract ID": "BA3000004", Vendor: "NO INVOICE CO INC", "Responsibility Center": "BALANCE SHEET", "Line Invoiced Amount": "" }),
     nycha("Agreement", { "Contract ID": "PO1000002", "Purchase Order Type": "PURCHASE ORDER", "Start Date": "-", "End Date": "-", "Approved Date": "03/01/2025", "Contract Current Amount": "5.00", Vendor: "ACME INC", Purpose: "MOVING PAT TENANT" }),
     nycha("Agreement", { "Contract ID": "PO1000002", "Purchase Order Type": "PURCHASE ORDER", "Start Date": "-", "End Date": "-", "Approved Date": "03/01/2025", "Contract Current Amount": "5.00", Vendor: "ACME INC", Purpose: "MOVING PAT TENANT" }), // twice in the download
-    nycha("Agreement", { "Contract ID": "BA2000003", "Start Date": "01/01/2027", "Contract Current Amount": "1.00", Vendor: "FUTURE CO", Industry: "Repair", Purpose: "ROOF WORK@SITE - pat.worker@nycha.example.gov (212) 555-0100, (212)555-0101 or 212-555-0102, QUOTE 2030568027" }), // starts after the download
+    nycha("Agreement", { "Contract ID": "BA2000003", "Start Date": "01/01/2027", "Contract Current Amount": "1.00", Vendor: "FUTURE CO INC", Industry: "Repair", Purpose: "ROOF WORK@SITE - pat.worker@nycha.example.gov (212) 555-0100, (212)555-0101 or 212-555-0102, QUOTE 2030568027" }), // starts after the download
   ]);
 }
 
@@ -140,7 +140,7 @@ const budget = (o = {}) => ({
   "Accrued Expense": "0.00", Adopted: "100.00", Agency: "Police Department", "Budget Code": "0020", "Budget Name": "PATROL", "Cash Expense": "80.10", Committed: "90.00", Department: "OPERATIONS", Encumbered: "9.90",
   "Expense Category": "OVERTIME", "Expense Category Code": "021", Modified: "120.00", "Post Adjustments": "0.00", "Pre-Encumbered": "0.00", Year: "2025", ...o,
 });
-const nychaBudget = (o = {}) => ({
+export const nychaBudget = (o = {}) => ({
   Year: "2023", Adopted: "50.00", Modified: "50.00", "Budget Type": "O.T.P.S.", "Budget Name": "EQUIPMENT", Encumbered: "1.00", "Actual Amount": "40.00", Committed: "41.00", Remaining: "9.00", "Expense Category Code": "54766",
   "Expense Category": "EQUIP - SAFETY", "Funding Source": "GENERAL FUND [GF01]", "Responsibility Center": "CLINTON", Program: "No Program Assigned", Project: "No Project Assigned", ...o,
 });
@@ -148,7 +148,7 @@ const revenue = (o = {}) => ({
   Adopted: "1000.00", Agency: "Department of Finance", "Budget Fiscal Year": "2024", "Closing Classification Name": "Collected Revenue", "Fiscal Year": "2024", "Fund Class": "General Fund", "Funding Class": "CITY FUNDS",
   Modified: "1100.00", Recognized: "10.00", "Revenue Category": "TAXES", "Revenue Class": "INCOME TAXES", "Revenue Source": "PERSONAL INCOME TAX", ...o,
 });
-const nychaRevenue = (o = {}) => ({
+export const nychaRevenue = (o = {}) => ({
   "Budget Fiscal Year": "2025", Adopted: "70.00", "Revenue Expense Category": "SUBSIDY", Remaining: "5.00", Modified: "70.00", Recognized: "65.00", "Budget Type": "OTHER REVENUES", "Budget Name": "FEDERAL SUBSIDIES",
   "Funding Source": "SECTION 8", "Responsibility Center": "LEASED HOUSING", Program: "P", Project: "No Project Assigned", "Closing Classification Name": "COLLECTED REVENUE", "Revenue Category": "FEDERAL SEC8", "Revenue Class": "Federal Fund Sec 8", ...o,
 });
@@ -179,16 +179,10 @@ export const nychaCheck = (o = {}) => ({
 });
 const other = (o) => nychaCheck({ "Spending Category": "Other", "Contract ID": "-", ...o });
 const SECTION_8 = { "Spending Category": "Section 8", "Section 8": "Y" };
-/** Made-up payees who are people, some beside an organization, in the forms the real file has. */
+/** Made-up payees who are people, in the forms the real file has: the copy has each as it is published. */
 export const PEOPLE = [
-  ["Robin Jones", { "Expense Category": "FAM SELF SUFF CREDITS RESERVE" }], ["ALEX & JO DOE", { "Expense Category": "TEMPORARY STAFF & STIPENDS" }], ["STIPEND WORKER SERVICES", { "Expense Category": "TEMPORARY STAFF & STIPENDS" }],
-  ["PAT ROE AS M/N/G OF KIM ROE, AN INFANT, J/W/O OF SAVINGS BANK CORP", {}], ["PAT ROE LEGAL GUARDIAN OF KIM ROE AND A FEDERAL SAVINGS ASSOCIATION", {}], ["PAT ROE AND LAW FIRM, P.C. AS ATTORNEYS", {}], ["PAT ROE C/O LAW FIRM LLP", {}],
-  ["ESTATE OF PAT ROE, ASSOC LP", SECTION_8], ["EDISON LANDLORD", SECTION_8], ["Sam Landlord", SECTION_8], ["FEDERAL BANK LANDLORD", SECTION_8], ["PAT ROE INC", { "Expense Category": "ACCRUED CONTINGENCY LIABILITY" }], ["12 MAIN ST LLC PAT ROE MBR", SECTION_8], ["12 MAIN ST LLC PAT ROE", SECTION_8], ["PAT ROE AND 12 MAIN ST LLC", SECTION_8], ["PAT ROE & LAW FIRM LLP", {}],
-  ["PAT ROE DBA HOMES INC", SECTION_8], ["PAT ROE FAMILY TRUST", SECTION_8], ["12 MAIN REALTY CO LLC, PAT ROE PTR", SECTION_8], ["PAT ROE REALTY", SECTION_8], ["PAT ROE LLC", SECTION_8], ["ROE, PAT INC.", SECTION_8], ["PAT J ROE REALTY LLC", SECTION_8], ["PAT ROE HOMES LLC", SECTION_8], ["PAT ROE & 12 MAIN REALTY LLC", SECTION_8], ["JP MORGAN CHASE BANK FBO PAT ROE", {}], ["PAT ROE LLC", { "Section 8": "Y" }], ["NYC AND PAT ROE", { "Expense Category": "ACCRUED CONTINGENCY LIABILITY" }], ["NEW YORK CITY MARSHAL PAT ROE", {}],
-  // An initial beside a surname, and a full name after a number.
-  ["P ROE PROPERTIES LLC", SECTION_8], ["P.J. ROE REALTY CORP.", SECTION_8], ["PAT R. REALTY CORP.", SECTION_8], ["12 PAT ROE PARTNERS LLC", SECTION_8], ["12 P ROE REALTY LLC", SECTION_8], ["PAT NG REALTY LLC", SECTION_8],
-  // After the start of a listed organization's name: only a whole listed name is one.
-  ["NYC PAT ROE LLC", SECTION_8], ["VERIZON PAT ROE", {}], ["NYC PAT ROE", {}], ["PITNEY BOWES PAT ROE INDIVIDUALLY", { "Expense Category": "ACCRUED CONTINGENCY LIABILITY" }],
+  ["Robin Jones", { "Expense Category": "FAM SELF SUFF CREDITS RESERVE" }], ["ALEX & JO DOE", { "Expense Category": "TEMPORARY STAFF & STIPENDS" }], ["PAT ROE AS M/N/G OF KIM ROE, AN INFANT, J/W/O OF SAVINGS BANK CORP", {}],
+  ["PAT ROE LEGAL GUARDIAN OF KIM ROE", {}], ["PAT ROE DBA ACME INC", {}], ["PAT ROE, CITY MARSHAL", {}], ["ESTATE OF PAT ROE", SECTION_8], ["Sam Landlord", SECTION_8], ["PAT ROE REALTY LLC", SECTION_8],
 ];
 /** NYCEDC's and NYCHA's spending. */
 export function buildOtherSpending(dir) {

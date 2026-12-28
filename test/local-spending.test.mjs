@@ -9,7 +9,7 @@ import { SERVER_INSTRUCTIONS } from "../dist/betanyc.js";
 import { toolListSize } from "../dist/betanyc-tools.js";
 import { LocalStore, LocalStoreError } from "../dist/local-store.js";
 import { aboutCopy, localSpendingFromEnv, LocalSpending, SPENDING_TABLE } from "../dist/local-spending.js";
-import { build, newDir, removeDir, ROWS, row } from "./helpers/local-data.mjs";
+import { build, newDir, removeDir, ROWS, row, writeCurrent } from "./helpers/local-data.mjs";
 
 const REPLY = `<response><status><result>success</result></status><result_records><record_count>1</record_count><t><transaction><agency>LIVE</agency></transaction></t></result_records></response>`;
 let dir;
@@ -373,6 +373,32 @@ test("review of #75: a canceled search, or one asked while the copy is checked, 
     assert.equal((await ask("search_spending", { fiscal_year: "2025" })).error, false);
     assert.equal(calls.length, 0);
   });
+});
+
+test("a copy of downloads of two days can be asked about a day up to the last one, also in a new month", async () => {
+  const d = newDir();
+  try {
+    const made = build(d, { date: "2026-11-30", rows: [
+      ...Array.from({ length: 1500 }, () => row({ "Fiscal year": "2027", "Issue Date": "2026-11-10" })),
+      row({ "Fiscal year": "2027", "Issue Date": "2026-12-01", "Check Amount": "7.00" }),
+      row({ "Fiscal year": "2027", "Issue Date": "2026-12-03", "Check Amount": "9.00" }),
+    ] });
+    const on = (day) => ["search_spending", { issue_date_from: day, issue_date_to: day }];
+    await withTools(local(d), async ({ ask, calls }) => {
+      assert.match((await ask(...on("2026-12-01"))).json.answered_by, /live API/, "one download day: a later day is asked live");
+      assert.equal(calls.length, 1);
+    });
+    writeCurrent(d, { ...made, data_date_to: "2026-12-02" });
+    await withTools(local(d), async ({ ask, calls }) => {
+      const last = await ask(...on("2026-12-01"));
+      assert.equal(last.json.total_records, 1);
+      assert.match(last.json.answered_by, /2026-11-30 to 2026-12-02/);
+      assert.equal(calls.length, 0);
+      assert.match((await ask(...on("2026-12-03"))).json.answered_by, /live API: BetaNYC's copy was downloaded on 2026-11-30 to 2026-12-02, before those dates/);
+    });
+  } finally {
+    removeDir(d);
+  }
 });
 
 test("second review of #75: checks dated ahead, months before the copy starts, and a stray record's year", async () => {

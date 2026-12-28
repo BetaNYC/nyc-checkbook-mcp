@@ -2,11 +2,35 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { newDir, removeDir } from "./helpers/local-data.mjs";
-import { buildBudgets, buildTable, withCopies } from "./helpers/local-tables.mjs";
+import { buildBudgets, buildTable, nycha, nychaBudget, nychaCheck, nychaRevenue, withCopies } from "./helpers/local-tables.mjs";
 
 let dir;
 before(() => buildBudgets((dir = newDir())));
 after(() => removeDir(dir));
+
+test("City budget: groups page by page are the whole list, ties by name, and a page past the end or no match has none", async () => {
+  await withCopies(dir, async ({ ask }) => {
+    for (const group_by of ["agency", "expense_category", "fiscal_year"]) {
+      const get = async (args) => (await ask("search_budget", { group_by, ...args })).json;
+      const all = await get({ page_size: 100 });
+      assert.equal(all.groups.length, all.total_groups, group_by);
+      const paged = [];
+      for (let page = 1; page <= all.total_groups; page++) {
+        const one = await get({ page, page_size: 1 });
+        assert.deepEqual([one.totals, one.total_groups], [all.totals, all.total_groups], "the totals are of every group, on any page");
+        paged.push(...one.groups);
+      }
+      assert.deepEqual(paged, all.groups, group_by);
+      if (group_by !== "fiscal_year") {
+        const cents = (g) => Number(g.modified.replace(".", ""));
+        assert.deepEqual(all.groups, [...all.groups].sort((a, b) => cents(b) - cents(a) || b.records - a.records || (a[group_by].toUpperCase() < b[group_by].toUpperCase() ? -1 : 1)), group_by);
+      }
+      assert.deepEqual((await get({ page: 50, page_size: 100 })).groups ?? [], []);
+      const none = await get({ keyword: "no such words" });
+      assert.deepEqual([none.groups ?? [], none.total_groups ?? 0], [[], 0]);
+    }
+  });
+});
 
 test("City budget: every filter, totals to the cent, and groups", async () => {
   await withCopies(dir, async ({ ask, calls }) => {
@@ -150,4 +174,25 @@ test("the first question after a start: a short name is still not sent as a code
     assert.match((await ask("search_budget", { department_code: "RENT", fiscal_year: "2010" })).text, /takes department_code only as a code/);
     assert.equal(calls.length, 0);
   });
+});
+
+test("NYCHA: a responsibility center is as Checkbook NYC publishes it, with a manager's name too, in all four tables", async () => {
+  const centers = ["QUEENS EAST (PAT ROE)", "Bronx (Pat Q. Roe-Doe)", "BUSHWICK II (GROUPS A&C)", "QUEENS EAST CCOP (CITY WIDE COUNCIL OF PRESIDENTS)"];
+  const d = newDir();
+  const rc = (c) => ({ "Responsibility Center": c });
+  try {
+    buildTable(d, "budget-nycha", centers.map((c) => nychaBudget(rc(c))));
+    buildTable(d, "revenue-nycha", centers.map((c) => nychaRevenue(rc(c))));
+    buildTable(d, "spending-nycha", centers.map((c, i) => nychaCheck({ "Document ID": `C${i}`, "Check Amount": "10.00", ...rc(c) })));
+    buildTable(d, "contracts-nycha", [nycha("Agreement"), nycha("Release"), ...centers.map((c, i) => nycha("Line", { "Line Number": String(i + 1), ...rc(c) }))]);
+    await withCopies(d, async ({ ask }) => {
+      for (const [tool, args, search] of [["search_budget", { entity: "nycha" }, { keyword: "pat roe" }], ["search_revenue", { entity: "nycha" }, { keyword: "pat roe" }], ["search_spending", { entity: "nycha" }, { keyword: "pat roe" }], ["search_nycha_contracts", { records: "lines" }, { responsibility_center: "queens east (pat roe)" }]]) {
+        const grouped = await ask(tool === "search_spending" ? "sum_spending" : tool, { ...args, group_by: "responsibility_center" });
+        assert.deepEqual(grouped.json.groups.map((g) => g.responsibility_center).sort(), [...centers].sort(), tool);
+        assert.equal((await ask(tool, { ...args, ...search })).json.total_records, 1, tool);
+      }
+    });
+  } finally {
+    removeDir(d);
+  }
 });

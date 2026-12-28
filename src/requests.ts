@@ -53,9 +53,7 @@ export async function runSearch(
   page: number,
   page_size: number,
   extra?: Record<string, unknown>,
-  canceled?: AbortSignal,
-  /** A change to each record, and what the answer says of it. */
-  edit?: { row: (record: Record<string, unknown>) => Record<string, unknown>; says: string }
+  canceled?: AbortSignal
 ): Promise<CallToolResult> {
   // The API accepts up to 20,000 records per call (confirmed by the
   // Comptroller's office, 2026-07-28). We previously clamped to 1,000, which
@@ -81,8 +79,8 @@ export async function runSearch(
     page_size: pageSize,
     has_more: result.total_records > page * pageSize,
     showing: showing(result.total_records, page, pageSize, result.records.length),
-    records: edit ? result.records.map(edit.row) : result.records,
-  }, undefined, edit?.says);
+    records: result.records,
+  });
 }
 
 // ─── Contracts criteria (exported for tests) ─────────────────────────────────
@@ -294,40 +292,6 @@ export const NYCHA_TOO_BROAD_MESSAGE =
 export const FISCAL_YEAR_AMOUNTS_NOTE =
   "With fiscal_year, each contract's amount and version are the ones in that fiscal year, which can be an older version. " +
   "Spent to date is not limited to that year, so it can be more than the amount shown. For the latest amount, use get_contract.";
-
-/** The names of staff in NYCHA's titles, taken out in this order: the same list as TITLE_NAMES in scripts/local-data/tables.mjs. */
-const NAME_WORD = "[A-Za-z][A-Za-z'’.-]*";
-/** After a request number, words that are work and not a name ("#TECHNI002373-Boiler Welding"): kept when every word is one of these. */
-const WORK = [
-  "SP", "Dem", "GSD", "Man", "Boro", "Planning", "Capital", "Fund", "Funded-Lead", "DCAS", "DOITT", "DOIIT", "MSA", "ATT", "Manhattan", "Brooklyn", "Bronx", "Queens", "Backdrop", "Agreement", "Contract", "Single", "Source",
-  "Boiler", "Welding", "General", "Service", "Services", "Unarmed", "Uniform", "Security", "Cablevision", "Internet", "Circuits", "Elevator", "Roof", "Roofing", "Plumbing", "Heating", "Electrical", "Asbestos", "Painting", "Cleaning",
-  "Repair", "Repairs", "Replacement", "Installation", "Maintenance", "Inspection", "Testing", "Training", "Consulting", "Equipment", "Supplies", "Software", "Hardware", "Emergency", "Citywide",
-].flatMap((w) => [w, w.toUpperCase()]).join("|");
-export const TITLE_NAMES: readonly (readonly [string, string])[] = [
-  [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*[^A-Za-z0-9]{1,6})((${WORK})( (${WORK})){0,2}[.]? *([)/&,;]|$))`, "$10\u0001$2"],
-  [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*)([^A-Za-z0-9]{1,6})${NAME_WORD}( ${NAME_WORD}){0,2} *([)/&,;]|$)`, "$1$2[name left out]$4"],
-  ["0\u0001", ""],
-  ["( [-–] *)[A-Z][a-z]+ [A-Z][.] [A-Z][a-z]+$", "$1[name left out]"],
-  ["\\b([A-Z])[.]( ?)(Brighton|BRIGHTON|Jamaica|JAMAICA|Garvey|GARVEY|River|RIVER|Tremont|TREMONT|Robinson|ROBINSON|Hook|HOOK|Hood|Floor|Duty|Exhaust|THOMPSON|Ops|Office|COP|BK)\\b", "$1\u0001$2$3"],
-  ["(^|[^A-Za-z.&'’])[A-Z][.] ?([A-Z]['’])?[A-Z][A-Za-z'’]+(-[A-Z][a-z]+)?", "$1[name left out]"],
-  ["\u0001", "."],
-];
-/** NYCHA's notes on purchase orders can name a tenant. The copy's file leaves them out, and the email addresses, phone
- * numbers and people in the titles of agreements (nychaPurpose in scripts/local-data/tables.mjs): the same rule here. */
-export function withoutPrivateNotes(record: Record<string, unknown>): Record<string, unknown> {
-  if (record.contract_type) record = { ...record, contract_type: String(record.contract_type).replace(/[ ?]*created at the request of .*$/i, "") };
-  if (!record.purpose) return record;
-  // On the title as it came, as in the build: the names rule can take out the very word that says to blank it.
-  const title = /^(BLANKET|PLANNED) AGREEMENT$/i.test(String(record.purchase_order_type ?? "")) && !/RELOCATION SERVICES DEP|\bATTN\b|\bM(R|S|RS)[.] /i.test(String(record.purpose));
-  const purpose = TITLE_NAMES.reduce((t, [from, to]) => t.replace(new RegExp(from, "g"), to), String(record.purpose));
-  return {
-    ...record,
-    purpose: title
-      ? purpose.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+[.][A-Za-z0-9.-]+/g, "[email left out]").replace(/[(][0-9]{3}[)][-. ]*[0-9]{3}[-. ]?[0-9]{4}|\b[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}\b/g, "[phone left out]")
-      : "",
-  };
-}
-export const NYCHA_PURPOSE_NOTE = "Purchase orders have no purpose here: BetaNYC left those notes out because some name people. Most staff names, email addresses and phone numbers in other titles are left out too.";
 
 /** Response columns for a NYCHA contracts search, given the criteria it sends. */
 export function nychaContractsColumns(criteria: Criteria[]): string[] {

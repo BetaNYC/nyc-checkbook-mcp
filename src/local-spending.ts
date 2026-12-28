@@ -7,7 +7,7 @@
  * and everything else is an exact match (checked against the live API, 2026-12-26).
  */
 import type { Criteria } from "./checkbook.js";
-import { LocalStore, LocalStoreError, type LocalQuery, type LocalRow, type LocalTable, type LocalTableSpec } from "./local-store.js";
+import { downloadedOn, lastDownload, LocalStore, LocalStoreError, type LocalQuery, type LocalRow, type LocalTable, type LocalTableSpec } from "./local-store.js";
 import { amount, BadFilterError, copyAgeDays, fiscalYearOf, LOCAL_OLD_AFTER_DAYS, namesMet, namesSql, NotInCopyError, realDate, withoutNames, type NamesMet } from "./local-tables.js";
 
 export const SPENDING_TABLE: LocalTableSpec = {
@@ -30,6 +30,13 @@ export const SPENDING_TABLE: LocalTableSpec = {
     budget_code: "VARCHAR",
     industry: "VARCHAR",
     is_sub_vendor: "BOOLEAN",
+    department: "VARCHAR",
+    associated_prime_vendor: "VARCHAR",
+    capital_project: "VARCHAR",
+    woman_owned_business: "VARCHAR",
+    emerging_business: "VARCHAR",
+    mocs_registered: "VARCHAR",
+    sub_contract_reference_id: "VARCHAR",
   },
   // In this order for knownIn().
   facts: [
@@ -79,9 +86,12 @@ export interface Known {
   months: string[];
   /** Whether a few records are dated in other months. */
   strayMonths: boolean;
-  /** The last day of issue in those months. It can be after dataDate: some checks are dated ahead. */
+  /** The last day of issue in those months. It can be after the download: some checks are dated ahead. */
   lastDay: string;
-  dataDate: string;
+  /** The day of the last download. */
+  downloadDay: string;
+  /** That day, or the first and the last, in words. */
+  downloaded: string;
 }
 /** A mistyped year is a record or two; a real year or month has far more than a thousandth of the
  * largest one's records, or is `now`, the one the download fell in, which can have just begun. */
@@ -92,8 +102,8 @@ function real(rows: readonly LocalRow[], now: string): LocalRow[] {
 export function knownIn(table: LocalTable): Known {
   const [agency, mwbe, expense, years, months] = table.facts;
   const set = (rows: LocalRow[]) => new Set(rows.map((r) => String(r.c)));
-  const covered = real(years, String(fiscalYearOf(table.dataDate))).map((r) => Number(r.c));
-  const realMonths = real(months, table.dataDate.slice(0, 7));
+  const covered = real(years, String(fiscalYearOf(lastDownload(table)))).map((r) => Number(r.c));
+  const realMonths = real(months, lastDownload(table).slice(0, 7));
   return {
     agency: set(agency),
     mwbe: set(mwbe),
@@ -103,7 +113,8 @@ export function knownIn(table: LocalTable): Known {
     months: realMonths.map((r) => String(r.c)),
     strayMonths: realMonths.length < months.length,
     lastDay: String(realMonths.at(-1)?.d),
-    dataDate: table.dataDate,
+    downloadDay: lastDownload(table),
+    downloaded: downloadedOn(table),
   };
 }
 
@@ -125,14 +136,14 @@ function covers({ years, months, strayMonths }: Known): string {
 /** The same with what is partial or odd, for a sum. */
 export function coverage(table: LocalTable): string {
   const k = knownIn(table);
-  const now = fiscalYearOf(table.dataDate);
+  const now = fiscalYearOf(lastDownload(table));
   const first = k.months[0];
   return [
     `This copy has ${covers(k)}.`,
     // A fiscal year starts in July.
     first.endsWith("-07") ? "" : `Fiscal year ${fiscalYearOf(first)} is not complete: it starts in ${monthName(first)}.`,
     k.years.includes(now) ? `Fiscal year ${now} was not over when it was downloaded.` : "",
-    k.lastDay > k.dataDate ? `It also covers checks dated after the download, to ${k.lastDay}; sums include the ones that match.` : "",
+    k.lastDay > k.downloadDay ? `It also covers checks dated after the download, to ${k.lastDay}; sums include the ones that match.` : "",
     k.strayMonths ? "A few records are dated outside those months; sums include the ones that match." : "",
     k.strayYears.length ? `A few records carry other years, probably mistyped: ${k.strayYears.join(", ")}.` : "",
   ].filter(Boolean).join(" ");
@@ -200,7 +211,7 @@ export function whereClause(criteria: readonly Criteria[], known: Known, forSum 
         const [from, to] = [c.start ?? "", c.end ?? ""];
         if (from > known.lastDay) notInCopy(`BetaNYC's copy does not cover dates after ${known.lastDay}`, OTHER_TIME);
         // Some checks are dated ahead. The copy can add those up, but the live API's list is fuller.
-        else if (from > known.dataDate && !forSum) notInCopy(`BetaNYC's copy was downloaded on ${known.dataDate}, before those dates`);
+        else if (from > known.downloadDay && !forSum) notInCopy(`BetaNYC's copy was downloaded on ${known.downloaded}, before those dates`);
         else if (!known.months.some((m) => m >= from.slice(0, 7) && m <= to.slice(0, 7))) {
           notInCopy(`BetaNYC's copy does not cover ${from} to ${to}`, OTHER_TIME);
         }
@@ -227,6 +238,8 @@ const RECORD_COLUMNS = [
   "fiscal_year::varchar as fiscal_year", TEXT("budget_code"),
   "case when is_sub_vendor then 'Yes' else 'No' end as sub_vendor",
 ].join(", ");
+/** The file's other fields: in an answer of one record, or when all_fields asks. They would make every list half as long again. */
+export const REST_FIELDS = ["agency_code", "department", "expense_category_code", "industry", "associated_prime_vendor", "sub_contract_reference_id", "capital_project", "woman_owned_business", "emerging_business", "mocs_registered"] as const;
 
 /** Which names a payee_name filter met. */
 const payeeOf = (criteria: readonly Criteria[]) => criteria.find((c) => c.name === "payee_name" || c.name === "payee_name_exact")?.value;
@@ -285,7 +298,7 @@ export class LocalSpending {
   constructor(readonly store: LocalStore) {}
 
   /** One page of checks, newest first, with the total. */
-  async search(criteria: readonly Criteria[], page: number, pageSize: number, signal?: AbortSignal): Promise<LocalSearch> {
+  async search(criteria: readonly Criteria[], page: number, pageSize: number, signal?: AbortSignal, all = false): Promise<LocalSearch> {
     const order = "order by issue_date desc, check_amount desc, row_no";
     const offset = (page - 1) * pageSize;
     if (!Number.isSafeInteger(offset)) throw new BadFilterError("page is too large.");
@@ -298,7 +311,7 @@ export class LocalSpending {
         {
           sql:
             `with page as materialized (select row_no from t where ${where} ${order} limit ${pageSize} offset ${offset}) ` +
-            `select ${RECORD_COLUMNS} from t where ${where} and row_no in (select row_no from page) ` +
+            `select ${[RECORD_COLUMNS, ...(all ? REST_FIELDS.map(TEXT) : [])].join(", ")} from t where ${where} and row_no in (select row_no from page) ` +
             "order by t.issue_date desc, t.check_amount desc, t.row_no",
           values,
         },
@@ -333,8 +346,8 @@ export class LocalSpending {
 export function aboutCopy(table: LocalTable, live: string, now: Date = new Date()): string {
   const days = copyAgeDays(table, now);
   return days > LOCAL_OLD_AFTER_DAYS
-    ? `This copy is old: BetaNYC downloaded it from Checkbook NYC on ${table.dataDate}, ${days} days ago, so newer checks are missing. It has ${covers(knownIn(table))}. ${live}`
-    : `From BetaNYC's copy of Checkbook NYC spending, downloaded ${table.dataDate}. It has ${covers(knownIn(table))}. Checks added since then are not in it. ${live}`;
+    ? `This copy is old: BetaNYC downloaded it from Checkbook NYC on ${downloadedOn(table)}, ${days} days ago, so newer checks are missing. It has ${covers(knownIn(table))}. ${live}`
+    : `From BetaNYC's copy of Checkbook NYC spending, downloaded ${downloadedOn(table)}. It has ${covers(knownIn(table))}. Checks added since then are not in it. ${live}`;
 }
 
 /** The local copies in the folder CHECKBOOK_LOCAL_DATA_DIR names, or undefined when that is not set:

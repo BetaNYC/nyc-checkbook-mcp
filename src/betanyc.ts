@@ -24,7 +24,6 @@
  */
 import { z } from "zod";
 import {
-  ABOUT_BETANYC_TOOL,
   ABOUT_DATA_TOOL,
   BETANYC_INSTRUCTIONS,
   MAX_LIMIT,

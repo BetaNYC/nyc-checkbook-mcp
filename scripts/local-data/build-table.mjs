@@ -8,7 +8,7 @@
 // --table is a name in tables.mjs. --input is the CSV Checkbook NYC sent, every column, unzipped
 // (a glob works). --expect-rows is the count the site gave for that download. --data-date is the day it was downloaded. It writes
 //   DATA_DIR/<table>/<table>-<data date>-<first 8 of sha256>.parquet
-//   DATA_DIR/<table>/current.json   {format, table, file, rows, data_date, sha256, downloads}
+//   DATA_DIR/<table>/current.json   {format, table, edition (when the table has one), file, rows, data_date, data_date_to (when the downloads were made on more than one day), sha256, downloads}
 // First it checks every amount, date, number and category as Checkbook NYC wrote it: one it cannot
 // read exactly stops the build. The new file is written under a temporary name, then its rows and
 // the sum of every money column, in all and by kind of row, must equal the download's. current.json is replaced last. If any
@@ -22,7 +22,7 @@ import { PATTERNS, q, TABLES } from "./tables.mjs";
 
 const { values: o } = parseArgs({
   options: {
-    table: { type: "string" }, input: { type: "string", multiple: true }, out: { type: "string" }, "data-date": { type: "string" },
+    table: { type: "string" }, input: { type: "string", multiple: true }, out: { type: "string" }, "data-date": { type: "string" }, "data-date-to": { type: "string" },
     downloads: { type: "string", default: "1" }, "expect-rows": { type: "string" }, memory: { type: "string", default: "4GB" }, threads: { type: "string", default: "4" },
   },
 });
@@ -34,8 +34,13 @@ if (!o.input || !o.out || !o["data-date"] || !o["expect-rows"]) fail("--input, -
 if (!/^[1-9]\d?$/.test(o.downloads)) fail("--downloads must be a number, 1 or more");
 if (!/^[1-9]\d*$/.test(o["expect-rows"])) fail("--expect-rows must be a number, 1 or more: an empty download is not a table");
 const date = o["data-date"];
-if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || new Date(`${date}T00:00:00Z`).toJSON()?.slice(0, 10) !== date) fail("--data-date must be a real date, YYYY-MM-DD");
-if (Date.parse(date) > Date.now() + 86_400_000) fail("--data-date is in the future");
+// The last day, when the downloads were made on more than one.
+const dateTo = o["data-date-to"];
+for (const [name, day] of [["--data-date", date], ...(dateTo === undefined ? [] : [["--data-date-to", dateTo]])]) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || new Date(`${day}T00:00:00Z`).toJSON()?.slice(0, 10) !== day) fail(`${name} must be a real date, YYYY-MM-DD`);
+  if (Date.parse(day) > Date.now() + 86_400_000) fail(`${name} is in the future`);
+}
+if (dateTo !== undefined && dateTo <= date) fail("--data-date-to must be after --data-date");
 
 const dir = join(o.out, o.table);
 mkdirSync(dir, { recursive: true });
@@ -79,7 +84,7 @@ try {
     if (n !== o.downloads) fail(`the files have ${n} different years in "${def.yearly}", and --downloads says ${o.downloads}: this table is one download per year`);
   }
   for (const [what, sql] of Object.entries(def.input ?? {})) {
-    const [{ n }] = await all(`select count(*) n from ${from} where ${sql}`);
+    const [{ n }] = await all(`select count(*) n from ${from} where ${sql.replaceAll("DOWNLOAD", () => from)}`);
     if (n !== "0") fail(`${n} records break this rule: ${what}`);
   }
   for (const { where, by } of def.unique ?? []) {
@@ -94,8 +99,10 @@ try {
   }
 
   const tmp = join(work, "table.parquet");
+  // Records that tie are sorted by every other column too, so the same download always makes the same file.
+  const order = [def.order, ...Object.keys(def.select).filter((k) => !def.order.split(", ").includes(k))].join(", ");
   await c.run(`copy (select ${Object.entries(def.select).map(([name, sql]) => `${sql} as ${name}`).join(",\n      ")}
-    from ${from} order by ${def.order})
+    from ${from} order by ${order})
     to ${q(tmp)} (format parquet, compression zstd, row_group_size 122880)`);
 
   // Every money column, by kind of row: once from the download as text, once from the new file.
@@ -124,7 +131,7 @@ try {
   const file = `${o.table}-${date}-${sha256.slice(0, 8)}.parquet`;
   // Same input, same file: keep the one that is there, unless it was damaged since.
   if (!existsSync(join(dir, file)) || (await hashOf(join(dir, file))) !== sha256) renameSync(tmp, join(dir, file));
-  const current = { format: "betanyc-local-table/1", table: o.table, file, rows, data_date: date, sha256, downloads: Number(o.downloads) };
+  const current = { format: "betanyc-local-table/1", table: o.table, ...(def.edition && { edition: def.edition }), file, rows, data_date: date, ...(dateTo && { data_date_to: dateTo }), sha256, downloads: Number(o.downloads) };
   writeFileSync(join(work, "current.json"), `${JSON.stringify(current, null, 2)}\n`);
   renameSync(join(work, "current.json"), join(dir, "current.json"));
   console.log(JSON.stringify({ ...current, megabytes: Math.round(statSync(join(dir, file)).size / 1e6), totals: b.map((r) => ({ kind: r.k, rows: Number(r.n), ...Object.fromEntries(sums.map((s) => [s.output, r[`s${s.i}`]])) })) }, null, 2));

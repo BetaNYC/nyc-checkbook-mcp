@@ -21,7 +21,7 @@ export const NYCEDC_SPENDING: SimpleTable = {
     name: "spending-nycedc",
     columns: {
       ...each("SMALLINT", "fiscal_year"),
-      ...each("VARCHAR", "payee_name", "contract_id", "entity_contract_number", "commodity_line", "contract_purpose", "budget_name", "capital_project", "expense_category", "expense_category_code", "spending_category"),
+      ...each("VARCHAR", "payee_name", "department", "contract_id", "entity_contract_number", "commodity_line", "contract_purpose", "budget_name", "capital_project", "other_government_entities", "expense_category", "expense_category_code", "spending_category"),
       ...each(DEC, "check_amount"),
     },
     facts: lookupFacts({ fiscal_year: null, expense_category: "expense_category_code" }),
@@ -46,22 +46,22 @@ export const NYCEDC_SPENDING: SimpleTable = {
     expense_category: { sql: "expense_category" }, budget_name: { sql: "budget_name" },
   },
   columns: ["payee_name", "contract_id", "contract_purpose", "check_amount", "fiscal_year", "expense_category", "spending_category", "budget_name", "capital_project", "commodity_line", "entity_contract_number"].map((c) => TEXT(c)).join(", "),
+  rest: ["department", "other_government_entities", "expense_category_code"],
   order: "t.fiscal_year desc, t.check_amount desc",
   says: "newest year first, then largest first",
   sums: ["check_amount"],
   adding: () => "These payments are in the City's own spending too, so never add the two together.",
 };
 
-/** Shown in place of a name the file does not have. It is not in the file, so no search finds it. */
-const NAME_LEFT_OUT = "Name left out by BetaNYC: may be a person";
 export const NYCHA_SPENDING: SimpleTable = {
   spec: {
     name: "spending-nycha",
+    edition: 2, // 1 left out names and notes
     columns: {
       ...each("SMALLINT", "fiscal_year"),
       ...each("DATE", "issue_date"),
-      ...each("VARCHAR", "document_id", "payee_name", "spending_category", "check_status", "contract_id", "purchase_order_type", "release_number", "industry", "funding_source", "responsibility_center", "expense_category", "expense_category_code", "program", "project"),
-      ...each("BOOLEAN", "is_void", "name_left_out"),
+      ...each("VARCHAR", "document_id", "payee_name", "purpose", "spending_category", "check_status", "contract_id", "purchase_order_type", "release_number", "industry", "funding_source", "responsibility_center", "expense_category", "expense_category_code", "program", "project", "invoice_number", "line_number", "distribution_line_number", "section_8"),
+      ...each("BOOLEAN", "is_void"),
       ...each(DEC, "amount_spent", "check_amount"),
     },
     facts: lookupFacts({ fiscal_year: null, expense_category: "expense_category_code", industry: null, funding_source: null, responsibility_center: null }),
@@ -71,8 +71,8 @@ export const NYCHA_SPENDING: SimpleTable = {
   years: "fiscal_year",
   note:
     "It has years {years}; NYCHA's fiscal year is the calendar year. One record is one line of an invoice: check_amount is the whole check, repeated on each of its lines, and amount_spent is the line's own share. " +
-    "Checks later voided are left out. BetaNYC left out payee names that may be a person's, and what each purchase was for, a note that can name people.",
-  changes: "joined one Checkbook NYC download per year into one file; left out voided checks, invoice numbers, notes on purchases, and payee names that may be a person's; no amounts changed",
+    "Checks later voided are left out. purpose is NYCHA's own note on what the purchase was for.",
+  changes: "joined one Checkbook NYC download per year into one file; marked voided checks, which no answer lists or adds up; no amounts changed",
   leaveOut: "is_void",
   filters: {
     fiscal_year: yearIn("fiscal_year"),
@@ -83,18 +83,22 @@ export const NYCHA_SPENDING: SimpleTable = {
     spending_category: namedCode("spending_category", { c: "Contracts", p: "Payroll", o: "Other", s8: "Section 8" }, "spending category"),
     issue_date: daysInYears("issue_date", "issue_date", "fiscal_year"),
     check_amount: amounts("amount_spent"),
-    keyword: containsAny("expense_category", "funding_source", "responsibility_center", "program", "project"),
+    keyword: containsAny("purpose", "expense_category", "funding_source", "responsibility_center", "program", "project"),
   },
   groups: {
-    fiscal_year: { sql: "fiscal_year", byTime: true }, issue_month: { sql: "strftime(issue_date, '%Y-%m')", byTime: true }, payee_name: { sql: `case when name_left_out then '${NAME_LEFT_OUT}' else payee_name end` }, contract_id: { sql: "contract_id" },
+    fiscal_year: { sql: "fiscal_year", byTime: true }, issue_month: { sql: "strftime(issue_date, '%Y-%m')", byTime: true, from: "issue_date" }, payee_name: { sql: "payee_name" }, contract_id: { sql: "contract_id" },
     spending_category: { sql: "spending_category" }, expense_category: { sql: "expense_category" }, industry: { sql: "industry" }, funding_source: { sql: "funding_source" }, responsibility_center: { sql: "responsibility_center" },
   },
-  columns: `case when name_left_out then '${NAME_LEFT_OUT}' else coalesce(payee_name, '') end as payee_name, ` + ["contract_id", "amount_spent", "check_amount", "issue_date", "document_id", "check_status", "spending_category", "expense_category", "industry", "funding_source", "responsibility_center", "program", "project", "purchase_order_type", "release_number", "fiscal_year"].map((c) => TEXT(c)).join(", "),
+  columns: ["payee_name", "purpose", "contract_id", "amount_spent", "check_amount", "issue_date", "document_id", "check_status", "spending_category", "expense_category", "industry", "funding_source", "responsibility_center", "program", "project", "purchase_order_type", "release_number", "fiscal_year"].map((c) => TEXT(c)).join(", "),
+  rest: ["invoice_number", "line_number", "distribution_line_number", "section_8", "expense_category_code"],
   order: "t.issue_date desc, t.amount_spent desc nulls last",
+  day: "t.issue_date",
   says: "newest first, then largest first",
   sums: ["amount_spent"],
   blank: "amount_spent is null",
-  adding: () => `Totals add up amount_spent. The payee "${NAME_LEFT_OUT}" is many different payees, not one; BetaNYC left those names out. "N/A" and "N/A(Privacy/Security)" are different: Checkbook NYC itself does not give those names. amount_min and amount_max look at amount_spent, the line's share, not the whole check. records counts lines, not checks. Some lines are negative and lower the total, such as TENANT RENT lines in Section 8. records_without_an_amount, where shown, counts lines whose share Checkbook NYC left blank: they add nothing to the total.`,
+  // The file has at most 6 voided checks in each year of 2010 to 2018, and a steady number of them only from July 2019 on. The status RECONCILED UNACCOUNTED
+  // is in 2010 to 2012 only, on most checks.
+  adding: (table) => `${(table.facts[0] ?? []).some((r) => r.k === "fiscal_year" && Number(r.n) < 2020) ? "Checkbook NYC's file marks almost no check as voided before July 2019, so sums for earlier dates can include checks that were voided. " : ""}${(table.facts[0] ?? []).some((r) => r.k === "fiscal_year" && Number(r.n) < 2013) ? "The check_status RECONCILED UNACCOUNTED is on most checks of 2010 to 2012 and on none later; Checkbook NYC's file does not say what it means, and they are counted. " : ""}Totals add up amount_spent. The payees "N/A" and "N/A(Privacy/Security)" are Checkbook NYC's own words, for payees its file does not name. amount_min and amount_max look at amount_spent, the line's share, not the whole check. records counts lines, not checks. Some lines are negative and lower the total, such as TENANT RENT lines in Section 8. records_without_an_amount, where shown, counts lines whose share Checkbook NYC left blank: they add nothing to the total.`,
 };
 
 export const OTHER_SPENDING_TABLES: readonly SimpleTable[] = [NYCEDC_SPENDING, NYCHA_SPENDING];

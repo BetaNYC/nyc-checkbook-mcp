@@ -6,7 +6,7 @@
  * answers) lives with that table: src/local-spending.ts, src/local-contracts.ts.
  *
  * On disk, one folder per table, which this server only reads:
- *   DATA_DIR/<table>/current.json                  {format, table, file, rows, data_date, sha256, downloads}
+ *   DATA_DIR/<table>/current.json                  {format, table, file, rows, data_date, sha256, downloads}, and for some edition and data_date_to
  *   DATA_DIR/<table>/<table>-<data_date>-<first 8 of sha256>.parquet
  * To replace a table, add the new data file, then replace current.json by a rename
  * (scripts/local-data/ does both). While questions come in, the server looks at current.json every few minutes.
@@ -66,6 +66,9 @@ export interface LocalTableSpec {
   name: string;
   /** Column name → DuckDB type. A file that lacks one, or has another type, is refused. */
   columns: Readonly<Record<string, string>>;
+  /** Which edition of the table's build rules this server reads, 1 when left out. A file built by other
+   * rules is refused: it can have the same columns and other values in them. */
+  edition?: number;
   /** Read once, when a file is checked, and kept as LocalTable.facts: what the file covers. */
   facts?: readonly LocalQuery[];
 }
@@ -77,6 +80,8 @@ export interface LocalTable {
   rows: number;
   /** The day the data was downloaded from its publisher, YYYY-MM-DD. */
   dataDate: string;
+  /** The last of those days, when the downloads were made on more than one: dataDate is the first. */
+  dataDateTo?: string;
   sha256: string;
   /** How many of the publisher's downloads were joined to make the file. */
   downloads: number;
@@ -124,22 +129,31 @@ const firstLine = (e: unknown) => String(e instanceof Error ? e.message : e).spl
 const reason = (e: unknown) => firstLine(e instanceof Error && e.cause ? e.cause : e);
 
 /** current.json, checked. Throws with a plain reason. */
-export function parseCurrent(text: string, table: string, today: Date = new Date()): LocalTable {
+export function parseCurrent(text: string, table: string, today: Date = new Date(), edition = 1): LocalTable {
   const j = JSON.parse(text) as Record<string, unknown> | null;
   if (j === null || typeof j !== "object" || j.format !== LOCAL_TABLE_FORMAT) throw new Error(`current.json is not ${LOCAL_TABLE_FORMAT}`);
   if (j.table !== table) throw new Error("current.json is for another table");
+  const built = j.edition === undefined ? 1 : j.edition;
+  if (built !== edition) throw new Error(`current.json is for edition ${String(built)} of the table, and this server reads edition ${edition}: build it again with this version's script`);
   if (!Number.isSafeInteger(j.rows) || (j.rows as number) <= 0) throw new Error("current.json has no usable row count");
   if (!isDate(j.data_date)) throw new Error("current.json has no usable data_date");
   // One day of room, for a server in another time zone.
   if (Date.parse(j.data_date) > today.getTime() + 86_400_000) throw new Error("current.json has a data_date in the future");
+  const to = j.data_date_to;
+  if (to !== undefined && (!isDate(to) || to <= j.data_date || Date.parse(to) > today.getTime() + 86_400_000)) throw new Error("current.json has no usable data_date_to");
   if (typeof j.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(j.sha256)) throw new Error("current.json has no usable sha256");
   if (!Number.isSafeInteger(j.downloads) || (j.downloads as number) < 1) throw new Error("current.json has no usable downloads count");
   // The name repeats the date and the hash, so a changed date does not pass, and it is a bare
   // name, so current.json can never point outside its own folder.
   const file = `${table}-${j.data_date}-${j.sha256.slice(0, 8)}.parquet`;
   if (j.file !== file) throw new Error("current.json's file name does not match its data_date and sha256");
-  return { name: table, file, rows: j.rows as number, dataDate: j.data_date, sha256: j.sha256, downloads: j.downloads as number, facts: [] };
+  return { name: table, file, rows: j.rows as number, dataDate: j.data_date, ...(to === undefined ? {} : { dataDateTo: to }), sha256: j.sha256, downloads: j.downloads as number, facts: [] };
 }
+
+/** The day of the download, or the first and the last. */
+/** The last day a download was made: the copy can be asked about any day up to it. */
+export const lastDownload = (t: Pick<LocalTable, "dataDate" | "dataDateTo">) => t.dataDateTo ?? t.dataDate;
+export const downloadedOn = (t: Pick<LocalTable, "dataDate" | "dataDateTo">) => (t.dataDateTo ? `${t.dataDate} to ${t.dataDateTo}` : t.dataDate);
 
 interface Slot {
   spec: LocalTableSpec;
@@ -292,14 +306,14 @@ export class LocalStore {
   private async check(slot: Slot): Promise<void> {
     const name = slot.spec.name;
     try {
-      const next = parseCurrent(await readFile(join(await this.root(), name, "current.json"), "utf8"), name);
+      const next = parseCurrent(await readFile(join(await this.root(), name, "current.json"), "utf8"), name, undefined, slot.spec.edition);
       const now = slot.table;
       // The file name holds the date and the hash.
-      const same = now && next.file === now.file && next.sha256 === now.sha256 && next.rows === now.rows && next.downloads === now.downloads;
+      const same = now && next.file === now.file && next.sha256 === now.sha256 && next.rows === now.rows && next.downloads === now.downloads && next.dataDateTo === now.dataDateTo;
       if (!same) {
         slot.table = await this.verify(slot.spec, next);
         if (slot.problem !== undefined) slot.said.clear(); // it works again: a later problem is news
-        this.say(slot, `using ${next.file} (${next.rows} rows, downloaded ${next.dataDate})`);
+        this.say(slot, `using ${next.file} (${next.rows} rows, downloaded ${downloadedOn(next)})`);
       }
       slot.problem = undefined;
       slot.unfinished = false;

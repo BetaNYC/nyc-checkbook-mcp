@@ -8,7 +8,7 @@
  * answered with "no records", and a filter is never dropped.
  */
 import type { Criteria } from "./checkbook.js";
-import type { LocalQuery, LocalRow, LocalStore, LocalTable, LocalTableSpec } from "./local-store.js";
+import { downloadedOn, lastDownload, type LocalQuery, type LocalRow, type LocalStore, type LocalTable, type LocalTableSpec } from "./local-store.js";
 
 /** Days after which an answer says the copy is old. */
 export const LOCAL_OLD_AFTER_DAYS = 14;
@@ -75,8 +75,9 @@ export interface CopyTable {
   leaveOut?: string;
   /** A column worked out over the matching rows, as "SQL as name", for the counts and sums. */
   over?: string;
-  /** What group_by can name: the SQL, and whether groups go by time. */
-  groups: Readonly<Record<string, { sql: string; byTime?: boolean }>>;
+  /** What group_by can name: the SQL, and whether groups go by time. `from` is the column the SQL is worked out from, when it has far
+   * fewer values than the table has records: copySums then works it out once for each value. */
+  groups: Readonly<Record<string, { sql: string; byTime?: boolean; from?: string }>>;
 }
 
 /** The spec's facts for `lookups`: each column's names, with their codes where the file has them.
@@ -129,7 +130,7 @@ export const daysInYears = (column: string, what: string, years: string): Filter
   // A fiscal_year beside it is such a year, so then nothing is open.
   if (c.start === undefined && c.end !== undefined && !sql.asked(years) && realDate(c.end) >= first) throw new NotInCopyError(`BetaNYC's copy starts on ${first}, and ${what}_to alone asks for everything before it too`, `Add ${what}_from="${first}", or a later day.`);
   if ((c.start !== undefined && (realDate(c.start) < first || realDate(c.start) > last)) || (c.end !== undefined && (realDate(c.end) < first || realDate(c.end) > last))) {
-    throw new NotInCopyError(`BetaNYC's copy has ${first} to ${last < sql.table.dataDate ? last : sql.table.dataDate}, and those dates go beyond it`, "Ask about dates inside it.");
+    throw new NotInCopyError(`BetaNYC's copy has ${first} to ${last < lastDownload(sql.table) ? last : lastDownload(sql.table)}, and those dates go beyond it`, "Ask about dates inside it.");
   }
   return days(column, what, true)(c, sql);
 };
@@ -164,7 +165,7 @@ export const days = (column: string, what: string, past = false): Filter => (c, 
   const from = c.start === undefined ? undefined : realDate(c.start);
   const to = c.end === undefined ? undefined : realDate(c.end);
   if (from !== undefined && to !== undefined && from > to) throw new BadFilterError(`${what}_from is after ${what}_to. Swap them.`);
-  if (past && from !== undefined && from > table.dataDate) throw new NotInCopyError(`BetaNYC's copy was downloaded on ${table.dataDate}, before those dates`, "Ask about earlier dates.");
+  if (past && from !== undefined && from > lastDownload(table)) throw new NotInCopyError(`BetaNYC's copy was downloaded on ${downloadedOn(table)}, before those dates`, "Ask about earlier dates.");
   return [from !== undefined && `${column} >= ${p(from)}::date`, to !== undefined && `${column} <= ${p(to)}::date`].filter(Boolean).join(" and ") || "true";
 };
 export const amounts = (column: string): Filter => (c, { p }) => {
@@ -228,7 +229,7 @@ export function liveLimits(input: Readonly<Record<string, unknown>>, most = 9999
 export const yearFrom = (sql: string): Filter => (c, { p, table, lookup }) => {
   const v = c.value ?? "";
   if (!/^\d{4}$/.test(v)) throw new BadFilterError('fiscal_year must be a 4-digit year, for example "2025".');
-  if (Number(v) > Number(lookup("last year")[0]?.name)) throw new NotInCopyError(`BetaNYC's copy, downloaded on ${table.dataDate}, has nothing for year ${v}: its last is ${lookup("last year")[0]?.name}`, "Ask about an earlier year.");
+  if (Number(v) > Number(lookup("last year")[0]?.name)) throw new NotInCopyError(`BetaNYC's copy, downloaded on ${downloadedOn(table)}, has nothing for year ${v}: its last is ${lookup("last year")[0]?.name}`, "Ask about an earlier year.");
   if (Number(v) < Number(lookup("first year")[0]?.name)) throw new NotInCopyError(`BetaNYC's copy has nothing for year ${v}: its first is ${lookup("first year")[0]?.name}`, "Ask about a later year.");
   return `${sql} = ${p(v)}::integer`;
 };
@@ -350,6 +351,8 @@ export interface PageRequest {
   columns: string;
   /** With `t.` before each column: a record's own columns are text, and text sorts another way. */
   order: string;
+  /** The column `order` starts with, newest first, when it is a date that is never blank: a deep page then sorts only its own days. */
+  day?: string;
   page: number;
   pageSize: number;
   /** Aggregates for `counts`, grouped by `kind`. */
@@ -369,13 +372,24 @@ function offsetOf(page: number, pageSize: number): number {
   return offset;
 }
 
+/** From this record on, a page is far down. */
+const DEEP = 20_000;
 /** One page of records, and how many of each kind match. */
 export async function copyPage(store: LocalStore, def: CopyTable, r: PageRequest, signal?: AbortSignal): Promise<CopyPage> {
   const offset = offsetOf(r.page, r.pageSize);
   const { table, results } = await store.ask(def.spec.name, (t) => {
     const { where, values } = whereOf(def, t, r.criteria);
     // Two steps, as in spending: pick the page by its narrow sort columns, then read the wide rows.
-    const page = `select row_no${r.more ? ", contract_id" : ""} from t where ${where} and ${r.only} order by ${r.order}, t.row_no limit ${r.pageSize} offset ${offset}`;
+    const some = `where ${where} and ${r.only}`;
+    const pick = (more: string, skip: string) => `select row_no${r.more ? ", contract_id" : ""} from t ${some}${more} order by ${r.order}, t.row_no limit ${r.pageSize} offset ${skip}`;
+    // Sorting every record of a big table for a page far down needs more disk space than a question may use.
+    // So count the records of each day first, and sort only the days the page is in.
+    const deep = r.day !== undefined && offset >= DEEP;
+    const page = deep
+      ? `with days as (select ${r.day} as d, count(*) as n from t ${some} group by 1), ends as (select d, n, sum(n) over (order by d desc) as upto from days), ` +
+        `own as materialized (select min(d) as first, max(d) as last, min(upto - n)::bigint as before from ends where upto > ${offset} and upto - n < ${offset + r.pageSize}) ` +
+        pick(` and ${r.day} between (select first from own) and (select last from own)`, `(select ${offset} - coalesce(before, 0) from own)`)
+      : pick("", String(offset));
     return [
       { sql: `select ${r.kind} as kind, count(*) as n, ${r.measures} from ${matching(def, where)} group by 1 order by 1`, values },
       ...(r.countsOnly ? [] : [{
@@ -430,6 +444,47 @@ export async function copyGroups(
   return { table, counts, groups, total: Number(count.k), ...(names ? { names: namesMet(names) } : {}) };
 }
 
+/** What copyGroups does, for a table whose every record is one kind and whose columns are only added up: it reads the records once,
+ * not three times. `blank` is as in SimpleTable, and `blankName` its name in the answer. */
+export async function copySums(
+  store: LocalStore,
+  def: CopyTable,
+  r: Pick<PageRequest, "criteria" | "page" | "pageSize" | "names"> & { by: string; sums: readonly string[]; blank?: string; blankName: string; largest: string },
+  signal?: AbortSignal
+): Promise<CopyGroups> {
+  const offset = offsetOf(r.page, r.pageSize);
+  const g = def.groups[r.by];
+  const added = [...r.sums, ...(r.blank ? [r.blankName] : [])];
+  // No amount at all in a group is 0.00, as in the other tables' groups.
+  const again = [...r.sums.map((c) => `coalesce(sum(${c}), 0)::decimal(38,2) as ${c}`), ...(r.blank ? [`sum(${r.blankName})::bigint as ${r.blankName}`] : [])].join(", ");
+  const value = g.from ? g.sql : "c";
+  const { table, results } = await store.ask(def.spec.name, (t) => {
+    const { where, values } = whereOf(def, t, r.criteria);
+    return [
+      {
+        // First by the value as it is in the file, then by what the group is called: names that differ only in case are one group.
+        sql:
+          `with few as (select ${g.from ?? `${g.sql} as c`}, count(*) as records, ${r.sums.map((c) => `sum(${c}) as ${c}`).join(", ")}${r.blank ? `, count(*) filter (where ${r.blank}) as ${r.blankName}` : ""} from t where ${where} group by 1), ` +
+          `g as materialized (select ${g.byTime ? value : `upper(${value})`} as g, max(${value}) as label, sum(records)::bigint as records, ${again} from few group by 1), ` +
+          `page as (select * from g order by ${g.byTime ? "g nulls last" : `${r.largest}, g nulls last`} limit ${r.pageSize} offset ${offset}) ` +
+          `select 0 as part, 0 as place, null as "group", count(*) as k, coalesce(sum(records), 0)::bigint as records, ${added.map((c) => `sum(${c})::varchar as ${c}`).join(", ")} from g ` +
+          `union all select 1, row_number() over (order by ${g.byTime ? "g nulls last" : `${r.largest}, g nulls last`}), coalesce(label::varchar, ''), 0, records, ${added.map((c) => `${c}::varchar`).join(", ")} from page order by 1, 2`,
+        values,
+      },
+      ...(r.names ? [namesQuery(def, t, r.criteria, "true", r.names)] : []),
+    ];
+  }, signal);
+  const [[all, ...rows], names] = results;
+  const { part: _part, place: _place, group: _group, k, records, ...totals } = all;
+  return {
+    table,
+    counts: Number(records) ? [{ kind: "record", n: records, ...totals }] : [],
+    groups: rows.map(({ part: _p, place: _q, k: _k, ...row }) => row),
+    total: Number(k),
+    ...(names ? { names: namesMet(names) } : {}),
+  };
+}
+
 /** Whether the copy has a contract with this number, whatever the other filters are. `rows` narrows what counts as having it. */
 export async function hasContract(store: LocalStore, def: CopyTable, number: string, signal?: AbortSignal, column: "contract_id" | "entity_contract_number" = "contract_id", rows = "true"): Promise<boolean> {
   const { results } = await store.ask(def.spec.name, () => [{ sql: `select count(*) n from t where ${column} = $1 and ${rows}`, values: [number] }], signal);
@@ -441,8 +496,8 @@ export function aboutTable(def: CopyTable, table: LocalTable, live: string, now:
   const days = copyAgeDays(table, now);
   const from =
     days > LOCAL_OLD_AFTER_DAYS
-      ? `This copy is old: BetaNYC downloaded ${def.title} on ${table.dataDate}, ${days} days ago, so anything newer is missing.`
-      : `From BetaNYC's copy of ${def.title}, downloaded ${table.dataDate}. Anything added since then is not in it.`;
+      ? `This copy is old: BetaNYC downloaded ${def.title} on ${downloadedOn(table)}, ${days} days ago, so anything newer is missing.`
+      : `From BetaNYC's copy of ${def.title}, downloaded ${downloadedOn(table)}. Anything added since then is not in it.`;
   const years = (table.facts[0] ?? []).filter((r) => r.k === def.years).map((r) => String(r.n)).sort();
   return `${from} ${def.note.replace("{years}", `${years[0]} to ${years.at(-1)}`)} ${live}`.trim();
 }

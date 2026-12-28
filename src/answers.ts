@@ -38,7 +38,7 @@ const SMART_SEARCH_CHANGES =
  * other than spending, which one it is. */
 export type AnswerCopy = Pick<LocalTable, "dataDate" | "downloads"> & { def?: Pick<CopyTable, "source" | "changes"> };
 const spendingCopyChanges = ({ downloads: n }: AnswerCopy) =>
-  `${n === 1 ? "made a smaller file from a Checkbook NYC download" : `joined ${n === 2 ? "two" : n} Checkbook NYC downloads into one file`}; added agency codes; left some fields out; sorted the records; no amounts changed`;
+  `${n === 1 ? "made a smaller file from a Checkbook NYC download" : `joined ${n === 2 ? "two" : n} Checkbook NYC downloads into one file`}; added agency codes; sorted the records; no amounts changed`;
 const spendingSumChanges = ({ downloads: n }: AnswerCopy) =>
   `added up the checks in a file ${n === 1 ? "made from a Checkbook NYC download" : `joined from ${n === 2 ? "two" : n} Checkbook NYC downloads`}; left out sub-vendor records, which repeat money already in the prime vendor's checks`;
 const CHANGES_BY_SOURCE: Record<string, string> = {
@@ -56,7 +56,7 @@ const CHANGES_BY_SOURCE: Record<string, string> = {
  * source for it (assertEveryToolExplained in the tests keeps that from shipping). A source that
  * about_data says BetaNYC modified gets the same answer here: "BetaNYC modified this data: …
  * Official record: …" (module 1.5.2's changedByBetanyc), never a bare "Source: …". */
-export function answerProvenance(tool: string, now: Date = new Date(), copy?: AnswerCopy, also?: string) {
+export function answerProvenance(tool: string, now: Date = new Date(), copy?: AnswerCopy) {
   // A local copy is its own source: an answer from it gives the copy's date, not "live" (#32).
   const copyId = copy && (copy.def?.source ?? SPENDING_COPY_SOURCE);
   const s = DATA_SOURCES?.sources.find(
@@ -72,7 +72,7 @@ export function answerProvenance(tool: string, now: Date = new Date(), copy?: An
       ? copy.def?.changes ?? (tool === "sum_spending" ? spendingSumChanges : spendingCopyChanges)(copy)
       : CHANGES_BY_SOURCE[s.id ?? ""];
     if (!detail) throw new Error(`No one-line description of BetaNYC's changes for source ${s.id}`);
-    changedByBetanyc = { kind, detail: also ? `${detail}; ${also}` : detail };
+    changedByBetanyc = { kind, detail };
   }
   return provenance(
     { sourceName: s.source_name, publisher: s.publisher.name, sourceUrl: s.source_url, kind: copy ? "snapshot" : "live", asOf: copy?.dataDate, changedByBetanyc },
@@ -81,9 +81,9 @@ export function answerProvenance(tool: string, now: Date = new Date(), copy?: An
 }
 
 /** A data answer: the JSON (with its `source` object), then the source line and the disclaimer.
- * `copy` is the local copy, for an answer that came from it. `also`: what else BetaNYC changed in this one. */
-export function textResult(tool: string, json: Record<string, unknown>, copy?: AnswerCopy, also?: string): CallToolResult {
-  const p = answerProvenance(tool, new Date(), copy, also);
+ * `copy` is the local copy, for an answer that came from it. */
+export function textResult(tool: string, json: Record<string, unknown>, copy?: AnswerCopy): CallToolResult {
+  const p = answerProvenance(tool, new Date(), copy);
   return {
     content: [
       { type: "text", text: `${JSON.stringify({ ...json, source: p.provenance }, null, 2)}\n\n${p.text}${DISCLAIMER}` },

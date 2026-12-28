@@ -56,6 +56,9 @@ test("parseCurrent refuses anything that is not a plain, complete record", () =>
   ]) {
     assert.throws(() => parseCurrent(JSON.stringify({ ...good, ...bad }), "spending"), Error, JSON.stringify(bad));
   }
+  assert.equal(parseCurrent(JSON.stringify({ ...good, data_date_to: "2026-12-21" }), "spending", new Date("2026-12-22")).dataDateTo, "2026-12-21");
+  for (const data_date_to of ["2026-12-20", "2026-12-01", "2026-13-01", "2099-01-01", 5, null]) assert.throws(() => parseCurrent(JSON.stringify({ ...good, data_date_to }), "spending"), /data_date_to/);
+  for (const edition of [null, 2, "1"]) assert.throws(() => parseCurrent(JSON.stringify({ ...good, edition }), "spending"), /edition/);
   assert.throws(() => parseCurrent("null", "spending"));
   assert.throws(() => parseCurrent("{", "spending"));
 });

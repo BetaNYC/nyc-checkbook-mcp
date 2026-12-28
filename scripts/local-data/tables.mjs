@@ -52,35 +52,6 @@ const AGENCY_NAMES = [...AGENCIES.keys(), ...NO_CODE];
 const agencyOfCode = (code, c) => `case ${code} ${Object.entries(CODES.agency).map(([k, name]) => `when ${q(k)} then ${q(name)}`).join(" ")} else "${c}" end`;
 const agencyName = (c) => agencyOfCode(agencyByName(c), c);
 const agencyByName = (c) => `case "${c}" ${[...AGENCIES].map(([name, k]) => `when ${q(name)} then ${q(k)}`).join(" ")} end`;
-/** Many of NYCHA's titles end with the staff member who asked for the contract: "(ABCDEF012345 - J. Doe)". Those names are
- * taken out, in this order: after a request number; first name, initial and surname at the end; an initial and a surname.
- * Places written that way ("W. Brighton") are set aside first. The same list is in src/requests.ts, for the live API. */
-const NAME_WORD = "[A-Za-z][A-Za-z'’.-]*";
-/** After a request number, words that are work and not a name ("#TECHNI002373-Boiler Welding"): kept when every word is one of these. */
-const WORK = [
-  "SP", "Dem", "GSD", "Man", "Boro", "Planning", "Capital", "Fund", "Funded-Lead", "DCAS", "DOITT", "DOIIT", "MSA", "ATT", "Manhattan", "Brooklyn", "Bronx", "Queens", "Backdrop", "Agreement", "Contract", "Single", "Source",
-  "Boiler", "Welding", "General", "Service", "Services", "Unarmed", "Uniform", "Security", "Cablevision", "Internet", "Circuits", "Elevator", "Roof", "Roofing", "Plumbing", "Heating", "Electrical", "Asbestos", "Painting", "Cleaning",
-  "Repair", "Repairs", "Replacement", "Installation", "Maintenance", "Inspection", "Testing", "Training", "Consulting", "Equipment", "Supplies", "Software", "Hardware", "Emergency", "Citywide",
-].flatMap((w) => [w, w.toUpperCase()]).join("|");
-export const TITLE_NAMES = [
-  [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*[^A-Za-z0-9]{1,6})((${WORK})( (${WORK})){0,2}[.]? *([)/&,;]|$))`, "$10\u0001$2"],
-  [`([A-Z]{3,}_?[0-9]{5,}[A-Z0-9]*)([^A-Za-z0-9]{1,6})${NAME_WORD}( ${NAME_WORD}){0,2} *([)/&,;]|$)`, "$1$2[name left out]$4"],
-  ["0\u0001", ""],
-  ["( [-–] *)[A-Z][a-z]+ [A-Z][.] [A-Z][a-z]+$", "$1[name left out]"],
-  ["\\b([A-Z])[.]( ?)(Brighton|BRIGHTON|Jamaica|JAMAICA|Garvey|GARVEY|River|RIVER|Tremont|TREMONT|Robinson|ROBINSON|Hook|HOOK|Hood|Floor|Duty|Exhaust|THOMPSON|Ops|Office|COP|BK)\\b", "$1\u0001$2$3"],
-  ["(^|[^A-Za-z.&'’])[A-Z][.] ?([A-Z]['’])?[A-Z][A-Za-z'’]+(-[A-Z][a-z]+)?", "$1[name left out]"],
-  ["\u0001", "."],
-];
-/** One of NYCHA's contract types ends with who asked for it. */
-const nychaType = (c) => `regexp_replace(${text(c)}, '[ ?]*created at the request of .*$', '', 'i')`;
-
-/** NYCHA's note on what a purchase is for. On an agreement it is a title. On a purchase order staff type
- * anything there, and some notes name a tenant, so BetaNYC's copy leaves those out, and the email addresses and phone
- * numbers from the rest. Ten digits in a row stay: in the titles those are quote and contract numbers. */
-const nychaPurpose = (c, type) =>
-  `case when "${type}" in ('BLANKET AGREEMENT', 'PLANNED AGREEMENT') and not regexp_matches(upper("${c}"), ${q("RELOCATION SERVICES DEP|\\bATTN\\b|\\bM(R|S|RS)[.] ")}) then ` +
-  `regexp_replace(regexp_replace(${TITLE_NAMES.reduce((sql, [from, to]) => `regexp_replace(${sql}, ${q(from)}, ${q(to.replaceAll("$", "\\"))}, 'g')`, text(c))}, ${q("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+[.][A-Za-z0-9.-]+")}, '[email left out]', 'g'), ${q("[(][0-9]{3}[)][-. ]*[0-9]{3}[-. ]?[0-9]{4}|\\b[0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}\\b")}, '[phone left out]', 'g') end`;
-
 /** Kinds of citywide contract, from the document code. */
 const KINDS = { CT1: "contract", CTR: "contract", CTA1: "order", MA1: "master", MMA1: "master", MAR: "master", DO1: "delivery_order", RCT1: "revenue" };
 const kindOf = (c) => `case "${c}" ${Object.entries(KINDS).map(([k, v]) => `when ${q(k)} then ${q(v)}`).join(" ")} end`;
@@ -95,56 +66,6 @@ const ofPrime = (sql) =>
 /** One value for the prime contract's rows, another for the sub-vendor rows. */
 const bySub = (sub, prime) => `case when "Vendor Record Type" = 'Sub Vendor' then ${sub} else ${prime} end`;
 
-/**
- * NYCHA's spending names people: tenants in a savings program, children in court settlements, paid workers,
- * small landlords. So the file names a payee by an allow-list: one paid on a contract, one whose name ENDS the way
- * only an organization's does (a legal form such as INC or LLC, or HOUSING AUTHORITY; not REALTY or MANAGEMENT, which people use too), or one of the governments, unions and companies listed here. Anything
- * after that ending, or any sign of a person or of two payees, and the name is left out: payee_name is null and
- * name_left_out is true. The published record is the Comptroller's; this is BetaNYC's choice about its own
- * copy, and it leaves out too much rather than too little.
- */
-const ORGANIZATION_ENDING =
-  "\\b(INC|INCORPORATED|LLC|L[.]L[.]C|L L C|CORP|CORPORATION|LTD|LIMITED|LLP|L[.]?P|COMPANY|HDFC|ASSOCIATION|AUTHORITY|FOUNDATION)[., ]*$";
-/** Governments, unions and companies whose name has no such ending, or a word that would hide it: whole names, read one by one in the 2023 to 2026
- * files. Never how a name starts: a person's name could come after it. Add one only after reading it. */
-const KNOWN_ORGANIZATIONS = JSON.parse(readFileSync(new URL("./nycha-organizations.json", import.meta.url), "utf8"));
-/** Signs of a person, or of a payment to more than one payee. */
-const PERSON =
-  "[A-Z]/N/G|\\bN/G\\b|INFANT|\\bINF\\b|\\bMINOR\\b|J/W/O|GUARDIAN|BENEFIT OF|ESTATE OF|DECEASED|ADMINISTRAT(OR|RIX)|EXECUT(OR|RIX)|INDIVIDUALLY|C/O|F/?B/?O|A/K/A|ATTORNEY|ATTYS?\\b|\\bESQ|\\b(MR|MRS|MS|MISS|DR)[. ]|" +
-  "\\b(AS|AND|OR|MBR|MEMBER|MGR|MANAGER|OWNER|TRUSTEE|TRUST|PRES|PRESIDENT|AGENT|SOLE|PROP|PROPRIETOR|HUSBAND|WIFE|DBA|PTR|PTRS|ET AL|FAMILY|MARSHAL|SHERIFF)\\b|D/B/A|&.*\\b(LLP|PLLC|P[.]?C)\\b";
-/** Kinds of payment that go to people: no payee of these is named, whatever the name says. */
-const TO_PEOPLE = "^(ACCRUED CONTINGENCY LIABILITY|TEMPORARY STAFF|FAM(ILY)? SELF SUFF|LOCAL CARFARE)";
-/** Section 8 pays many small landlords whose company is their own name with REALTY LLC after it, or only LLC. So one
- * of their companies is named only when its name has a number or one of these words, AND what is left without these
- * words, the ones in the next list and, after a number, the ones of an address, cannot be somebody: at most one word,
- * and no initial beside it. */
-const BUSINESS_WORD =
-  "\\b(REAL|REALTY|RLTY|REIT|PROPERTY|PROPERTIES|PROPCO|HOLDINGS?|HOLDCO|MANAGE?MENT|MGMT|MGT|ASSOCIATES|ASSOCIATION|ASSOCS?|EQUITY|EQUITIES|HOUSING|HSG|HOUSES?|HOMES?|APARTMENTS?|APTS?|DEVELOPMENTS?|DEVELOPERS?|DEV|AVE|AVENUE|STREET|ESTATES?|TOWERS?|TERRACE|PLAZA|COURT|GARDENS?|" +
-  "VENTURES?|PARTNERS|PARTNERSHIP|GROUP|ENTERPRISES?|INVESTMENTS?|INVESTORS?|INVESTING|CAPITAL|OWNERS?|RENTALS?|BUILDINGS?|BUILDERS?|LEASING|ASSETS?|MANOR|VILLAGE|HEIGHTS|RESIDENCES?|RESIDENTIAL|CONSTRUCTION|SERVICES?|CENTER|BROOKLYN|BRONX|QUEENS|HARLEM|NY|NYC|YORK|CONCOURSE|PARKWAY|BLVD|BOULEVARD|ROAD|" +
-  "SOLUTIONS|ACQUISITIONS?|HOTEL|PORTFOLIO|TENANTS?|LESSEE|HTC|LIHTC|PACT|RAD|PRESERVATION|INCOME|AFFORDABLE|COMMUNITY|COMMUNITIES|RIVERBAY|HDFC|AUTHORITY|FOUNDATION|CONGREGATION|YESHIVA|CHURCH)\\b";
-const NOT_A_NAME =
-  "\\b(INC|INCORPORATED|LLC|CORP|CORPORATION|LTD|LIMITED|LLP|LP|COMPANY|CO|THE|OF|AT|ON|IN|BY|AND|FOR|NEW|EAST|WEST|NORTH|SOUTH|EASTERN|CENTRAL|GRAND|PLACE|SQUARE|CORNER|BRIDGE|OCEAN|VIEW|MASTER|LOW|MIXED|MODERATE|SENIOR|SUPPORTIVE|CITY|STATE|COUNTY|TOWN|II|III|IV|VI|VII|VIII|IX|PHASE|SERIES|" +
-  "ONE|TWO|THREE|FOUR|FIVE|SIX|TEN|FIRST|SECOND|THIRD|FOURTH|FIFTH|SIXTH|ST|TH|ND|RD|AV|UNITED|AMERICAN|NATIONAL|METRO|URBAN|GLOBAL|USA|US|INTERNATIONAL|FAMILY|LIVING|MULTIFAMILY|CONDO|COOP|LOFTS?|CLUSTER|COMMONS|TRUST FUND|FUNDING|MUTUAL|NEIGHBORHOOD|IMPROVEMENT|SHORE|OZ|EXPERIENCE|TOGETHER|" +
-  "BEDFORD|FLATBUSH|BUSHWICK|CROWN|JAMAICA|FLUSHING|CONEY|ISLAND|STATEN|MANHATTAN|ASTORIA|RIDGEWOOD|FORDHAM|TREMONT|MORRISANIA|HAVEN|CROTONA|KINGSBRIDGE|ROCKAWAY|FAR|LAURELTON|ELMHURST|WOODSIDE|SUNNYSIDE|EASTCHESTER|WILLIAMSBURG|GREENPOINT|BRIGHTON|SEAVIEW|PARKCHESTER|BROADWAY|NOSTRAND|ATLANTIC)\\b";
-/** Places whose name has several words, and other words of an address: taken out only of a name that starts with a number. */
-const PLACE =
-  "\\b(BEACH CHANNEL|WHITE PLAINS|MORRIS PARK|CASTLE HILL|GUN HILL|KINGS HIGHWAY|REGO PARK|VAN CORTLANDT|VAN DUZER|VAN SICLEN|VAN BUREN|VAN PELT|(SAINT|ST) (MARKS|MARYS)|DE SALES|DE REIMER|LA SALLE|FOREST HILLS|PORT RICHMOND|MARBLE HILL|MOUNT HOPE|HUTCHINSON RIVER|" +
-  "FRESH POND|MARCUS GARVEY|GUY R BREWER|BED STUY|FORT WASHINGTON|OZONE PARK|SILVER LAKE|SEA BREEZE|OVAL|DRIVE|LANE|LN|WAY|PARK|PKWY|HIGHWAY|UNIT|STUDIOS|COMPLEX|RESIDENTS?|SI|E|W|N|S)\\b";
-const without = (sql, words) => `regexp_replace(${sql}, ${q(words)}, ' ', 'g')`;
-const nameWords = without(without(without(`upper("Vendor")`, "'S\\b"), BUSINESS_WORD), NOT_A_NAME);
-/** A word that could be read aloud, so part of a name, and an initial: two of the first, or one of each, can be somebody. */
-const WORD = "\\b([A-Z]+[AEIOUY]|[A-Z]*[AEIOUY][A-Z]+|NG)\\b";
-const SOMEBODY = `${WORD}.*${WORD}|\\b[A-Z]\\b.*${WORD}|${WORD}.*\\b[A-Z]\\b`;
-const businessOnly =
-  `(regexp_matches(upper("Vendor"), ${q("[0-9]|" + BUSINESS_WORD)}) and not regexp_matches(case when regexp_matches("Vendor", '^ *[0-9]') then ${without(without(without(`upper("Vendor")`, PLACE), BUSINESS_WORD), NOT_A_NAME)} else ${nameWords} end, ${q(SOMEBODY)}))`;
-const vendor = `upper("Vendor")`;
-const nychaNamed =
-  `"Spending Category" = 'Contracts' or "Vendor" in ('N/A', 'N/A(Privacy/Security)') ` +
-  `or trim(${vendor}) in (${KNOWN_ORGANIZATIONS.map(q).join(", ")}) ` +
-  // Of the payments that go to people, only a public body's own.
-  `and (not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}) or regexp_matches(${vendor}, '^(NEW YORK CITY|NYC|NEW YORK STATE|NYS|BRIDGES AND TUNNELS)( |$)')) ` +
-  `or not regexp_matches(upper(coalesce("Expense Category", '')), ${q(TO_PEOPLE)}) and regexp_matches(${vendor}, ${q(ORGANIZATION_ENDING)}) and not regexp_matches(${vendor}, ${q(PERSON)}) ` +
-  `and ("Spending Category" <> 'Section 8' and "Section 8" <> 'Y' or ${businessOnly})`;
 /** For a NYCHA line: whether its order's lines add up to the order's own amount, give or take a dollar of rounding.
  * Some orders have one line two times, each with the whole amount, so a sum of their lines is too high. An order is a
  * release, or a purchase order. A blank counts as 0. */
@@ -154,8 +75,12 @@ const linesAddUp = (amount) => {
   return `case when "Record Type" = 'Line' then abs(coalesce(sum(case when "Record Type" = 'Line' then ${line} end) over ${order}, 0) - ` +
     `coalesce(max(case when "Record Type" = 'Release' then ${release} when "Record Type" = 'Agreement' and "Purchase Order Type" = 'PURCHASE ORDER' then ${contract} end) over ${order}, 0)) <= 1 end`;
 };
-/** A voided check is in the file as its own lines and again as VOIDED ones, sometimes in another category. */
-const NYCHA_VOID = `"Check Status" = 'VOIDED' or (coalesce("Document ID", '') not in ('', '-', 'N/A') and bool_or("Check Status" = 'VOIDED') over (partition by "Document ID"))`;
+/** A voided check is in the file as its own lines and again as VOIDED ones with the amount below zero, sometimes in another category. By number and
+ * amount: a few numbers are on two payments, and voiding one leaves the other. */
+const NYCHA_VOID = `"Check Status" = 'VOIDED' or (coalesce("Document ID", '') not in ('', '-', 'N/A') and bool_or("Check Status" = 'VOIDED') over (partition by "Document ID", abs(${money("Check Amount")})))`;
+/** Whether the lines with one check number and amount have more than one value in a column. */
+const sameCheck = (amount, column) =>
+  `("Document ID", ${amount}) in (select ("Document ID", ${amount}) from DOWNLOAD group by "Document ID", ${amount} having count(distinct coalesce("${column}", '')) > 1)`;
 
 export const TABLES = {
   contracts: {
@@ -319,6 +244,8 @@ export const TABLES = {
   },
 
   "contracts-nycha": {
+    // 1 left out names and notes. The server refuses a file of another edition.
+    edition: 2,
     columns: [
       "Contract ID", "Purchase Order Type", "Record Type", "Number of Releases", "Release Number", "Line Number", "Item Category", "Item Description", "Quantity Ordered", "Shipment Number",
       "Responsibility Center", "Start Date", "End Date", "Approved Date", "Line Current Amount", "Line Original amount", "Line Invoiced Amount", "Release Current Amount",
@@ -339,7 +266,8 @@ export const TABLES = {
       line_number: text("Line Number"),
       shipment_number: text("Shipment Number"),
       vendor: text("Vendor"),
-      purpose: nychaPurpose("Purpose", "Purchase Order Type"),
+      // On an agreement a title, on a purchase order a note.
+      purpose: text("Purpose"),
       item_category: text("Item Category"),
       item_description: text("Item Description"),
       quantity_ordered: text("Quantity Ordered"),
@@ -352,7 +280,7 @@ export const TABLES = {
       approved_date: usDay("Approved Date"),
       responsibility_center: text("Responsibility Center"),
       location: text("Location"),
-      contract_type: nychaType("Contract Type"),
+      contract_type: text("Contract Type"),
       award_method: text("Award Method"),
       industry: `trim(${text("Industry")})`,
       pin: text("PIN"),
@@ -371,9 +299,6 @@ export const TABLES = {
     repeats: [{ where: `"Record Type" = 'Agreement'`, by: ["Contract ID"], mayDiffer: [] }],
     unique: [{ where: `"Record Type" = 'Release'`, by: ["Contract ID", "Release Number"] }],
     rules: {
-      "no note of a purchase order, email address or phone number got through": "purpose is not null and (purchase_order_type = 'PURCHASE ORDER' or contains(purpose, '@') and regexp_matches(purpose, '@[A-Za-z]+[.]') or regexp_matches(purpose, '(^|[^0-9])[0-9]{3}[^0-9A-Za-z]{1,3}[0-9]{3}[^0-9A-Za-z]?[0-9]{4}([^0-9]|$)'))",
-      // Another way than the one that took the names out.
-      "a staff member's name got through": "regexp_matches(contract_type, '(?i)(request of|created by|attn)') or regexp_matches(purpose, '[A-Z]{4,}[0-9]{6} *[-–] *[A-Z][.] ?[A-Z][a-z]+')",
       "every contract has its amount": "kind = 'contract' and current_amount is null",
     },
   },
@@ -409,6 +334,7 @@ export const TABLES = {
   },
 
   "budget-nycha": {
+    edition: 2,
     yearly: "Year",
     columns: ["Year", "Adopted", "Modified", "Budget Type", "Budget Name", "Encumbered", "Actual Amount", "Committed", "Remaining", "Expense Category Code", "Expense Category", "Funding Source", "Responsibility Center", "Program", "Project"],
     checks: { Year: "year", ...Object.fromEntries(["Adopted", "Modified", "Encumbered", "Actual Amount", "Committed"].map((c) => [c, "money"])), Remaining: "money or none" },
@@ -458,6 +384,7 @@ export const TABLES = {
   },
 
   "revenue-nycha": {
+    edition: 2,
     yearly: "Budget Fiscal Year",
     columns: ["Budget Fiscal Year", "Adopted", "Revenue Expense Category", "Remaining", "Modified", "Recognized", "Budget Type", "Budget Name", "Funding Source", "Responsibility Center", "Program", "Project", "Closing Classification Name", "Revenue Category", "Revenue Class"],
     checks: { "Budget Fiscal Year": "year", ...Object.fromEntries(["Adopted", "Modified", "Recognized", "Remaining"].map((c) => [c, "money"])) },
@@ -490,6 +417,7 @@ export const TABLES = {
     select: {
       fiscal_year: '"Fiscal year"::smallint',
       payee_name: text("Payee Name"),
+      department: text("Department"),
       contract_id: '"Contract ID"',
       entity_contract_number: text("Entity Contract #"),
       commodity_line: text("Commodity Line"),
@@ -507,20 +435,21 @@ export const TABLES = {
   },
 
   "spending-nycha": {
+    edition: 2,
     columns: [
       "Year", "Issue Date", "Document ID", "Section 8", "Purchase Order Type", "Contract ID", "Release Number", "Invoice Number", "Line Number", "Distribution Line Number", "Check Status", "Check Amount", "Amount Spent", "Vendor", "Purpose",
       "Spending Category", "Industry", "Funding Source", "Responsibility Center", "Expense Category Code", "Expense Category", "Program", "Project",
     ],
     checks: {
       Year: "year", "Issue Date": "day", "Check Amount": "money", "Amount Spent": "money or none", "Spending Category": ["Contracts", "Other", "Payroll", "Section 8"],
-      "Check Status": ["NEGOTIABLE", "PAID", "RECONCILED", "STOP INITIATED", "VOIDED", "CLEARED", "OVERFLOW", "ISSUED"], "Section 8": ["Y", "N"],
+      "Check Status": ["NEGOTIABLE", "PAID", "RECONCILED", "RECONCILED UNACCOUNTED", "STOP INITIATED", "VOIDED", "CLEARED", "OVERFLOW", "ISSUED"], "Section 8": ["Y", "N"],
     },
     select: {
       fiscal_year: '"Year"::smallint',
       issue_date: '"Issue Date"::date',
       document_id: text("Document ID"),
-      payee_name: `case when ${nychaNamed} then ${text("Vendor")} end`,
-      name_left_out: `${text("Vendor")} is not null and not coalesce(${nychaNamed}, false)`,
+      payee_name: text("Vendor"),
+      purpose: text("Purpose"),
       spending_category: '"Spending Category"',
       check_status: '"Check Status"',
       is_void: NYCHA_VOID,
@@ -537,26 +466,28 @@ export const TABLES = {
       expense_category_code: text("Expense Category Code"),
       program: text("Program"),
       project: text("Project"),
+      invoice_number: text("Invoice Number"),
+      line_number: text("Line Number"),
+      distribution_line_number: text("Distribution Line Number"),
+      section_8: '"Section 8"',
     },
     money: ["amount_spent", "check_amount"],
     order: "fiscal_year, spending_category, payee_name, issue_date, document_id",
     yearly: "Year",
     input: {
-      // Whoever is paid on a contract is named; Section 8's landlords have a stricter rule.
-      "a line is both a contract's and Section 8's": `"Spending Category" = 'Contracts' and "Section 8" = 'Y'`,
+      "the status RECONCILED UNACCOUNTED is not in 2010 to 2012, and every answer says it is": `"Check Status" = 'RECONCILED UNACCOUNTED' and "Year"::integer not between 2010 and 2012`,
       "a check is dated in another year than its file's": `year("Issue Date"::date) <> "Year"::integer`,
-      "another column repeats a name that is left out": `not coalesce(${nychaNamed}, false) and length("Vendor") > 4 and contains(upper(concat_ws('|', "Contract ID", "Industry", "Funding Source", "Responsibility Center", "Expense Category", "Program", "Project", "Purchase Order Type")), ${vendor})`,
+      // A number can be on two payments, of two amounts. With one amount too, nothing could tell their lines apart, and voiding one would take out
+      // both. A payment and its void have one date; the void's payee is sometimes spelled another way, or withheld.
+      "one check number and amount has two payees or two dates": `"Document ID" not in ('', '-', 'N/A') and (${sameCheck(money("Check Amount"), "Vendor")} or ${sameCheck(`abs(${money("Check Amount")})`, "Issue Date")})`,
       "a payroll line has only its check's amount": `"Spending Category" = 'Payroll' and coalesce("Amount Spent", '-') not in ('-', '')`,
       "every line but payroll's has its check's number": `"Spending Category" <> 'Payroll' and coalesce("Document ID", '') in ('', '-', 'N/A')`,
     },
     rules: {
-      // Another way than the one that chose the names.
-      "no name of a person got through":
-        "spending_category <> 'Contracts' and payee_name is not null and not starts_with(payee_name, 'N/A') and (regexp_matches(upper(payee_name), 'INFANT|GUARDIAN|ESTATE OF|ATTORNEY|/N/G|J/W/O|C/O') " +
-        "or regexp_matches(upper(payee_name), '[^A-Z](PTR|MBR|ET AL|TRUST|MARSHAL)([^A-Z]|$)') and not regexp_matches(upper(payee_name), 'TRUST FUND|^NYC RETIREMENT SYSTEMS TRUST') or regexp_matches(expense_category, 'STIPEND|SELF SUFF') or name_left_out)",
-      // Each check is the sum of its lines, or a line's share is not what it says.
+      // Each check is the sum of its lines, or a line's share is not what it says. Five numbers of 2018 and 2019 are on two payments each, of
+      // two amounts, to one payee on one day: so by number and amount.
       "a check is not the sum of its lines":
-        "not is_void and document_id not in ('N/A') and document_id in (select document_id from read_parquet(FILE) where not is_void and document_id not in ('N/A') group by 1 having coalesce(sum(amount_spent), 0) <> max(check_amount) or min(check_amount) <> max(check_amount))",
+        "not is_void and document_id not in ('N/A') and (document_id, check_amount) in (select (document_id, check_amount) from read_parquet(FILE) where not is_void and document_id not in ('N/A') group by document_id, check_amount having coalesce(sum(amount_spent), 0) <> check_amount)",
     },
   },
 };
