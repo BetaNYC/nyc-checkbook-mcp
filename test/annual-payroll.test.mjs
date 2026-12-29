@@ -32,6 +32,25 @@ test("a name: any case, either order, any spaces and signs; whole words unless s
     assert.equal(calls.length, 0);
   }));
 
+test("each word of a name needs its own word in the record", async () => {
+  const d = newDir();
+  const named = (last_name, first_name, mid_init = "") => pay({ last_name, first_name, mid_init });
+  try {
+    buildTable(d, "payroll-annual", [named("LEE", "PAT"), named("LEE", "LEE"), named("LEE-LEE", "PAT"), named("LIN", "PAT"), named("LIN", "LI"), named("LINDEN", "LIAM"), named("LI", "LINUS", "L"), named("LINDEN", "PAT", "L")]);
+    await asking(async ({ ask }) => {
+      for (const [name, words, starts] of [
+        ["Lee", 3, 3], ["Lee Lee", 2, 2], ["lee LEE lee", 0, 0], ["Lee Pat Lee", 1, 1],
+        ["Li Lin", 1, 3], ["Lin Li", 1, 3], ["Li Li", 0, 3], ["L Lin", 0, 4], ["L Li Lin", 0, 1], ["Lin Lin", 0, 0], ["Le Lee", 0, 2],
+      ]) {
+        assert.equal(await total(ask, { name }), words, `${name}: words`);
+        assert.equal(await total(ask, { name, name_match: "starts_with" }), starts, `${name}: starts`);
+      }
+    }, d);
+  } finally {
+    removeDir(d);
+  }
+});
+
 test("the server and the build script write a name the same way", async () => {
   const db = await DuckDBInstance.create(":memory:");
   const c = await db.connect();

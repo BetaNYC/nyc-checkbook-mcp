@@ -27,7 +27,13 @@ export const nameWords = (s: string): string[] =>
 const nameHas = (end: "" | " "): Filter => (c, { p }) => {
   const words = nameWords(c.value ?? "");
   if (!words.length) throw new BadFilterError("name needs at least one letter.");
-  return words.map((w) => `contains(name_key, ${p(` ${w}${end}`)})`).join(" and ");
+  return [...new Set(words)].map((w) => {
+    // Each word needs a word of its own in the record: LEE LEE is not every LEE, and LI LIN is not every LIN. Of two starts, either
+    // one is the start of the other or no word has both. So it is enough that each start has as many words as were asked with it.
+    const need = words.filter((x) => (end ? x === w : x.startsWith(w))).length;
+    const has = `contains(name_key, ${p(` ${w}${end}`)})`; // quick, and enough for one word
+    return need === 1 ? has : `${has} and len(list_filter(string_split(name_key, ' '), lambda x: ${end ? `x = ${p(w)}` : `starts_with(x, ${p(w)})`})) >= ${need}`;
+  }).join(" and ");
 };
 
 // ─── Agencies ────────────────────────────────────────────────────────────────
