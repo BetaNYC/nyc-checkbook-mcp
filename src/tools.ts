@@ -21,6 +21,9 @@ import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError, typ
 import { callCheckbookApi, smartSearch, DEFAULT_COLUMNS, type Criteria } from "./checkbook.js";
 import { BETANYC_INPUT_SCHEMAS, betanycTools, SPENDING_COPY_SOURCE } from "./betanyc.js";
 import { localSpendingFromEnv, SUM_GROUPS, type LocalSpending, type SumGroup } from "./local-spending.js";
+import { readCouncilFiles, type CouncilFiles } from "./council-files.js";
+import { COUNCIL_SOURCE, followTheMoney } from "./follow-money.js";
+import { BUDGET_LINE, budgetLines } from "./budget-spending.js";
 import { CITY_BUDGET, CITY_REVENUE, NYCHA_BUDGET, NYCHA_REVENUE } from "./local-budget.js";
 import { NYCHA_SPENDING } from "./local-other-spending.js";
 import { checkLiveRanges, checkValues, liveLimits } from "./local-tables.js";
@@ -117,15 +120,15 @@ async function parseArgs(tool: Tool, args: unknown): Promise<unknown> {
  * BetaNYC's other servers, so a change for all tools has one place to go. The words of its errors
  * are the ones the SDK's McpServer used before (test/wire.test.mjs compares them byte for byte).
  */
-export function registerTools(server: Server, local: LocalSpending | undefined = localCopiesFromEnv()): void {
+export function registerTools(server: Server, local: LocalSpending | undefined = localCopiesFromEnv(), council: CouncilFiles | null | undefined = local && councilFiles()): void {
   const names = new Set(local?.store.names);
   const copies = [[SPENDING_COPY_SOURCE, "spending"], ...OTHER_COPIES.map((t) => [t.source, t.spec.name])].filter(([, name]) => names.has(name));
   const shared = betanycTools({
     smartSearch: smartSearchEnabled(),
-    ...(local ? { copyDates: Object.fromEntries(copies.map(([id, name]) => [id, () => local.store.peek(name)?.dataDate ?? null])) } : {}),
+    ...(local ? { copyDates: { ...Object.fromEntries(copies.map(([id, name]) => [id, () => local.store.peek(name)?.dataDate ?? null])), ...(council && names.has(CITY_CONTRACTS.spec.name) ? { [COUNCIL_SOURCE]: () => council.date } : {}) } } : {}),
   });
   const tools: Tool[] = [
-    ...checkbookTools(local),
+    ...checkbookTools(local, council ?? undefined),
     ...shared.tools.map(({ name, title, description, annotations }) => ({
       name,
       title,
@@ -170,6 +173,15 @@ export function registerTools(server: Server, local: LocalSpending | undefined =
   for (const name of names) local?.store.table(name).catch(() => undefined);
 }
 
+/** The Council's awards. A bad file must not stop the server: the tool then says that it has none. */
+function councilFiles(): CouncilFiles | undefined {
+  try {
+    return readCouncilFiles();
+  } catch (e) {
+    process.stderr.write(`Council awards: not used: ${e instanceof Error ? e.message : String(e)}\n`);
+    return undefined;
+  }
+}
 /** The most a payroll amount range asks for when amount_max is left out. */
 const PAYROLL_MOST = 99999999;
 /** Every local copy this server knows, from the folder CHECKBOOK_LOCAL_DATA_DIR names. */
@@ -178,7 +190,7 @@ export const localCopiesFromEnv = (env: NodeJS.ProcessEnv = process.env) => loca
 // Every Checkbook tool only reads, and calls the live Checkbook NYC API, so each one is
 // readOnlyHint: true, openWorldHint: true (#50). smart_search too: when it is turned on, it
 // calls the checkbooknyc.com website. test/annotations.test.mjs fails on a tool without them.
-function checkbookTools(local: LocalSpending | undefined): Tool[] {
+function checkbookTools(local: LocalSpending | undefined, council: CouncilFiles | undefined): Tool[] {
   // `live` is a parameter only where there is a copy to choose against; elsewhere every answer is live.
   const liveShape = ifCopy(local, { live: liveSchema });
   // A store made for spending alone has no contracts copy.
@@ -478,7 +490,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
       "search_budget",
       {
         annotations: readOnlyAnnotations(true, "Search budget"),
-        description: "Search NYC budget data by agency, department, fiscal year, or budget code." + (budgets ? BUDGET_COPY_TIP : ""),
+        description: "Search NYC budget data by agency, department, fiscal year, or budget code." + (budgets ? `${BUDGET_COPY_TIP} group_by="budget_line" puts what was spent (checks, without payroll and capital) beside each City budget line.` : ""),
         inputSchema: strictSchema({
           fiscal_year: fiscalYearSchema,
           agency_code: agencyCodeSchema,
@@ -498,6 +510,7 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
             department_code: "department_code",
             budget_code: "budget_code",
           });
+          if (budgets && input.group_by === BUDGET_LINE) return budgetLines(budgets, input, criteria, signal);
           return budgetOrRevenue(budgets, "search_budget", [CITY_BUDGET, NYCHA_BUDGET], input, criteria, signal, (note) =>
             runSearch("search_budget", "Budget", DEFAULT_COLUMNS["Budget"], criteria, input.page, input.page_size, note, budgets && signal)
           );
@@ -664,6 +677,27 @@ function checkbookTools(local: LocalSpending | undefined): Tool[] {
           checkCityOnly(input);
           return spendingSum(local, spendingCriteria(input), input.group_by as SumGroup | undefined, input.limit, signal);
         })
+      ),
+    ] : []),
+
+    // Only with the copies of the spending and the contracts: it joins them.
+    ...(contracts ? [
+      defineTool(
+        "follow_the_money",
+        {
+          annotations: readOnlyAnnotations(false, "Follow the money to one organization"),
+          description:
+            "For one organization: its City Council awards, its City contracts and what the City paid it, by fiscal year. " +
+            "Use this for 'this group got a Council award: what has the City paid it?'. Payments are everything the City paid it, not proof that an award was paid. " +
+            "If several organizations fit, it lists them to choose from. From BetaNYC's copies, joined by a list of names.",
+          inputSchema: strictSchema({
+            organization: z.string().max(200, "Write at most 200 letters.").describe("The organization's name, or its EIN, e.g. '12-3456789'"),
+            ein: z.string().optional().describe("With a name: its EIN, to choose between organizations of one name"),
+            fiscal_year: fiscalYearSchema.describe("One fiscal year, e.g. '2025' (default: all)"),
+            limit: z.number().int().min(1).max(200).optional().default(20).describe("How many awards and how many contracts to list (default: 20, max: 200)"),
+          }),
+        },
+        async (input, { signal }) => guard(() => followTheMoney(contracts, council, input, signal))
       ),
     ] : []),
 

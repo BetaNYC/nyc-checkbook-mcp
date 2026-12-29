@@ -186,7 +186,7 @@ export async function spendingSum(
 // ─── Contracts: BetaNYC's local copies, or the live API (#77) ────────────────
 
 /** What to say when a copy cannot answer now, for a table other than spending. */
-const COPY_PROBLEMS = (what: string): Partial<Record<LocalStoreError["problem"], string>> => ({
+export const COPY_PROBLEMS = (what: string): Partial<Record<LocalStoreError["problem"], string>> => ({
   starting: `This server is still checking its copy of ${what}. Nothing is wrong with your question. Try again in a minute.`,
   busy: "This server is busy: too many questions at once. Nothing is wrong with your question. Try again in a minute.",
   "too-big": "That question is too big for this server's memory limit. Make it smaller: add a filter, or ask for fewer records or groups.",

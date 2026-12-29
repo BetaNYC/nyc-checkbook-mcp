@@ -9,6 +9,14 @@ This page lists the changes to nyc-checkbook-mcp that a reader would notice: new
 
 To report a bug in this server or ask for a new feature, [open an issue on GitHub](https://github.com/BetaNYC/nyc-checkbook-mcp/issues).
 
+## Unreleased: See what was spent from a budget line, and follow the money to one organization
+
+- **Tags:** MCP
+- **What changed:** Two new things. First, the budget search can put what was spent beside each line of the City's budget: ask with `group_by="budget_line"`. BetaNYC joins the budget and the checks by fiscal year, agency, department and budget code. In each year from 2011 to 2027, that matches 90% to 95% of the dollars outside payroll and capital. Payroll and capital checks are always left out, and each line says how much that is. A line without a match says so. Second, a new tool, `follow_the_money`, starts from one organization, by name or EIN. It gives its City Council awards, its City contracts and what the City paid it, by fiscal year. Payments are everything the City paid that organization. They are not proof that an award was paid. If more than one organization fits, the tool lists them and does not guess.
+- **Who it affects:** People who use a server that has been set up with BetaNYC's copies.
+- **MCP version:** [nyc-checkbook-mcp 1.11.0](CHANGELOG.md)
+- **More detail:** [Budget lines and spending](README.md#budget-lines-beside-spending) · [Follow the money](README.md#follow-the-money) · [The budget issue](https://github.com/BetaNYC/New-York-City-Budget/issues/366) · [The follow the money issue](https://github.com/BetaNYC/New-York-City-Budget/issues/365)
+
 ## 2026-12-28: The server can show short notes from BetaNYC
 
 - **Tags:** MCP

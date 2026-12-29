@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { registerTools } from "../dist/tools.js";
+import { OTHER_COPIES, registerTools } from "../dist/tools.js";
 import { LocalSpending, SPENDING_TABLE } from "../dist/local-spending.js";
 import { LocalStore } from "../dist/local-store.js";
 import {
@@ -29,10 +29,10 @@ const API_TOPICS = ["spending", "contracts", "budget", "payroll", "revenue", "ny
 
 /** The topics about a local copy, each after the live one it stands in for. */
 const COPIES = { spending: ["spending-copy", "nycedc-spending-copy", "nycha-spending-copy"], contracts: ["contracts-copy", "contracts-pending-copy"], "nycedc-contracts": ["nycedc-contracts-copy"], "nycha-contracts": ["nycha-contracts-copy"], budget: ["budget-copy", "nycha-budget-copy"], revenue: ["revenue-copy", "nycha-revenue-copy"] };
-/** Every tool the server can have: sum_spending needs a local spending copy (#32). */
+/** Every tool the server can have: sum_spending and follow_the_money need local copies (#32). */
 async function listedToolNames() {
   const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
-  registerTools(server, new LocalSpending(new LocalStore("/nonexistent", [SPENDING_TABLE], { log: () => {} })));
+  registerTools(server, new LocalSpending(new LocalStore("/nonexistent", [SPENDING_TABLE, ...OTHER_COPIES.map((t) => t.spec)], { log: () => {} })));
   const client = new Client({ name: "about-data-test", version: "0" });
   const [ct, st] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(st), client.connect(ct)]);
@@ -61,8 +61,8 @@ test("every tool says where its data comes from, so a new tool cannot ship unexp
 test("every source names its source, publisher, link and whether it is official", () => {
   const r = ask({});
   assert.notEqual(r.isError, true);
-  assert.deepEqual(r.structuredContent.topics, API_TOPICS.flatMap((t) => [t, ...(COPIES[t] ?? [])]).concat("smart-search"));
-  for (const s of r.structuredContent.sources) {
+  assert.deepEqual(r.structuredContent.topics, API_TOPICS.flatMap((t) => [t, ...(COPIES[t] ?? [])]).concat("council-awards", "smart-search"));
+  for (const s of r.structuredContent.sources.filter((x) => x.topic !== "council-awards")) {
     assert.equal(s.publisher, "Office of the New York City Comptroller", s.topic);
     assert.ok(s.source && s.source_url.startsWith("https://www.checkbooknyc.com/"), s.topic);
     assert.equal(s.official, true, s.topic);

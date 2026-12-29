@@ -1,0 +1,250 @@
+/**
+ * follow_the_money: from one organization to its City Council awards, its City contracts and what the City paid it, by fiscal year
+ * (BetaNYC/New-York-City-Budget#365). All of it is from BetaNYC's copies; nothing is asked live.
+ *
+ * Checkbook NYC has no EIN. The link between an award and a payee is the list of names in data/council/ (src/council-files.ts). A
+ * payee that only looks like the organization is listed, never counted, and between two organizations the caller chooses.
+ */
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { answerProvenance, GuidanceError, textResult } from "./answers.js";
+import { COPY_PROBLEMS } from "./copy-answers.js";
+import { centsFrom, cleanName, coreName, einOf, microsOf, type Award, type CouncilFiles, type Organization } from "./council-files.js";
+import { CITY_CONTRACTS } from "./local-contracts.js";
+import { knownIn, LocalStoreError, type LocalSpending } from "./local-spending.js";
+import { downloadedOn, type LocalRow, type LocalStore, type LocalTable } from "./local-store.js";
+
+export interface FollowInput { organization: string; ein?: string; fiscal_year?: string; limit: number }
+
+const SEP = "\u001f";
+const YEAR = "(year(registration_date) + (month(registration_date) >= 7)::integer)";
+/** The kinds of contract that pay a vendor and have an amount. A master agreement's is a ceiling: counted, not added up. */
+const KINDS = "kind in ('contract', 'order', 'master') and not is_repeat";
+const dollars = (c: bigint) => `${c < 0n ? "-" : ""}${(c < 0n ? -c : c).toString().padStart(3, "0").replace(/(\d\d)$/, ".$1")}`;
+const cents = (v: unknown) => BigInt(String(v ?? "0.00").replace(".", ""));
+
+/** A name in Checkbook NYC's files, with what it has there. */
+interface Payee { name: string; paid: string; checks: number; contracts: number }
+const LOOKED_AT = 300;
+const MOST_WORDS = 20;
+
+/** The payees and vendors whose name has every word, the whole name first. */
+async function payeesLike(store: LocalStore, asked: string, signal: AbortSignal): Promise<Payee[]> {
+  const words = asked.toUpperCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
+  if (!words.length) return [];
+  const has = (column: string) => words.map((_, i) => `contains(upper(${column}), $${i + 2})`).join(" and ");
+  const values = [asked.trim(), ...words];
+  const order = "order by upper(max(name)) = upper($1) desc, amount desc, n desc";
+  const of = (column: string, amount: string, only: string) =>
+    `select max(name) as name, sum(a)::decimal(38,2)::varchar as paid, sum(k) as n, sum(a) as amount from (select ${column} as name, ${amount} as a, count(*) as k from t where ${only} and ${has(column)} group by ${column}) group by upper(name) ${order} limit ${LOOKED_AT}`;
+  const [paid, contracts] = [
+    await store.ask("spending", () => [{ sql: of("payee_name", "sum(check_amount)", "not is_sub_vendor"), values }], signal),
+    await store.ask(CITY_CONTRACTS.spec.name, () => [{ sql: of("vendor", "0.00", KINDS), values }], signal),
+  ];
+  const all = new Map<string, Payee>();
+  for (const r of paid.results[0]) all.set(String(r.name).toUpperCase(), { name: String(r.name), paid: String(r.paid), checks: Number(r.n), contracts: 0 });
+  for (const r of contracts.results[0]) {
+    const id = String(r.name).toUpperCase();
+    all.set(id, { ...(all.get(id) ?? { name: String(r.name), paid: "0.00", checks: 0 }), contracts: Number(r.n) });
+  }
+  return [...all.values()];
+}
+
+type Found = { org?: Organization; payees: string[]; similar: Payee[] } | { choices: { organizations: Organization[]; payees: Payee[] } };
+/** Which organization a name or an EIN is. More than one that fits is a choice for the caller. */
+async function find(store: LocalStore, council: CouncilFiles | undefined, asked: string, onlyEin: string | undefined, signal: AbortSignal): Promise<Found> {
+  const orgs = (council?.organizations() ?? []).filter((o) => !onlyEin || o.ein === einOf(onlyEin));
+  if (onlyEin && !orgs.length) throw new GuidanceError(council ? noEin(onlyEin) : NO_COUNCIL_EIN);
+  const of = (org: Organization, similar: Payee[] = []): Found => {
+    const own = org.payees.map((p) => p.payee_name);
+    const listed = new Set(own.map((n) => n.toUpperCase()));
+    return { org, payees: own, similar: similar.filter((p) => !listed.has(p.name.toUpperCase())) };
+  };
+  const ein = einOf(asked);
+  if (ein) {
+    const [org, ...more] = orgs.filter((o) => o.ein === ein);
+    if (!org) throw new GuidanceError(council ? noEin(asked) : NO_COUNCIL_EIN);
+    if (more.length) return { choices: { organizations: [org, ...more], payees: [] } };
+    return of(org, org.payees.length ? [] : sameName(await payeesLike(store, org.names[0], signal), org.names));
+  }
+  const clean = cleanName(asked);
+  // Each word is one more test of 48 million payments.
+  if (clean.split(" ").length > MOST_WORDS) throw new GuidanceError(`organization can have at most ${MOST_WORDS} words. Write the name, or its first words.`);
+  if (clean.length < 3) throw new GuidanceError("organization needs a name of at least 3 letters, or an EIN.");
+  const namesOf = (o: Organization) => [...o.names, ...o.payees.map((p) => p.payee_name)].map(cleanName);
+  const like = await payeesLike(store, asked, signal);
+  // Its own names first: a payee's name can be linked to a group that is paid through it.
+  const own = orgs.filter((o) => o.names.some((n) => coreName(n) === coreName(asked)));
+  const whole = own.length ? own : orgs.filter((o) => namesOf(o).includes(clean));
+  const wholePayees = onlyEin ? [] : like.filter((p) => cleanName(p.name) === clean);
+  if (whole.length === 1) return of(whole[0], wholePayees);
+  if (whole.length > 1) return { choices: { organizations: whole, payees: [] } };
+  // Two spellings that differ only in signs are not proof of one payee, but the caller wrote exactly this name.
+  const written = wholePayees.filter((p) => p.name.toUpperCase() === asked.trim().toUpperCase());
+  if (written.length === 1) return { payees: [written[0].name], similar: wholePayees.filter((p) => p !== written[0]) };
+  const some = orgs.filter((o) => namesOf(o).some((n) => ` ${n} `.includes(` ${clean} `)));
+  const listed = new Set(orgs.flatMap((o) => o.payees.map((p) => p.payee_name.toUpperCase())));
+  const others = onlyEin ? [] : like.filter((p) => !listed.has(p.name.toUpperCase()) && ` ${cleanName(p.name)} `.includes(` ${clean} `));
+  if (some.length + others.length === 1) return some.length ? of(some[0]) : { payees: [others[0].name], similar: [] };
+  return { choices: { organizations: some, payees: others } };
+}
+const sameName = (list: Payee[], names: readonly string[]) => list.filter((p) => names.some((n) => cleanName(n) === cleanName(p.name)));
+
+const noEin = (ein: string) => `No Council award recipient has the EIN ${ein.trim().slice(0, 20)}. Checkbook NYC has no EINs, so ask again with the organization's name alone.`;
+const NO_COUNCIL = "This server has no list of City Council awards, so this answer has only payments and contracts.";
+const NO_COUNCIL_EIN = "This server has no list of City Council awards, and Checkbook NYC has no EINs. Ask again with the organization's name.";
+const CHOICES = 25;
+
+export async function followTheMoney(local: LocalSpending, council: CouncilFiles | undefined, input: FollowInput, signal: AbortSignal): Promise<CallToolResult> {
+  if (input.fiscal_year && !/^\d{4}$/.test(input.fiscal_year)) throw new GuidanceError('fiscal_year must be a 4-digit year, for example "2025".');
+  try {
+    return await answer(local.store, council, input, signal);
+  } catch (err) {
+    if (signal.aborted) throw new LocalStoreError("canceled", "the question was canceled");
+    if (!(err instanceof LocalStoreError)) throw err;
+    throw new GuidanceError(
+      err.problem === "unavailable"
+        ? "This tool needs BetaNYC's copies of the City's spending and contracts, and one of them is not available on this server right now. For payments alone use search_spending with payee_name."
+        : (COPY_PROBLEMS("the City's spending and contracts")[err.problem] ?? err.message)
+    );
+  }
+}
+
+async function answer(store: LocalStore, council: CouncilFiles | undefined, { organization: asked, ein: onlyEin, fiscal_year: year, limit }: FollowInput, signal: AbortSignal): Promise<CallToolResult> {
+  const [spending, contracts] = [await store.table("spending", signal), await store.table(CITY_CONTRACTS.spec.name, signal)];
+  const covered = knownIn(spending).years;
+  if (year && !covered.includes(Number(year))) throw new GuidanceError(`BetaNYC's copy of the spending has fiscal years ${covered[0]} to ${covered.at(-1)}. Ask about one of them.`);
+  const found = await find(store, council, asked, onlyEin, signal);
+  const copies = {
+    payments: `BetaNYC's copy of Checkbook NYC spending, downloaded ${downloadedOn(spending)}`,
+    contracts: `BetaNYC's copy of Checkbook NYC's registered City contracts, downloaded ${downloadedOn(contracts)}`,
+    ...(council ? { council_awards: `BetaNYC's file of City Council awards and its list of payee names, copied ${council.date}, from https://github.com/BetaNYC/New-York-City-Budget at commit ${council.commit.slice(0, 7)}` } : {}),
+  };
+  const done = (json: Record<string, unknown>) => result(json, spending, contracts, council);
+
+  if ("choices" in found) {
+    const { organizations, payees } = found.choices;
+    const more = organizations.length + payees.length;
+    if (!more) {
+      return done({ asked, answered_from: copies, found: "nothing", message: `No Council award recipient, City payee or City vendor has "${asked.slice(0, 80)}" in its name. That is not proof that the City never paid it: it can be under another name. Try fewer words, or the legal name.`, notes: council ? [] : [NO_COUNCIL] });
+    }
+    return done({
+      asked, answered_from: copies, found: "more than one",
+      message: "More than one organization fits, and this tool does not guess. Pick one and call again with its name exactly as written here, and its ein if it has one.",
+      council_award_recipients: organizations.slice(0, CHOICES).map((o) => ({ ein: o.ein, name: o.names[0], ...(o.names.length > 1 ? { other_names: o.names.slice(1, 6) } : {}), awards: o.awards.length, linked_payees: o.payees.length })),
+      payees_not_linked_to_an_award: payees.slice(0, CHOICES).map((p) => ({ name: p.name, paid_in_all_years: p.paid, checks: p.checks, contracts: p.contracts })),
+      ...(organizations.length > CHOICES || payees.length > CHOICES ? { showing: `The first ${CHOICES} of each. ${organizations.length.toLocaleString("en-US")} recipients and ${payees.length.toLocaleString("en-US")}${payees.length >= LOOKED_AT ? " or more" : ""} payees fit: write more of the name to see others.` } : {}),
+      notes: council ? [] : [NO_COUNCIL],
+    });
+  }
+
+  const { org, payees, similar } = found;
+  const names = [...new Set(payees.map((n) => n.toUpperCase()))];
+  const values = [names.join(SEP), ...(year ? [year] : [])];
+  const mine = (column: string) => `upper(${column}) in (select unnest(string_split($1, chr(31))))`;
+  const inYear = (sql: string) => (year ? ` and ${sql} = $2::integer` : "");
+  let [byYear, byPayee, vendorYears, list]: LocalRow[][] = [[], [], [], []];
+  if (names.length) {
+    const where = `${mine("payee_name")} and not is_sub_vendor${inYear("fiscal_year")}`;
+    const vendors = `${mine("vendor")} and ${KINDS}${inYear(YEAR)}`;
+    [byYear, byPayee] = (await store.ask("spending", () => [
+      { sql: `select fiscal_year as y, sum(check_amount)::decimal(38,2)::varchar as amount, count(*) as n from t where ${where} group by 1 order by 1`, values },
+      { sql: `select max(payee_name) as name, sum(check_amount)::decimal(38,2)::varchar as amount, count(*) as n from t where ${where} group by upper(payee_name) order by sum(check_amount) desc`, values },
+    ], signal)).results;
+    const part = (kind: string, name: string) => `count(*) filter (kind = '${kind}') as ${name}, coalesce(sum(current_amount) filter (kind = '${kind}'), 0)::decimal(38,2)::varchar as ${name}_amount`;
+    [vendorYears, list] = (await store.ask(CITY_CONTRACTS.spec.name, () => [
+      { sql: `select ${YEAR} as y, ${part("contract", "contracts")}, ${part("order", "orders")}, count(*) filter (kind = 'master') as master_agreements from t where ${vendors} group by 1 order by 1`, values },
+      {
+        sql:
+          "select contract_id, kind, coalesce(vendor, '') as vendor, coalesce(agency, '') as agency, coalesce(purpose, '') as purpose, current_amount::varchar as current_amount, spent_to_date::varchar as spent_to_date, " +
+          `coalesce(start_date::varchar, '') as start_date, coalesce(end_date::varchar, '') as end_date, coalesce(registration_date::varchar, '') as registration_date, coalesce(${YEAR}::varchar, '') as registered_in_fiscal_year ` +
+          `from t where ${vendors} order by registration_date desc nulls last, t.current_amount desc, contract_id limit ${limit}`,
+        values,
+      },
+    ], signal)).results;
+  }
+  const awards = (org?.awards ?? []).filter((a) => !year || a.fiscal_year === year);
+
+  // One row per year.
+  const years = [...new Set([...byYear, ...vendorYears].map((r) => (r.y === null ? "not registered yet" : String(r.y))).concat(awards.map((a) => a.fiscal_year)))].sort();
+  const rows = years.map((y) => {
+    const paid = byYear.find((r) => String(r.y) === y);
+    const c = vendorYears.find((r) => (r.y === null ? "not registered yet" : String(r.y)) === y);
+    return {
+      fiscal_year: y,
+      ...(council ? { council_awards: byStatus(awards.filter((a) => a.fiscal_year === y)) } : {}),
+      city_payments: { amount: paid ? String(paid.amount) : "0.00", checks: Number(paid?.n ?? 0) },
+      contracts_registered: {
+        contracts: Number(c?.contracts ?? 0), contracts_amount: String(c?.contracts_amount ?? "0.00"), orders: Number(c?.orders ?? 0), orders_amount: String(c?.orders_amount ?? "0.00"), master_agreements: Number(c?.master_agreements ?? 0),
+      },
+    };
+  });
+  const total = byYear.reduce((n, r) => n + cents(r.amount), 0n);
+  const contractCount = vendorYears.reduce((n, r) => n + Number(r.contracts) + Number(r.orders) + Number(r.master_agreements), 0);
+  const situation = !org
+    ? council
+      ? "No Council award recipient is linked to this payee. That is not proof that it never got an award: it can be under another name, or get money through another group."
+      : NO_COUNCIL
+    : !names.length
+      ? "This organization has Council awards, but the list links no City payee to it. So no payments and no contracts are shown. That is not proof that the City did not pay it."
+      : !byYear.length && !contractCount
+        ? `The linked payee has no payments and no contracts${year ? ` in fiscal year ${year}` : ""} in the copies.`
+        : !org.awards.length
+          ? "This organization is in the list, and has no award in the awards file."
+          : "";
+  return done({
+    asked,
+    answered_from: copies,
+    organization: { name: org?.names[0] ?? payees[0], ein: org?.ein ?? "", ...(org && org.names.length > 1 ? { other_names_in_council_documents: org.names.slice(1, 11) } : {}) },
+    ...(org?.sameEin.length ? { same_ein_not_counted: { note: `The Council's documents give this EIN to ${org.sameEin.length} other name${org.sameEin.length === 1 ? "" : "s"} too: it is the City of New York's own, on awards to its schools, agencies and others. Only the awards and payees under this name are counted.`, names: org.sameEin.slice(0, 10) } } : {}),
+    how_the_names_were_matched: org
+      ? org.payees.map((p) => ({ council_name: p.council_name, payee_name: p.payee_name, matched_how: p.matched_how, date: p.date, ...(p.note ? { note: p.note } : {}) }))
+      : [{ payee_name: payees[0], matched_how: "the name you wrote is this payee's; no Council award is linked to it" }],
+    ...(situation ? { what_is_missing: situation } : {}),
+    ...(similar.length ? { payees_with_the_same_name_not_counted: similar.slice(0, CHOICES).map((p) => ({ name: p.name, paid_in_all_years: p.paid, checks: p.checks, contracts: p.contracts })) } : {}),
+    notes: [
+      "City payments are everything the City paid this payee, for any reason. They are not proof that a Council award was paid. No award is tied to a contract or a check here: one contract often covers several awards.",
+      "Payments, contracts and awards are three views of partly the same money. Never add them together.",
+      "Payments leave out sub-vendor records, which repeat money paid to another group. Money that reached this organization through another group is not here.",
+      "BetaNYC joined these files by name. Checkbook NYC has no EIN, and the same name does not prove that two records are one organization.",
+      ...(council ? ["Awards are added up apart by status. Cleared means that the City cleared the group to get the money; it does not say that the money was paid. source is the Council's initiative or fund, and source_document is a file in New-York-City-Budget."] : []),
+      ...(new Set(org?.payees.map((p) => coreName(p.payee_name))).size > 1 ? ["The payees linked to this EIN have different names. Most often the organization changed its name; it can also be a wrong EIN in the Council's file. payments_by_payee_name has each one's sum."] : []),
+      ...(org?.payees.some((p) => p.note) ? ["A payee name here fits another EIN too: see its note. So the payments and contracts can be another organization's, in part or in all."] : []),
+      ...(contractCount ? ["A contract is in the year it was registered, which BetaNYC worked out from its date. A master agreement's amount is a ceiling, so it is counted and not added up. Delivery orders are left out: the file has no amounts for them."] : []),
+    ],
+    totals: { city_payments: dollars(total), checks: byYear.reduce((n, r) => n + Number(r.n), 0), contracts_and_orders_and_master_agreements: contractCount, ...(council ? { council_awards: byStatus(awards) } : {}) },
+    ...(byPayee.length > 1 ? { payments_by_payee_name: byPayee.map((r) => ({ payee_name: r.name, amount: r.amount, checks: Number(r.n) })) } : {}),
+    by_fiscal_year: rows,
+    ...(council ? { council_awards_listed: `${Math.min(limit, awards.length)} of ${awards.length}, newest year first, then largest`, council_awards: [...awards].sort((a, b) => b.fiscal_year.localeCompare(a.fiscal_year) || (amountOf(b) > amountOf(a) ? 1 : amountOf(b) < amountOf(a) ? -1 : 0)).slice(0, limit) } : {}),
+    contracts_listed: `${list.length} of ${contractCount}, newest first${contractCount > list.length ? ". For more, raise limit, or use search_contracts with vendor_name" : ""}`,
+    contracts: list,
+  });
+}
+
+/** A few awards have no amount in the document: they are counted, and add nothing. */
+const amountOf = (a: Award) => (a.amount.trim() ? microsOf(a.amount) : 0n);
+function byStatus(awards: Organization["awards"]) {
+  const sums = new Map<string, { awards: number; amount: bigint }>();
+  for (const a of awards) {
+    const status = a.status.trim() ? a.status.trim()[0].toUpperCase() + a.status.trim().slice(1).replace(/^[A-Z]+$/, (x) => x.toLowerCase()) : "not given";
+    const s = sums.get(status) ?? { awards: 0, amount: 0n };
+    sums.set(status, { awards: s.awards + 1, amount: s.amount + amountOf(a) });
+  }
+  return [...sums].sort(([a], [b]) => a.localeCompare(b)).map(([status, s]) => ({ status, awards: s.awards, amount: dollars(centsFrom(s.amount)) }));
+}
+
+export const COUNCIL_SOURCE = "council-awards";
+const TOOL = "follow_the_money";
+function result(json: Record<string, unknown>, spending: LocalTable, contracts: LocalTable, council: CouncilFiles | undefined): CallToolResult {
+  const at = (t: Pick<LocalTable, "dataDate" | "downloads">, source: string, changes: string) => answerProvenance(TOOL, new Date(), { ...t, def: { source, changes } }).provenance;
+  return textResult(
+    TOOL,
+    {
+      ...json,
+      other_sources: [
+        at(contracts, CITY_CONTRACTS.source, CITY_CONTRACTS.changes),
+        ...(council ? [at({ dataDate: council.date, downloads: 1 }, COUNCIL_SOURCE, "put the awards of the City Council's yearly files into one file, and linked recipients to payees by a list of names")] : []),
+      ],
+    },
+    { ...spending, def: { source: "spending-copy", changes: `joined payments, contracts${council ? " and Council awards" : ""} by the organization's name; added up the checks; left out sub-vendor records; no amounts changed` } }
+  );
+}

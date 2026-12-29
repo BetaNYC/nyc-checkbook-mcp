@@ -40,7 +40,8 @@
     "dist",
     "WHATS-CHANGED.md",
     "DATA-SOURCES.json",
-    "data.json"
+    "data.json",
+    "data/council"
   ],
   "scripts": {
     "build": "tsc",

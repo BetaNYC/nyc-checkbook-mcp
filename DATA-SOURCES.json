@@ -133,7 +133,8 @@
       "tools": [
         "search_spending",
         "get_agency_spending",
-        "sum_spending"
+        "sum_spending",
+        "follow_the_money"
       ],
       "caveats": [
         "Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission.",
@@ -375,7 +376,8 @@
       },
       "tools": [
         "search_contracts",
-        "get_contract"
+        "get_contract",
+        "follow_the_money"
       ],
       "caveats": [
         "Master agreements are ceilings. What was spent on one is mostly the same money as on the orders under it, though the two can differ, so they are never added together.",
@@ -522,7 +524,7 @@
           "reshaped",
           "counted"
         ],
-        "detail": "BetaNYC joined the yearly files and added agency codes from Checkbook NYC's own list where the name is clear. No amounts were changed. The server adds up records."
+        "detail": "BetaNYC joined the yearly files and added agency codes from Checkbook NYC's own list where the name is clear. No amounts were changed. The server adds up records. For a list by budget line it adds up each line's records and joins to them the checks of the same fiscal year, agency, department and budget code from the spending copy, without payroll, capital and sub-vendor records."
       },
       "verify_at": "https://www.checkbooknyc.com/",
       "freshness": {
@@ -553,6 +555,7 @@
         "search_budget"
       ],
       "caveats": [
+        "The match of budget lines to checks was tested on each fiscal year from 2011 to 2027 (December 28, 2026): 90.5% to 95.4% of the dollars outside payroll and capital match a line. Most of the rest are checks without a budget code.",
         "One agency can appear under more than one spelling. Each record keeps its own; a list by agency uses Checkbook NYC's current name for the code.",
         "Totals include money that moves between City agencies, so they are higher than the City's own budget total.",
         "For the City's published budget books, see BetaNYC's NYC Budget server, https://github.com/BetaNYC/New-York-City-Budget.",
@@ -1068,6 +1071,60 @@
         "Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission.",
         "Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com.",
         "A name match does not prove that two records are the same company or group."
+      ],
+      "corrections": []
+    },
+    {
+      "id": "council-awards",
+      "title": "City Council awards, linked to City payees",
+      "what": "City Council discretionary expense awards, fiscal years 2009 and 2011 to 2027: recipient, EIN, amount, initiative, sponsor, agency and status. With a list that says which City payee a recipient is. Only on servers that BetaNYC has set up with its copies.",
+      "source_name": "New York City Council expense funding disclosure",
+      "publisher": {
+        "name": "New York City Council",
+        "url": "https://council.nyc.gov/"
+      },
+      "source_url": "https://rnd.council.nyc.gov/expense_funding/",
+      "official": true,
+      "how_gathered": "BetaNYC's New York City Budget project (https://github.com/BetaNYC/New-York-City-Budget) keeps the Council's yearly disclosure files, and makes the list of names. Both files are copied from there and come with this program. Each answer gives the day and the commit.",
+      "changes": {
+        "changed": true,
+        "steps": [
+          "merged",
+          "reshaped",
+          "counted"
+        ],
+        "detail": "BetaNYC put the awards of all years into one file. It made the list that links a recipient to a payee in Checkbook NYC by name, because Checkbook NYC has no EINs. The list says how each name was matched. The server adds up awards, apart for each status."
+      },
+      "verify_at": "https://rnd.council.nyc.gov/expense_funding/",
+      "freshness": {
+        "kind": "hook",
+        "key": "council-awards"
+      },
+      "update_frequency": "unknown",
+      "coverage": {
+        "start": "2008-07-01",
+        "end": null,
+        "geography": "New York City",
+        "known_gaps": [
+          "Fiscal year 2010 is not there.",
+          "A recipient without a payee in the list has no payments here.",
+          "Money that reached a group through another group is not shown."
+        ]
+      },
+      "terms": {
+        "license_name": "None stated by the publisher",
+        "credit_line": "Source: New York City Council budget documents, read by BetaNYC."
+      },
+      "report_errors": {
+        "upstream_url": "https://github.com/BetaNYC/New-York-City-Budget/issues"
+      },
+      "tools": [
+        "follow_the_money"
+      ],
+      "caveats": [
+        "City payments are everything the City paid a payee. They are not proof that an award was paid.",
+        "The same name does not prove that two records are the same organization. Where a payee name fits more than one EIN, the answer says so.",
+        "The City's own EIN is on awards to hundreds of schools and agencies. There only the name asked for is counted."
       ],
       "corrections": []
     },

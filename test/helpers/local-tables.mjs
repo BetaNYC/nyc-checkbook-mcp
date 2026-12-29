@@ -111,13 +111,13 @@ export function buildContracts(dir) {
 
 const REPLY = `<response><status><result>success</result></status><result_records><record_count>1</record_count><t><transaction><agency>LIVE</agency></transaction></t></result_records></response>`;
 /** A client on the real tools with every local copy in `d`; `calls` are the bodies sent to the (stubbed) live API. */
-export async function withCopies(d, fn, limits) {
+export async function withCopies(d, fn, limits, council = null) {
   const calls = [];
   const original = globalThis.fetch;
   globalThis.fetch = async (_url, init) => (calls.push(String(init?.body)), new Response(REPLY, { status: 200 }));
   const local = new LocalSpending(new LocalStore(d, [SPENDING_TABLE, ...OTHER_COPIES.map((t) => t.spec)], { log: () => {}, limits }));
   const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });
-  registerTools(server, local);
+  registerTools(server, local, council);
   const client = new Client({ name: "local-tables-test", version: "0" });
   const [ct, st] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(st), client.connect(ct)]);

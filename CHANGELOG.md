@@ -5,12 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.11.0] — Unreleased
 
 Stays on BetaNYC's shared module 1.6.0.
 
 ### Added
 
+- `search_budget` takes `group_by="budget_line"` on a server with the copies: each City budget line with the checks of the same fiscal year,
+  agency, department and budget code beside it (BetaNYC/New-York-City-Budget#366). Payroll, capital and sub-vendor records are left out,
+  and a line without a match says why. The README has the match rate for each year.
+- `follow_the_money`, on a server with the spending and contracts copies: one organization's City Council awards, City contracts and City
+  payments by fiscal year (BetaNYC/New-York-City-Budget#365). Awards and payees are linked by a list of names. The list and the awards come with the
+  package in `data/council/`, copied from BetaNYC/New-York-City-Budget. It lists the choices when several organizations fit. The City's own
+  EIN is never one organization.
 - `scripts/local-data/feeds.mjs` asks Checkbook NYC's data feeds for the weekly files, picks them up and files them
   (#93). It is for the people who make BetaNYC's copies; the server and its tools do not change.
 
