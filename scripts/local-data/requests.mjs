@@ -1,6 +1,6 @@
 // What to ask Checkbook NYC's data feeds for, and how often, to keep BetaNYC's copies fresh (#93).
-// A list, not a client: nothing here sends anything. A person asks for each file on
-// https://www.checkbooknyc.com/data-feeds and files it with refresh.mjs add.
+// A list, not a client: nothing here sends anything. feeds.mjs asks for the files, or a person does on
+// https://www.checkbooknyc.com/data-feeds, and refresh.mjs add files them.
 //
 // Each request has an id: a table's name, and the year when the download is for one year
 // (spending-2027, contracts). Every week: this year and last year, and the contracts whole. Every three

@@ -1,5 +1,5 @@
-// The weekly refresh of BetaNYC's copies, from downloads a person has made (#93). No network: it never
-// asks Checkbook NYC for anything, and never changes a download.
+// The weekly refresh of BetaNYC's copies, from downloads (#93) that feeds.mjs or a person made. No network: it
+// never asks Checkbook NYC for anything, and never changes a download.
 //
 //   node scripts/local-data/refresh.mjs ask SAVED [--all]
 //     Lists what to ask for now on https://www.checkbooknyc.com/data-feeds: what is due this week, and
@@ -41,7 +41,7 @@ const note = (line) => process.stderr.write(`${line}\n`);
 const script = (name) => fileURLToPath(new URL(name, import.meta.url));
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const isDay = (s) => DAY.test(s) && new Date(`${s}T00:00:00Z`).toJSON()?.slice(0, 10) === s;
-const newYork = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+export const newYork = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
 const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
 const sha256 = async (path) => {
   const hash = createHash("sha256");
@@ -77,7 +77,7 @@ const reader = (files) => (isParquet(files[0]) ? `read_parquet([${files.map(q).j
 // ─── The downloads ───────────────────────────────────────────────────────────
 
 /** The newest download of each request, by id: {id, day, rows, downloads, files}, and `years` for the one of all years. */
-async function newest(saved, today) {
+export async function newest(saved, today) {
   const all = new Map();
   // Finder and others leave files of their own in a folder.
   const folders = (await readdir(saved, { withFileTypes: true }).catch((e) => { if (e.code === "ENOENT") return []; throw e; })).filter((x) => x.isDirectory() && !x.name.startsWith("."));
@@ -91,7 +91,7 @@ async function newest(saved, today) {
   return all;
 }
 /** The download that counts for a request: its own, or for a year of the City's spending the one of all years, if it has that year. */
-function countsFor(r, have) {
+export function countsFor(r, have) {
   const all = r.table === "spending" ? have.get(ALL_YEARS) : undefined;
   const [own, whole] = [have.get(r.id), all?.years.includes(r.year) ? all : undefined];
   return own && whole ? (own.day >= whole.day ? own : whole) : (own ?? whole);
@@ -101,7 +101,7 @@ const justBegan = (r, today) => r.year !== undefined && !requestOf(r.id, new Dat
 /** The weekly requests that were missed, a day of grace included. */
 const missed = (have, today) => due(have, today, 1).filter((r) => r.weekly && (countsFor(r, have) || !justBegan(r, today)));
 /** What to ask for on a day. */
-function due(have, today, slack = 0) {
+export function due(have, today, slack = 0) {
   return requestsOn(today).filter((r) => {
     const d = countsFor(r, have);
     return !d || daysBetween(d.day, today) >= (r.weekly ? WEEK : QUARTER) + slack;
