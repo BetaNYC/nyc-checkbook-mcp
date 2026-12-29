@@ -87,6 +87,20 @@ test("the City's short words in agency names: STATEN IS is Staten Island, in any
   ]) assert.deepEqual(numbers(asked), want, asked);
 });
 
+test("the full name of every agency in the City's file finds that agency, with and without New York City, and no other", () => {
+  const { agencies, full_names } = JSON.parse(readFileSync(new URL("./fixtures/payroll-agencies.json", import.meta.url), "utf8"));
+  const table = { facts: [agencies.map(([k, n, c]) => ({ k, n, c }))] };
+  const numbers = (asked) => agenciesFor(table, asked).map((a) => a.number).sort();
+  for (const [borough, base, n] of [["Manhattan", 340, 12], ["Bronx", 380, 12], ["Queens", 430, 14], ["Brooklyn", 470, 18], ["Staten Island", 490, 3]]) for (let i = 1; i <= n; i++) full_names[base + i] = `${borough} Community Board ${i}`;
+  // Its poll workers have a payroll of their own, and are the Board's.
+  const parts = { 3: ["3", "300"] };
+  for (const [number, name] of Object.entries(full_names)) for (const before of ["", "New York City ", "NYC ", "City of New York ", "The City of New York, "]) assert.deepEqual(numbers(before + name), parts[number] ?? [number], before + name);
+  for (const { n, c } of table.facts[0]) if (n !== null) assert.deepEqual(numbers(n), [c], n); // every name the file has
+  const education = ["202", "740", "742", "744", "745", "746", "747"];
+  for (const name of ["Department of Education", "New York City Department of Education", "NYC DOE", "040"]) assert.deepEqual(numbers(name), education, name);
+  for (const [name, want] of [["Brooklyn DA", ["903"]], ["New York County District Attorney", ["901"]], ["NYC Department of Magic", []], ["New York City", []], ["District Attorney", ["901", "902", "903", "904", "905", "906"]]]) assert.deepEqual(numbers(name), want, name);
+});
+
 test("a very long question is refused at once, in plain words", () =>
   asking(async ({ ask }) => {
     const words = (n) => Array.from({ length: n }, (_, i) => String.fromCharCode(65 + (i % 26))).join(" ");

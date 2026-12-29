@@ -45,12 +45,15 @@ const nameHas = (end: "" | " "): Filter => (c, { p }) => {
 /** How the City's file shortens words, and what people call some agencies. */
 const LONG: Readonly<Record<string, string>> = {
   DEPT: "DEPARTMENT", ED: "EDUCATION", DOE: "DEPARTMENT EDUCATION", SVCS: "SERVICES", SVC: "SERVICES", SRVS: "SERVICES", SERVICE: "SERVICES", SERV: "SERVICES", BD: "BOARD", IS: "ISLAND", OFF: "OFFICE", SYS: "SYSTEM", DVLPMNT: "DEVELOPMENT", DEV: "DEVELOPMENT",
-  HRLY: "HOURLY", QNS: "QUEENS", COU: "COUNTY", FIN: "FINANCE", NARC: "NARCOTICS",
+  HRLY: "HOURLY", QNS: "QUEENS", COU: "COUNTY", FIN: "FINANCE", NARC: "NARCOTICS", DA: "DISTRICT ATTORNEY",
   NYPD: "POLICE DEPARTMENT", FDNY: "FIRE DEPARTMENT", DSNY: "DEPARTMENT SANITATION", NYCHA: "HOUSING AUTHORITY", ACS: "ADMIN CHILDRENS", HPD: "HOUSING PRESERVATION", DOT: "DEPARTMENT TRANSPORTATION", DOC: "DEPARTMENT CORRECTION",
   DEP: "DEPARTMENT ENVIRONMENT", OTI: "TECHNOLOGY INNOVATION", DOITT: "TECHNOLOGY INNOVATION",
 };
-/** Words of a full name that the file can leave out. */
-const GENERAL = new Set(["DEPARTMENT", "OFFICE", "AGENCY", "MAYORS", "NEW", "YORK", "CITY", "SMALL"]);
+/** Names people use that share too few words with the file's. By agencyWords, to a payroll number. */
+const CALLED: Readonly<Record<string, string>> = {
+  "BOROUGH MANHATTAN COMMUNITY COLLEGE": "466", "MANHATTAN DISTRICT ATTORNEY": "901", "NEW YORK COUNTY DISTRICT ATTORNEY": "901", "BROOKLYN DISTRICT ATTORNEY": "903", "STATEN ISLAND DISTRICT ATTORNEY": "905",
+  "OFFICE SPECIAL NARCOTICS PROSECUTOR": "906", "SPECIAL NARCOTICS PROSECUTOR": "906",
+};
 const SMALL = new Set(["OF", "THE", "AND", "FOR", "NYC", "ON"]);
 const agencyWords = (s: string) => nameWords(s).flatMap((w) => (Object.hasOwn(LONG, w) ? LONG[w].split(" ") : [w])).filter((w) => !SMALL.has(w));
 /** COMM is Commission and ENVIRONMENT is Environmental: one word is the start of the other. Numbers are whole. */
@@ -72,13 +75,24 @@ export function agenciesFor(table: Pick<LocalTable, "facts">, asked: string): Ag
     if (number !== "40" || all.some((a) => a.number === "40")) return all.filter((a) => a.number === number);
     return agenciesFor(table, "Department of Education");
   }
-  const exact = own(spelled.filter((a) => a.name.toUpperCase() === v.toUpperCase()));
-  if (exact.length) return exact;
   const withAll = (words: string[]) => (words.length ? own(spelled.filter((a) => { const has = agencyWords(a.name); return words.every((w) => has.some((h) => sameWord(w, h))); })) : []);
-  const words = agencyWords(v);
-  const found = withAll(words);
+  // One step at a time, and the first that finds an agency is the answer: with fewer words, others fit too ("Finance" is also Campaign Finance).
+  const plain = v.replace(/\b(the )?city of new york\b|\bnew york city('s)?\b|\bnyc\b/gi, " ").replace(/\s+/g, " ").replace(/^[\s,-]+|[\s,-]+$/g, "");
+  const names = [...new Set([v, plain])];
+  for (const name of names) {
+    const exact = own(spelled.filter((a) => a.name.toUpperCase() === name.toUpperCase()));
+    if (exact.length) return exact;
+    const number = CALLED[agencyWords(name).join(" ")];
+    if (number) return all.filter((a) => a.number === number);
+  }
+  const steps = [...names.map(agencyWords)];
   // The file has "HOUSING PRESERVATION & DVLPMNT", without the Department that is in its full name.
-  return found.length ? found : withAll(words.filter((w) => !GENERAL.has(w)));
+  for (const general of [["MAYORS"], ["SMALL"], ["DEPARTMENT", "OFFICE", "AGENCY", "COUNTY"]]) steps.push(steps.at(-1)!.filter((w) => !general.includes(w)));
+  for (const words of steps) {
+    const found = withAll(words);
+    if (found.length) return found;
+  }
+  return [];
 }
 const agencyIs: Filter = (c, { p, table }) => {
   const found = agenciesFor(table, c.value ?? "");
