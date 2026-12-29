@@ -601,7 +601,8 @@ Most dollars that do not match are on checks without a budget code. The others a
 * **Payments are everything the City paid that payee.** They are not proof that an award was paid. No award is tied to a contract or a check.
 * **Names link the files.** Checkbook NYC has no EINs. BetaNYC keeps a list of which payee each award recipient is, in [New-York-City-Budget](https://github.com/BetaNYC/New-York-City-Budget). The answer says how each name was matched. A payee that only has the same name is listed and not counted.
 * **It does not guess.** When more than one organization fits, it lists them.
-* **An EIN is one organization, also when it changed its name.** When its payees have different names, the answer says so and gives each one's sum. The City's own EIN, 13-6400434, is not one organization: it is on awards to hundreds of schools and agencies, and only the name you gave is counted.
+* **A name gets only its own money.** One EIN can have several names in the Council's file: a group that changed its name, a fiscal sponsor and the groups it is paid for, the City's own schools and agencies, or a wrong EIN. Asked by name, the answer has the awards and payees of that name and its plain spelling variants. It says how many other names have the EIN and what they were awarded, and does not count them.
+* **Asked by EIN, it has every name together**, and each one apart. The City's own EIN, 13-6400434, is on hundreds of schools and agencies, so there you pick a name.
 * **One payee name can fit two EINs.** Then the answer says so: the payments can be the other organization's.
 * **Awards, contracts and payments are never added together**, and awards are added up apart by status, such as cleared and pending.
 * **Sub-vendor records are left out of payments.**

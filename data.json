@@ -2164,7 +2164,7 @@
         "License: None stated by the publisher",
         "Credit: Source: New York City Council budget documents, read by BetaNYC."
       ],
-      "scopeNote": "Known gap: Fiscal year 2010 is not there. Known gap: A recipient without a payee in the list has no payments here. Known gap: Money that reached a group through another group is not shown. Caveat: City payments are everything the City paid a payee. They are not proof that an award was paid. Caveat: The same name does not prove that two records are the same organization. Where a payee name fits more than one EIN, the answer says so. Caveat: The City's own EIN is on awards to hundreds of schools and agencies. There only the name asked for is counted."
+      "scopeNote": "Known gap: Fiscal year 2010 is not there. Known gap: A recipient without a payee in the list has no payments here. It can have been paid under another name, or through a sponsor. Known gap: Money that reached a group through another group is not shown. Caveat: City payments are everything the City paid a payee. They are not proof that an award was paid. Caveat: The same name does not prove that two records are the same organization. Where a payee name fits more than one EIN, the answer says so. Caveat: One EIN can have several names: a group that changed its name, a fiscal sponsor and its groups, the City's own schools and agencies, or a wrong EIN. Asked by name, only that name's awards and payees are counted, and the answer says what else has the EIN."
     },
     {
       "@id": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#smart-search",

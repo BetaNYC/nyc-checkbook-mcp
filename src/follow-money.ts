@@ -8,7 +8,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { answerProvenance, GuidanceError, textResult } from "./answers.js";
 import { COPY_PROBLEMS } from "./copy-answers.js";
-import { centsFrom, cleanName, coreName, einOf, microsOf, type Award, type CouncilFiles, type Organization } from "./council-files.js";
+import { centsFrom, CITY_EIN, cleanName, einOf, microsOf, nameKey, type Award, type CouncilFiles, type Group } from "./council-files.js";
 import { CITY_CONTRACTS } from "./local-contracts.js";
 import { knownIn, LocalStoreError, type LocalSpending } from "./local-spending.js";
 import { downloadedOn, type LocalRow, type LocalStore, type LocalTable } from "./local-store.js";
@@ -27,9 +27,10 @@ interface Payee { name: string; paid: string; checks: number; contracts: number 
 const LOOKED_AT = 300;
 const MOST_WORDS = 20;
 
+const wordsOf = (s: string) => s.toUpperCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
 /** The payees and vendors whose name has every word, the whole name first. */
 async function payeesLike(store: LocalStore, asked: string, signal: AbortSignal): Promise<Payee[]> {
-  const words = asked.toUpperCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
+  const words = wordsOf(asked);
   if (!words.length) return [];
   const has = (column: string) => words.map((_, i) => `contains(upper(${column}), $${i + 2})`).join(" and ");
   const values = [asked.trim(), ...words];
@@ -63,45 +64,44 @@ async function counted(store: LocalStore, payees: readonly Payee[], signal: Abor
   });
 }
 
-type Found = { org?: Organization; payees: string[]; similar: Payee[] } | { choices: { organizations: Organization[]; payees: Payee[] } };
+type Found = { groups: Group[]; payees: string[]; similar: Payee[] } | { choices: { groups: Group[]; payees: Payee[] } };
 /** Which organization a name or an EIN is. More than one that fits is a choice for the caller. */
 async function find(store: LocalStore, council: CouncilFiles | undefined, asked: string, onlyEin: string | undefined, signal: AbortSignal): Promise<Found> {
-  const orgs = (council?.organizations() ?? []).filter((o) => !onlyEin || o.ein === einOf(onlyEin));
-  if (onlyEin && !orgs.length) throw new GuidanceError(council ? noEin(onlyEin) : NO_COUNCIL_EIN);
-  const of = (org: Organization, similar: Payee[] = []): Found => {
-    const own = org.payees.map((p) => p.payee_name);
-    const listed = new Set(own.map((n) => n.toUpperCase()));
-    return { org, payees: own, similar: similar.filter((p) => !listed.has(p.name.toUpperCase())) };
-  };
+  if (onlyEin && !einOf(onlyEin)) throw new GuidanceError("ein must be 9 digits, for example 12-3456789. Leave it out if you do not have it.");
+  const all = (council?.groups() ?? []).filter((g) => !onlyEin || g.ein === einOf(onlyEin));
+  if (onlyEin && !all.length) throw new GuidanceError(council ? noEin(onlyEin) : NO_COUNCIL_EIN);
+  const of = (groups: Group[], similar: Payee[] = []): Found => ({ groups, payees: groups.flatMap((g) => g.payees.map((p) => p.payee_name)), similar });
   const ein = einOf(asked);
   if (ein) {
-    const [org, ...more] = orgs.filter((o) => o.ein === ein);
-    if (!org) throw new GuidanceError(council ? noEin(asked) : NO_COUNCIL_EIN);
-    if (more.length) return { choices: { organizations: [org, ...more], payees: [] } };
-    return of(org, org.payees.length ? [] : sameName(await payeesLike(store, org.names[0], signal), org.names));
+    const groups = all.filter((g) => g.ein === ein);
+    if (!groups.length) throw new GuidanceError(council ? noEin(asked) : NO_COUNCIL_EIN);
+    // The City's own is on awards to hundreds of schools and agencies.
+    return ein === CITY_EIN && groups.length > 1 ? { choices: { groups, payees: [] } } : of(groups);
   }
   const clean = cleanName(asked);
   // Each word is one more test of 48 million payments.
-  if (clean.split(" ").length > MOST_WORDS) throw new GuidanceError(`organization can have at most ${MOST_WORDS} words. Write the name, or its first words.`);
+  if (wordsOf(asked).length > MOST_WORDS) throw new GuidanceError(`organization can have at most ${MOST_WORDS} words. Write the name, or its first words.`);
   if (clean.length < 3) throw new GuidanceError("organization needs a name of at least 3 letters, or an EIN.");
-  const namesOf = (o: Organization) => [...o.names, ...o.payees.map((p) => p.payee_name)].map(cleanName);
-  const like = await payeesLike(store, asked, signal);
-  // Its own names first: a payee's name can be linked to a group that is paid through it.
-  const own = orgs.filter((o) => o.names.some((n) => coreName(n) === coreName(asked)));
-  const whole = own.length ? own : orgs.filter((o) => namesOf(o).includes(clean));
-  const wholePayees = onlyEin ? [] : like.filter((p) => cleanName(p.name) === clean);
-  if (whole.length === 1) return of(whole[0], wholePayees);
-  if (whole.length > 1) return { choices: { organizations: whole, payees: [] } };
+  const key = nameKey(asked);
+  // Its own names first: a payee's name can be linked to a group that is written another way.
+  const own = key ? all.filter((g) => g.key === key) : [];
+  const whole = own.length ? own : all.filter((g) => g.payees.some((p) => nameKey(p.payee_name) === key));
+  if (whole.length > 1) return { choices: { groups: whole, payees: [] } };
+  if (whole.length === 1 && (whole[0].payees.length || onlyEin)) return of(whole);
+  // Only now the payments: this reads the name of every one.
+  const like = onlyEin ? [] : await payeesLike(store, asked, signal);
+  if (whole.length === 1) return of(whole, like.filter((p) => nameKey(p.name) === key));
+  const wholePayees = like.filter((p) => cleanName(p.name) === clean);
   // Two spellings that differ only in signs are not proof of one payee, but the caller wrote exactly this name.
   const written = wholePayees.filter((p) => p.name.toUpperCase() === asked.trim().toUpperCase());
-  if (written.length === 1) return { payees: [written[0].name], similar: wholePayees.filter((p) => p !== written[0]) };
-  const some = orgs.filter((o) => namesOf(o).some((n) => ` ${n} `.includes(` ${clean} `)));
-  const listed = new Set(orgs.flatMap((o) => o.payees.map((p) => p.payee_name.toUpperCase())));
-  const others = onlyEin ? [] : like.filter((p) => !listed.has(p.name.toUpperCase()) && ` ${cleanName(p.name)} `.includes(` ${clean} `));
-  if (some.length + others.length === 1) return some.length ? of(some[0]) : { payees: [others[0].name], similar: [] };
-  return { choices: { organizations: some, payees: others } };
+  if (written.length === 1) return { groups: [], payees: [written[0].name], similar: wholePayees.filter((p) => p !== written[0]) };
+  const has = (n: string) => ` ${cleanName(n)} `.includes(` ${clean} `);
+  const some = all.filter((g) => g.names.some(has) || g.payees.some((p) => has(p.payee_name)));
+  const listed = new Set(all.flatMap((g) => g.payees.map((p) => p.payee_name.toUpperCase())));
+  const others = like.filter((p) => !listed.has(p.name.toUpperCase()) && has(p.name));
+  if (some.length + others.length === 1) return some.length ? of(some) : { groups: [], payees: [others[0].name], similar: [] };
+  return { choices: { groups: some, payees: others } };
 }
-const sameName = (list: Payee[], names: readonly string[]) => list.filter((p) => names.some((n) => cleanName(n) === cleanName(p.name)));
 
 const noEin = (ein: string) => `No Council award recipient has the EIN ${ein.trim().slice(0, 20)}. Checkbook NYC has no EINs, so ask again with the organization's name alone.`;
 const NO_COUNCIL = "This server has no list of City Council awards, so this answer has only payments and contracts.";
@@ -136,22 +136,25 @@ async function answer(store: LocalStore, council: CouncilFiles | undefined, { or
   const done = (json: Record<string, unknown>) => result(json, spending, contracts, council);
 
   if ("choices" in found) {
-    const { organizations, payees } = found.choices;
+    const { groups: organizations, payees } = found.choices;
     const more = organizations.length + payees.length;
     if (!more) {
       return done({ asked, answered_from: copies, found: "nothing", message: `No Council award recipient, City payee or City vendor has "${asked.slice(0, 80)}" in its name. That is not proof that the City never paid it: it can be under another name. Try fewer words, or the legal name.`, notes: council ? [] : [NO_COUNCIL] });
     }
     return done({
       asked, answered_from: copies, found: "more than one",
-      message: "More than one organization fits, and this tool does not guess. Pick one and call again with its name exactly as written here, and its ein if it has one.",
-      council_award_recipients: organizations.slice(0, CHOICES).map((o) => ({ ein: o.ein, name: o.names[0], ...(o.names.length > 1 ? { other_names: o.names.slice(1, 6) } : {}), awards: o.awards.length, linked_payees: o.payees.length })),
+      message:
+        (einOf(asked) === CITY_EIN ? "This is the City of New York's own EIN. The Council's file has it on awards to its schools, agencies and others, so it is not one organization. " : "More than one organization fits, and this tool does not guess. ") +
+        "Pick one and call again with its name exactly as written here, and its ein if it has one.",
+      council_award_recipients: organizations.slice(0, CHOICES).map((o) => ({ ein: o.ein, name: o.names[0], ...(o.names.length > 1 ? { other_names: o.names.slice(1, 6) } : {}), awards: o.rows.length, linked_payees: o.payees.length })),
       payees_not_linked_to_an_award: await counted(store, payees.slice(0, CHOICES), signal),
       ...(organizations.length > CHOICES || payees.length > CHOICES ? { showing: `The first ${CHOICES} of each. ${organizations.length.toLocaleString("en-US")} recipients and ${payees.length.toLocaleString("en-US")}${payees.length >= LOOKED_AT ? " or more" : ""} payees fit: write more of the name to see others.` } : {}),
       notes: council ? [] : [NO_COUNCIL],
     });
   }
 
-  const { org, payees, similar } = found;
+  const { groups, payees, similar } = found;
+  const org = groups.length ? groups[0].ein && einOf(asked) ? [...groups].sort((a, b) => b.rows.length - a.rows.length)[0] : groups[0] : undefined;
   const names = [...new Set(payees.map((n) => n.toUpperCase()))];
   const values = [names.join(SEP), ...(year ? [year] : [])];
   const mine = (column: string) => `upper(${column}) in (select unnest(string_split($1, chr(31))))`;
@@ -176,12 +179,16 @@ async function answer(store: LocalStore, council: CouncilFiles | undefined, { or
       },
     ], signal)).results;
   }
-  const awards = (org?.awards ?? []).filter((a) => !year || a.fiscal_year === year);
+  const awardsOf = (g: Group) => (council?.awardsOf(g) ?? []).filter((a) => !year || a.fiscal_year === year);
+  const awards = groups.flatMap(awardsOf);
+  // Asked by a name: what else has its EIN. Asked by the EIN: each name apart.
+  const others = org?.ein && groups.length === 1 ? (council?.groups() ?? []).filter((g) => g.ein === org.ein && g !== org) : [];
+  const linked = groups.flatMap((g) => g.payees);
 
   // One row per year.
   const years = [...new Set([...byYear, ...vendorYears].map((r) => (r.y === null ? "not registered yet" : String(r.y))).concat(awards.map((a) => a.fiscal_year)))].sort();
   // A year a file does not have is not a year with nothing.
-  const awardYears = new Set((council?.organizations() ?? []).flatMap((o) => o.awards.map((a) => a.fiscal_year)));
+  const awardYears = council?.years() ?? new Set<string>();
   const firstContract = Number(contracts.facts[0].find((r) => r.k === "first year")?.n);
   let unknown = false;
   const known = <T,>(has: boolean, value: T, what: string): T | string => {
@@ -209,19 +216,20 @@ async function answer(store: LocalStore, council: CouncilFiles | undefined, { or
       ? "No Council award recipient is linked to this payee. That is not proof that it never got an award: it can be under another name, or get money through another group."
       : NO_COUNCIL
     : !names.length
-      ? "This organization has Council awards, but the list links no City payee to it. So no payments and no contracts are shown. That is not proof that the City did not pay it."
+      ? `No payment was found under ${groups.length > 1 ? "any name of this EIN" : "this name"}: the list links no City payee to it. That is not proof that the City did not pay it: it can be paid under another name${others.length ? ", or through a sponsor" : ""}.`
       : !byYear.length && !contractCount
         ? `The linked payee has no payments and no contracts${year ? ` in fiscal year ${year}` : ""} in the copies.`
-        : !org.awards.length
+        : !groups.some((g) => g.rows.length)
           ? "This organization is in the list, and has no award in the awards file."
           : "";
   return done({
     asked,
     answered_from: copies,
-    organization: { name: org?.names[0] ?? payees[0], ein: org?.ein ?? "", ...(org && org.names.length > 1 ? { other_names_in_council_documents: org.names.slice(1, 11) } : {}) },
-    ...(org?.sameEin.length ? { same_ein_not_counted: { note: `The Council's documents give this EIN to ${org.sameEin.length} other name${org.sameEin.length === 1 ? "" : "s"} too: it is the City of New York's own, on awards to its schools, agencies and others. Only the awards and payees under this name are counted.`, names: org.sameEin.slice(0, 10) } } : {}),
+    organization: { name: org?.names[0] ?? payees[0], ein: org?.ein ?? "", ...(org && org.names.length > 1 ? { other_spellings_in_the_council_file: org.names.slice(1, 11) } : {}) },
+    ...(groups.length > 1 ? { names_with_this_ein: namesWithEin(groups, awardsOf, byPayee) } : {}),
+    ...(others.length ? { other_names_with_this_ein_not_counted: otherNames(org!.ein, others, awardsOf) } : {}),
     how_the_names_were_matched: org
-      ? org.payees.map((p) => ({ council_name: p.council_name, payee_name: p.payee_name, matched_how: p.matched_how, date: p.date, ...(p.note ? { note: p.note } : {}) }))
+      ? linked.map((p) => ({ council_name: p.council_name, payee_name: p.payee_name, matched_how: p.matched_how, date: p.date, ...(p.note ? { note: p.note } : {}) }))
       : [{ payee_name: payees[0], matched_how: "the name you wrote is this payee's; no Council award is linked to it" }],
     ...(situation ? { what_is_missing: situation } : {}),
     ...(similar.length ? { payees_with_the_same_name_not_counted: await counted(store, similar.slice(0, CHOICES), signal) } : {}),
@@ -232,8 +240,9 @@ async function answer(store: LocalStore, council: CouncilFiles | undefined, { or
       "BetaNYC joined these files by name. Checkbook NYC has no EIN, and the same name does not prove that two records are one organization.",
       ...(unknown ? [`Some years are not in every file: payments are known for fiscal years ${covered[0]} to ${covered.at(-1)}${council ? `, awards for ${[...awardYears].sort().join(", ")}` : ""}. The totals leave out what is not known.`] : []),
       ...(council ? ["Awards are added up apart by status. Cleared means that the City cleared the group to get the money; it does not say that the money was paid. source is the Council's initiative or fund, and source_document is a file in New-York-City-Budget."] : []),
-      ...(new Set(org?.payees.map((p) => coreName(p.payee_name))).size > 1 ? ["The payees linked to this EIN have different names. Most often the organization changed its name; it can also be a wrong EIN in the Council's file. payments_by_payee_name has each one's sum."] : []),
-      ...(org?.payees.some((p) => p.note) ? ["A payee name here fits another EIN too: see its note. So the payments and contracts can be another organization's, in part or in all."] : []),
+      ...(groups.length > 1 ? [`The Council's file has ${groups.length} names with this EIN, and everything here is for all of them together. names_with_this_ein has each one apart. They can be one organization that changed its name, a fiscal sponsor and the groups it is paid for, or a wrong EIN. For one of them alone, ask with its name.`] : []),
+      ...(others.length ? ["This answer is about the name you asked for only. Its EIN has other names too, listed here and not counted. The organization can have changed its name, or a fiscal sponsor can have been paid for it. To see all of them, ask with the EIN."] : []),
+      ...(linked.some((p) => p.note) ? ["A payee name here fits another EIN too: see its note. So the payments and contracts can be another organization's, in part or in all."] : []),
       ...(contractCount ? ["A contract is in the year it was registered, which BetaNYC worked out from its date. A master agreement's amount is a ceiling, so it is counted and not added up. Delivery orders are left out: the file has no amounts for them."] : []),
     ],
     totals: { city_payments: dollars(total), checks: byYear.reduce((n, r) => n + Number(r.n), 0), contracts_and_orders_and_master_agreements: contractCount, ...(council ? { council_awards: byStatus(awards) } : {}) },
@@ -245,9 +254,35 @@ async function answer(store: LocalStore, council: CouncilFiles | undefined, { or
   });
 }
 
+const NAMES_SHOWN = 25;
+/** Each name of an EIN apart, the one with the most awards first. */
+function namesWithEin(groups: readonly Group[], awardsOf: (g: Group) => Award[], byPayee: readonly LocalRow[]) {
+  const sorted = [...groups].sort((a, b) => b.rows.length - a.rows.length);
+  return {
+    showing: `${Math.min(NAMES_SHOWN, groups.length)} of ${groups.length}, most awards first`,
+    names: sorted.slice(0, NAMES_SHOWN).map((g) => {
+      const mine = new Set(g.payees.map((p) => p.payee_name.toUpperCase()));
+      const paid = byPayee.filter((r) => mine.has(String(r.name).toUpperCase()));
+      return {
+        name: g.names[0], council_awards: byStatus(awardsOf(g)),
+        city_payments: mine.size ? { amount: dollars(paid.reduce((n, r) => n + cents(r.amount), 0n)), checks: paid.reduce((n, r) => n + Number(r.n), 0) } : "no payee is linked to this name",
+      };
+    }),
+  };
+}
+/** What else has the EIN of the name asked for: how many names, and their awards. Not their payments, which are not this group's. */
+function otherNames(ein: string, others: readonly Group[], awardsOf: (g: Group) => Award[]) {
+  const each = others.map((g) => ({ g, awards: awardsOf(g) })).filter((x) => x.awards.length || x.g.payees.length).sort((a, b) => b.awards.length - a.awards.length);
+  return {
+    ein, ...(ein === CITY_EIN ? { note: "This is the City of New York's own EIN. The Council's file has it on awards to its schools, agencies and others." } : {}),
+    names: each.length, council_awards: byStatus(each.flatMap((x) => x.awards)),
+    with_the_most_awards: each.slice(0, 10).map(({ g, awards }) => ({ name: g.names[0], council_awards: byStatus(awards) })),
+  };
+}
+
 /** A few awards have no amount in the document: they are counted, and add nothing. */
 const amountOf = (a: Award) => (a.amount.trim() ? microsOf(a.amount) : 0n);
-function byStatus(awards: Organization["awards"]) {
+function byStatus(awards: readonly Award[]) {
   const sums = new Map<string, { awards: number; amount: bigint }>();
   for (const a of awards) {
     const status = a.status.trim() ? a.status.trim()[0].toUpperCase() + a.status.trim().slice(1).replace(/^[A-Z]+$/, (x) => x.toLowerCase()) : "not given";

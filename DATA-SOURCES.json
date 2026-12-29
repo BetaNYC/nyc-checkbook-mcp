@@ -1164,7 +1164,7 @@
         "geography": "New York City",
         "known_gaps": [
           "Fiscal year 2010 is not there.",
-          "A recipient without a payee in the list has no payments here.",
+          "A recipient without a payee in the list has no payments here. It can have been paid under another name, or through a sponsor.",
           "Money that reached a group through another group is not shown."
         ]
       },
@@ -1181,7 +1181,7 @@
       "caveats": [
         "City payments are everything the City paid a payee. They are not proof that an award was paid.",
         "The same name does not prove that two records are the same organization. Where a payee name fits more than one EIN, the answer says so.",
-        "The City's own EIN is on awards to hundreds of schools and agencies. There only the name asked for is counted."
+        "One EIN can have several names: a group that changed its name, a fiscal sponsor and its groups, the City's own schools and agencies, or a wrong EIN. Asked by name, only that name's awards and payees are counted, and the answer says what else has the EIN."
       ],
       "corrections": []
     },

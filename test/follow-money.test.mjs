@@ -1,10 +1,11 @@
 // BetaNYC/New-York-City-Budget#366 and #365: budget lines beside their checks, and follow_the_money, from local copies. Every group here is made up. No network.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { centsFrom, cleanName, coreName, microsOf, parseCsv, readCouncilFiles } from "../dist/council-files.js";
+import { centsFrom, cleanName, microsOf, nameKey, readCouncilFiles, recordsOf } from "../dist/council-files.js";
 import { build, newDir, removeDir, row } from "./helpers/local-data.mjs";
 import { budget, buildBudgets, buildTable, city, sub, withCopies } from "./helpers/local-tables.mjs";
 
@@ -138,7 +139,8 @@ test("follow_the_money: the City's own EIN is never one organization", () =>
   asking(async ({ ask }) => {
     const j = (await ask("follow_the_money", { organization: "Sample Library" })).json;
     assert.deepEqual([j.totals.city_payments, j.totals.council_awards], ["20.00", [{ status: "not given", awards: 1, amount: "70.00" }]]);
-    assert.deepEqual(j.same_ein_not_counted.names, ["Test Agency"]);
+    assert.deepEqual([j.other_names_with_this_ein_not_counted.names, j.other_names_with_this_ein_not_counted.with_the_most_awards.map((x) => x.name)], [1, ["Test Agency"]]);
+    assert.match(j.other_names_with_this_ein_not_counted.note, /City of New York's own EIN/);
     const ein = (await ask("follow_the_money", { organization: "13-6400434" })).json;
     assert.deepEqual([ein.found, ein.council_award_recipients.map((o) => o.name)], ["more than one", ["Sample Library", "Test Agency"]]);
   }));
@@ -209,45 +211,84 @@ test("follow_the_money without the Council's files answers on payments and contr
     assert.match((await ask("follow_the_money", { organization: "12-3456789" })).text, /no list of City Council awards.*no EINs/);
   }, null));
 
-test("follow_the_money: one EIN with payees of two names is one organization, and says so; a payee that fits two EINs says so too", () => {
+test("follow_the_money: a name gets only its own awards and payments, and its EIN's other names are named; the EIN gives all, split by name", () => {
   const files = join(dir, "council2");
   mkdirSync(files);
   writeFileSync(join(files, "about.json"), ABOUT);
-  writeFileSync(join(files, "council_awards.csv.gz"), gzipSync(AWARDS));
-  writeFileSync(join(files, "payee_names.csv"), `${NAMES}123456789,Test Name Before,TEST AGENCY,same cleaned name,2026-12-28,\n222222222,Twin Group,Twin Group,same cleaned name,2026-12-28,This payee name also matches EIN 333333333\n`);
+  writeFileSync(join(files, "council_awards.csv.gz"), gzipSync(`${AWARDS}2025,777777777,Pretend Sponsor Inc.,40,Local,,,Cleared,,F\n2024,777777777,"Pretend Sponsor, Inc",2,Local,,,Cleared,,F\n2025,777777777,Sponsored Test Project,300,Local,,,CLEARED,,F\n2025,777777777,Sponsored Test Project,5,Local,,,Pending,,F\n`));
+  writeFileSync(join(files, "payee_names.csv"), `${NAMES}777777777,Pretend Sponsor Inc.,TEST AGENCY,"same cleaned name, cut at 60 letters",2026-12-28,\n222222222,Twin Group,Twin Group,same cleaned name,2026-12-28,This payee name also matches EIN 333333333\n`);
   return asking(async ({ ask }) => {
-    const j = (await ask("follow_the_money", { organization: "Made Up Helpers" })).json;
-    assert.equal(j.totals.city_payments, "4108.10");
-    assert.ok(j.notes.some((n) => /payees linked to this EIN have different names/.test(n)));
-    const twin = (await ask("follow_the_money", { organization: "Twin Group", ein: "222222222" })).json;
+    const get = async (args) => (await ask("follow_the_money", args)).json;
+    const project = await get({ organization: "sponsored test project" });
+    assert.deepEqual([project.totals.city_payments, project.totals.council_awards], ["0.00", [{ status: "Cleared", awards: 1, amount: "300.00" }, { status: "Pending", awards: 1, amount: "5.00" }]]);
+    assert.match(project.what_is_missing, /^No payment was found under this name.*through a sponsor/);
+    assert.deepEqual(project.other_names_with_this_ein_not_counted, { ein: "777777777", names: 1, council_awards: [{ status: "Cleared", awards: 2, amount: "42.00" }], with_the_most_awards: [{ name: "Pretend Sponsor Inc.", council_awards: [{ status: "Cleared", awards: 2, amount: "42.00" }] }] });
+    assert.ok(project.notes.some((n) => /fiscal sponsor can have been paid for it/.test(n)));
+    assert.doesNotMatch(JSON.stringify(project), /4000/, "the sponsor's payments are nowhere in it");
+    const sponsor = await get({ organization: "Pretend Sponsor" });
+    assert.deepEqual([sponsor.totals.city_payments, sponsor.totals.council_awards], ["4000.00", [{ status: "Cleared", awards: 2, amount: "42.00" }]]);
+    const all = await get({ organization: "77-7777777" });
+    assert.deepEqual([all.totals.city_payments, all.totals.council_awards[0]], ["4000.00", { status: "Cleared", awards: 3, amount: "342.00" }]);
+    assert.deepEqual(all.names_with_this_ein.names.map((n) => [n.name, n.council_awards[0].amount, n.city_payments]), [["Pretend Sponsor Inc.", "42.00", { amount: "4000.00", checks: 1 }], ["Sponsored Test Project", "300.00", "no payee is linked to this name"]]);
+    const year = await get({ organization: "sponsored test project", fiscal_year: "2024" });
+    assert.deepEqual([year.totals.council_awards, year.other_names_with_this_ein_not_counted.council_awards[0].amount], [[], "2.00"]);
+    const twin = await get({ organization: "Twin Group", ein: "222222222" });
     assert.match(twin.how_the_names_were_matched[0].note, /also matches EIN 333333333/);
     assert.ok(twin.notes.some((n) => /fits another EIN too/.test(n)));
   }, readCouncilFiles(files));
 });
 
+test("follow_the_money: a wrong ein is refused, and dots do not get past the limit on words", () =>
+  asking(async ({ ask }) => {
+    for (const [args, why] of [
+      [{ organization: "No Number Group", ein: "not-an-ein" }, /ein must be 9 digits/], [{ organization: "Twin Group", ein: "1234" }, /ein must be 9 digits/], [{ organization: "Twin Group", ein: "99-9999999" }, /No Council award recipient has the EIN/],
+      [{ organization: "a.".repeat(21) }, /at most 20 words/], [{ organization: "a'".repeat(21) }, /at most 20 words/],
+    ]) {
+      const r = await ask("follow_the_money", args);
+      assert.ok(r.error, JSON.stringify(args));
+      assert.match(r.text, why);
+    }
+  }));
+
+test("the Council's files take less than 100 MB once read", () => {
+  const code = `import { readCouncilFiles } from "${new URL("../dist/council-files.js", import.meta.url).href}"; const used = () => (gc(), process.memoryUsage()); const kept = (m) => m.heapUsed + m.arrayBuffers;
+    const a = used(); const c = readCouncilFiles(); c.groups(); const b = used(); console.log(Math.round((kept(b) - kept(a)) / 1e6), c.groups().length);`;
+  const r = spawnSync(process.execPath, ["--expose-gc", "--input-type=module", "-e", code], { encoding: "utf8" });
+  const [megabytes, groups] = r.stdout.trim().split(" ").map(Number);
+  assert.ok(groups > 5_000 && megabytes < 100, `${r.stdout}${r.stderr}`);
+});
+
 test("the files that come with the program can be read, and never have a suggestion as a match", () => {
   const shipped = readCouncilFiles();
   assert.match(shipped.commit, /^[0-9a-f]{40}$/);
-  const all = shipped.organizations();
-  assert.ok(all.length > 5_000 && all.flatMap((o) => o.awards).length > 150_000);
-  for (const p of all.flatMap((o) => o.payees)) assert.match(p.matched_how, /^(same cleaned name|checked by a person)$/);
+  const all = shipped.groups();
+  assert.ok(all.length > 5_000 && all.reduce((n, o) => n + o.rows.length, 0) > 150_000);
+  for (const o of all) for (const p of o.payees) {
+    assert.match(p.matched_how, /^(same cleaned name(, cut at 60 letters)?|checked by a person)$/);
+    if (p.matched_how === "same cleaned name") assert.equal(nameKey(p.payee_name), o.key, "the rule here is the rule the list was made with");
+  }
+  const [one] = all;
+  for (const a of shipped.awardsOf(one)) assert.deepEqual([a.ein, nameKey(a.recipient_name)], [one.ein, one.key]);
   assert.ok(all.filter((o) => o.ein === "136400434").length > 100);
   assert.equal(cleanName("O'Made-Up & Co."), "OMADE UP CO");
 });
 
 test("the Council's files: CSV with quotes, amounts to the cent, and a file that is not right is refused", () => {
-  assert.deepEqual(parseCsv('\uFEFFa,b\r\n"x, ""y""\nz",2\r\n'), [{ a: 'x, "y"\nz', b: "2" }]);
+  const read = (s) => [...recordsOf(Buffer.from(s))].map((x) => x.record);
+  assert.deepEqual(read('\uFEFFa,b\r\n"x, ""y""\nz",2\r\n\n"é",\n,3'), [{ a: 'x, "y"\nz', b: "2" }, { a: "é", b: "" }, { a: "", b: "3" }]);
   assert.deepEqual(["5", "$1,234.5", "-0.05", "(2.00)", "19586.250890154875"].map((x) => centsFrom(microsOf(x))), [500n, 123450n, -5n, -200n, 1958625n]);
   assert.equal(centsFrom(["0.333333", "0.333333", "0.333334"].map(microsOf).reduce((a, b) => a + b)), 100n, "shares add up to the whole");
   assert.throws(() => microsOf("ten"));
-  assert.equal(coreName("The Made-Up Helpers, Inc."), "MADE UP HELPERS");
+  for (const s of ["The Made-Up Helpers, Inc.", "MADE UP HELPERS", "Made Up Helpers (CWE)", "made up helpers corp"]) assert.equal(nameKey(s), "MADEUPHELPERS", s);
+  assert.notEqual(nameKey("Made Up Helpers of the Bronx"), nameKey("Made Up Helpers"));
+  assert.equal(nameKey("Test & Try Ctr"), nameKey("Test and Try Center"));
   const d = newDir();
   try {
     assert.equal(readCouncilFiles(d), undefined);
     writeFileSync(join(d, "about.json"), ABOUT);
     writeFileSync(join(d, "payee_names.csv"), NAMES);
     writeFileSync(join(d, "council_awards.csv.gz"), gzipSync(AWARDS.replace("sponsor", "other")));
-    assert.throws(() => readCouncilFiles(d).organizations(), /has no sponsor/);
+    assert.throws(() => readCouncilFiles(d).groups(), /has no sponsor/);
   } finally {
     removeDir(d);
   }
