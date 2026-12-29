@@ -109,19 +109,21 @@ export const otherSpendingShape = {
 export const allFieldsShape = {
   all_fields: z.boolean().optional().describe("true adds the rest of the file's fields to each record, such as department, capital project and, for NYCHA in search_spending, the invoice number. When exactly one record matches, it has them without this. Not with live=true"),
 };
+/** A long text is one more thing to look for in 7 million records, and no name or title is this long. */
+const shortText = () => z.string().max(200, "Write at most 200 letters.").optional();
 /** search_annual_payroll's inputs. */
 export const annualPayrollShape = {
-  name: z.string().optional().describe("Employee's name, in any case and order: 'last first' or 'first last'"),
+  name: shortText().describe("Employee's name, in any case and order: 'last first' or 'first last'"),
   name_match: z.enum(["words", "starts_with"]).optional().describe("words (default): whole words of the name. starts_with: the start of each word is enough"),
-  agency: z.string().optional().describe("Agency name, or its payroll number, e.g. '056' for NYPD"),
-  title: z.string().optional().describe("Job title, or part of it"),
-  borough: z.string().optional().describe("Borough of the workplace"),
-  fiscal_year: fiscalYearSchema,
-  pay_basis: z.string().optional().describe("per Annum, per Day, per Hour or Prorated Annual"),
-  leave_status: z.string().optional().describe("Status on June 30: ACTIVE, CEASED, ON LEAVE, ON SEPARATION LEAVE or SEASONAL"),
+  agency: shortText().describe("Agency name, or its payroll number, e.g. '056' for NYPD"),
+  title: shortText().describe("Job title, or part of it"),
+  borough: shortText().describe("Borough of the workplace"),
+  fiscal_year: shortText().describe("Fiscal year, e.g. '2024'"),
+  pay_basis: shortText().describe("per Annum, per Day, per Hour or Prorated Annual"),
+  leave_status: shortText().describe("Status on June 30: ACTIVE, CEASED, ON LEAVE, ON SEPARATION LEAVE or SEASONAL"),
   amount_min: z.number().optional().describe("Least pay, in dollars"),
   amount_max: z.number().optional().describe("Most pay, in dollars"),
-  amount_of: z.enum(Object.keys(PAY) as [PayOf, ...PayOf[]]).optional().describe("The pay amount_min and amount_max look at, and the list is sorted by, largest first. total (default) is regular, overtime and other pay together"),
+  amount_of: z.enum(Object.keys(PAY) as [PayOf, ...PayOf[]]).optional().describe("The pay amount_min and amount_max look at, and the list is sorted by, largest first (groups never by base_salary). total (default) is regular, overtime and other pay together"),
   group_by: groupBySchema(Object.keys(ANNUAL_PAYROLL.groups)),
   page: pageSchema,
   page_size: z.number().int().min(1).max(LOCAL_PAGE_MAX).optional().default(50).describe(`Results per page (default: 50, max: ${LOCAL_PAGE_MAX})`),

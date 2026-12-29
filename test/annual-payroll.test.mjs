@@ -7,7 +7,7 @@ import { DuckDBInstance } from "@duckdb/node-api";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { nameWords } from "../dist/local-payroll.js";
+import { agenciesFor, nameWords } from "../dist/local-payroll.js";
 import { registerTools } from "../dist/tools.js";
 import { TABLES } from "../scripts/local-data/tables.mjs";
 import { newDir, removeDir } from "./helpers/local-data.mjs";
@@ -66,7 +66,7 @@ test("the server and the build script write a name the same way", async () => {
 test("an agency: its number, any of its names, or words that several have; in years without a number or a name too", () =>
   asking(async ({ ask }) => {
     for (const [agency, n] of [
-      ["056", 3], ["56", 3], ["police department", 3], ["NYPD", 3], ["Police", 4], ["CONSUMER AFFAIRS", 3], ["Department of Consumer and Worker Protection", undefined], ["consumer and worker protection", 3],
+      ["056", 3], ["56", 3], ["police department", 3], ["NYPD", 3], ["Police", 4], ["CONSUMER AFFAIRS", 3], ["Department of Consumer and Worker Protection", 3], ["consumer and worker protection", 3],
       ["Department of Education", 3], ["040", 3], ["DOE", 3], ["DEPARTMENT OF EDUCATION ADMIN", 1], ["Queens District Attorney", 2], ["904", 2],
     ]) assert.equal(await total(ask, { agency }), n, agency);
     const ed = (await ask({ agency: "Department of Education" })).json;
@@ -76,6 +76,36 @@ test("an agency: its number, any of its names, or words that several have; in ye
     const r = await ask({ agency: "Ministry of Tests" });
     assert.ok(r.error);
     assert.match(r.text, /no agency "Ministry of Tests"\. Write its name in full or its payroll number/);
+  }));
+
+test("the City's short words in agency names: STATEN IS is Staten Island, in any order", () => {
+  const facts = [["BOROUGH PRESIDENT-STATEN IS", "14"], ["STATEN ISLAND COMMUNITY BD #1", "491"], ["BOROUGH PRESIDENT-QUEENS", "13"], ["DEPT OF HEALTH/MENTAL HYGIENE", "816"], ["HOUSING PRESERVATION & DVLPMNT", "806"], ["PRESIDENT BOROUGH OF MANHATTAN", "10"]].map(([n, c]) => ({ k: "agency", n, c }));
+  const numbers = (asked) => agenciesFor({ facts: [facts] }, asked).map((a) => a.number);
+  for (const [asked, want] of [
+    ["Staten Island", ["14", "491"]], ["Staten Island Borough President", ["14"]], ["Borough President", ["14", "13", "10"]], ["Manhattan Borough President", ["10"]], ["Staten Island Community Board 1", ["491"]],
+    ["Department of Health and Mental Hygiene", ["816"]], ["Department of Housing Preservation and Development", ["806"]], ["New York City Department of Fun", []], ["Department", ["816"]], ["Housing Preservation and Development", ["806"]],
+  ]) assert.deepEqual(numbers(asked), want, asked);
+});
+
+test("a very long question is refused at once, in plain words", () =>
+  asking(async ({ ask }) => {
+    const words = (n) => Array.from({ length: n }, (_, i) => String.fromCharCode(65 + (i % 26))).join(" ");
+    assert.equal((await ask({ name: words(10) })).error, false);
+    assert.match((await ask({ name: words(11) })).text, /name can have at most 10 words/);
+    for (const k of ["name", "agency", "title", "borough", "fiscal_year", "pay_basis", "leave_status"]) {
+      const r = await ask({ [k]: words(5_000) });
+      assert.ok(r.error, k);
+      assert.match(r.text, /at most 200 letters/);
+    }
+  }));
+
+test("groups say how they are sorted, and never by a rate", () =>
+  asking(async ({ ask }) => {
+    const order = async (args) => (await ask(args)).json.order;
+    assert.equal(await order({ group_by: "agency" }), "largest total_paid first");
+    assert.equal(await order({ group_by: "agency", amount_of: "overtime" }), "largest total_ot_paid first");
+    assert.match(await order({ group_by: "title", amount_of: "base_salary" }), /^largest total_paid first\. Not by base_salary/);
+    assert.equal(await order({ group_by: "fiscal_year" }), "earliest year first");
   }));
 
 test("every other filter, and pay ranges on each kind of pay", () =>

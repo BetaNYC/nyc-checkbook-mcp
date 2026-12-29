@@ -23,10 +23,14 @@ export const PAYROLL_SUMS = ["regular_gross_paid", "total_ot_paid", "total_other
 /** A name as `name_key` has it: capitals, no accents, no apostrophes or periods, one space for anything else. The same as the SQL in tables.mjs. */
 export const nameWords = (s: string): string[] =>
   s.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase().replace(/['’`.]/g, "").replace(/[^A-Z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+/** Most words in a name: the City's longest have fewer. */
+export const NAME_WORDS = 10;
 /** Every word, in any order: "last first" and "first last" are the same question. */
 const nameHas = (end: "" | " "): Filter => (c, { p }) => {
   const words = nameWords(c.value ?? "");
   if (!words.length) throw new BadFilterError("name needs at least one letter.");
+  // Each word is one more test of 7 million records.
+  if (words.length > NAME_WORDS) throw new BadFilterError(`name can have at most ${NAME_WORDS} words. Write one person's name.`);
   return [...new Set(words)].map((w) => {
     // Each word needs a word of its own in the record: LEE LEE is not every LEE, and LI LIN is not every LIN. Of two starts, either
     // one is the start of the other or no word has both. So it is enough that each start has as many words as were asked with it.
@@ -40,11 +44,13 @@ const nameHas = (end: "" | " "): Filter => (c, { p }) => {
 
 /** How the City's file shortens words, and what people call some agencies. */
 const LONG: Readonly<Record<string, string>> = {
-  DEPT: "DEPARTMENT", ED: "EDUCATION", DOE: "DEPARTMENT EDUCATION", SVCS: "SERVICES", SVC: "SERVICES", SRVS: "SERVICES", SERVICE: "SERVICES", SERV: "SERVICES", BD: "BOARD", OFF: "OFFICE", SYS: "SYSTEM", DVLPMNT: "DEVELOPMENT", DEV: "DEVELOPMENT",
+  DEPT: "DEPARTMENT", ED: "EDUCATION", DOE: "DEPARTMENT EDUCATION", SVCS: "SERVICES", SVC: "SERVICES", SRVS: "SERVICES", SERVICE: "SERVICES", SERV: "SERVICES", BD: "BOARD", IS: "ISLAND", OFF: "OFFICE", SYS: "SYSTEM", DVLPMNT: "DEVELOPMENT", DEV: "DEVELOPMENT",
   HRLY: "HOURLY", QNS: "QUEENS", COU: "COUNTY", FIN: "FINANCE", NARC: "NARCOTICS",
   NYPD: "POLICE DEPARTMENT", FDNY: "FIRE DEPARTMENT", DSNY: "DEPARTMENT SANITATION", NYCHA: "HOUSING AUTHORITY", ACS: "ADMIN CHILDRENS", HPD: "HOUSING PRESERVATION", DOT: "DEPARTMENT TRANSPORTATION", DOC: "DEPARTMENT CORRECTION",
   DEP: "DEPARTMENT ENVIRONMENT", OTI: "TECHNOLOGY INNOVATION", DOITT: "TECHNOLOGY INNOVATION",
 };
+/** Words of a full name that the file can leave out. */
+const GENERAL = new Set(["DEPARTMENT", "OFFICE", "AGENCY", "MAYORS", "NEW", "YORK", "CITY", "SMALL"]);
 const SMALL = new Set(["OF", "THE", "AND", "FOR", "NYC", "ON"]);
 const agencyWords = (s: string) => nameWords(s).flatMap((w) => (Object.hasOwn(LONG, w) ? LONG[w].split(" ") : [w])).filter((w) => !SMALL.has(w));
 /** COMM is Commission and ENVIRONMENT is Environmental: one word is the start of the other. Numbers are whole. */
@@ -68,8 +74,11 @@ export function agenciesFor(table: Pick<LocalTable, "facts">, asked: string): Ag
   }
   const exact = own(spelled.filter((a) => a.name.toUpperCase() === v.toUpperCase()));
   if (exact.length) return exact;
+  const withAll = (words: string[]) => (words.length ? own(spelled.filter((a) => { const has = agencyWords(a.name); return words.every((w) => has.some((h) => sameWord(w, h))); })) : []);
   const words = agencyWords(v);
-  return words.length ? own(spelled.filter((a) => { const has = agencyWords(a.name); return words.every((w) => has.some((h) => sameWord(w, h))); })) : [];
+  const found = withAll(words);
+  // The file has "HOUSING PRESERVATION & DVLPMNT", without the Department that is in its full name.
+  return found.length ? found : withAll(words.filter((w) => !GENERAL.has(w)));
 }
 const agencyIs: Filter = (c, { p, table }) => {
   const found = agenciesFor(table, c.value ?? "");

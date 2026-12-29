@@ -289,7 +289,7 @@ test("the tool list with a copy stays small", async () => {
   // 2026-12-29, #99: search_annual_payroll, about 1,900 more.
   await withTools(local(), async ({ client }) => {
     const size = toolListSize((await client.listTools()).tools, SERVER_INSTRUCTIONS);
-    assert.ok(size <= 29_000, `${size} characters`);
+    assert.ok(size <= 29_300, `${size} characters`);
   });
 });
 

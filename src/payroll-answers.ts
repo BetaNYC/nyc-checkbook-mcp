@@ -62,13 +62,14 @@ async function fromCopy(store: LocalStore, input: AnnualPayrollInput, signal: Ab
   const def = ANNUAL_PAYROLL;
   const { page, page_size: pageSize, group_by: by } = input;
   const pay = PAY[input.amount_of ?? "total"];
+  const groupsBy = (PAYROLL_SUMS as readonly string[]).includes(pay) ? pay : "total_paid";
   const criteria: Criteria[] = valueCriteria({ ...input }, {
     name: input.name_match === "starts_with" ? "name_starts" : "name",
     agency: "agency", title: "title", borough: "borough", fiscal_year: "fiscal_year", pay_basis: "pay_basis", leave_status: "leave_status",
   });
   if (input.amount_min !== undefined || input.amount_max !== undefined) criteria.push({ name: pay, type: "range", start: input.amount_min?.toString(), end: input.amount_max?.toString() });
   const found = by
-    ? await copySums(store, def, { criteria, page, pageSize, by, sums: PAYROLL_SUMS, blankName: "", largest: `${(PAYROLL_SUMS as readonly string[]).includes(pay) ? pay : "total_paid"}::decimal(38,2) desc, records desc` }, signal)
+    ? await copySums(store, def, { criteria, page, pageSize, by, sums: PAYROLL_SUMS, blankName: "", largest: `${groupsBy}::decimal(38,2) desc, records desc` }, signal)
     : await copyPage(store, def, {
         criteria, only: "true", page, pageSize, kind: "'record'", columns: def.columns,
         measures: PAYROLL_SUMS.map((c) => `coalesce(sum(${c}), 0)::decimal(38,2)::varchar as ${c}`).join(", "),
@@ -82,7 +83,7 @@ async function fromCopy(store: LocalStore, input: AnnualPayrollInput, signal: Ab
     {
       answered_by: about(found.table),
       totals: { records, ...(found.counts.length ? totals : Object.fromEntries(PAYROLL_SUMS.map((k) => [k, "0.00"]))) },
-      ...(agencies.length > 1 ? { agencies_counted: agencies.map((a) => ({ agency: a.name, agency_number: a.number ?? "" })) } : {}),
+      ...(agencies.length > 1 || (agencies.length && !/^\s*\d+\s*$/.test(input.agency ?? "") && agencies[0].name !== input.agency?.trim().toUpperCase()) ? { agencies_counted: agencies.map((a) => ({ agency: a.name, agency_number: a.number ?? "" })) } : {}),
       notes: [
         "One record is one employee at one agency in one fiscal year. A person with two jobs or several years has several records, so records are not a count of people.",
         "total_paid is regular_gross_paid, total_ot_paid and total_other_pay added together by BetaNYC.",
@@ -100,7 +101,7 @@ async function fromCopy(store: LocalStore, input: AnnualPayrollInput, signal: Ab
       ],
       fields_added_by_betanyc: by ? ["total_paid", ...(by === "agency" ? ["agency"] : [])] : ADDED_FIELDS,
       ...("groups" in found && by
-        ? groupFields(by, found.total, page, pageSize, found.groups)
+        ? { ...groupFields(by, found.total, page, pageSize, found.groups), order: def.groups[by].byTime ? "earliest year first" : `largest ${groupsBy} first${input.amount_of === "base_salary" ? ". Not by base_salary: it is a rate, and is never added up" : ""}` }
         : "records" in found
           ? { ...pageFields(records, page, pageSize, found.records.length), order: input.amount_of ? `largest ${pay} first` : "newest year first, then largest total_paid first", records: found.records }
           : {}),
