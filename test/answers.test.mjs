@@ -62,7 +62,7 @@ const ARGS = {
 
 test("#52 #53 every Checkbook data answer has its source, publisher, link and a retrieval as-of", async () => {
   await withServer(reply(3, 3), async (client) => {
-    const names = (await client.listTools()).tools.map((t) => t.name).filter((n) => !BETANYC_TOOL_NAMES.includes(n) && n !== "smart_search");
+    const names = (await client.listTools()).tools.map((t) => t.name).filter((n) => !BETANYC_TOOL_NAMES.includes(n) && !["smart_search", "search_annual_payroll"].includes(n)); // the last one has no live source: test/annual-payroll.test.mjs
     assert.deepEqual(names.sort(), Object.keys(ARGS).sort(), "every Checkbook tool is covered here");
     for (const name of names) {
       const before = Date.now();

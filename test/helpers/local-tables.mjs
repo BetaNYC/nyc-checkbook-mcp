@@ -198,3 +198,27 @@ export function buildOtherSpending(dir) {
     nychaCheck({ "Document ID": "D8", "Purchase Order Type": "BLANKET AGREEMENT", Purpose: "ROOFS call 212-555-0100 or lee.worker@nycha.example.gov", Vendor: "ROOFCO", "Amount Spent": "6.00", "Check Amount": "6.00", "Expense Category Code": "1" }),
   ]);
 }
+
+/** One record of the City's yearly payroll (#99). Every name is made up. */
+export const pay = (o = {}) => ({
+  fiscal_year: "2025", payroll_number: "56", agency_name: "POLICE DEPARTMENT", last_name: "SAMPLE", first_name: "PAT", mid_init: "Q", agency_start_date: "2010-07-06T00:00:00.000", work_location_borough: "MANHATTAN",
+  title_description: "POLICE OFFICER", leave_status_as_of_june_30: "ACTIVE", base_salary: "90000.00", pay_basis: "per Annum", regular_hours: "2080", regular_gross_paid: "89000.50", ot_hours: "100.25", total_ot_paid: "9000.25",
+  total_other_pay: "1000.00", ...o,
+});
+export const PAYROLL = [
+  // No payroll number, as in 2015 to 2017.
+  pay({ fiscal_year: "2023", payroll_number: "" }),
+  pay({ fiscal_year: "2023", payroll_number: "", agency_name: "Queens DA", last_name: "XXX", first_name: "XXX", mid_init: "", title_description: "INVESTIGATOR", work_location_borough: "Queens" }),
+  pay({ fiscal_year: "2024", payroll_number: "904", agency_name: "DISTRICT ATTORNEY QNS COUNTY", last_name: "", first_name: "", mid_init: "", work_location_borough: "QUEENS" }),
+  pay({ fiscal_year: "2024", payroll_number: "866", agency_name: "CONSUMER AFFAIRS", last_name: "O'TEST-MADEUP", first_name: "ANA MARIA", mid_init: "-", title_description: "INSPECTOR", work_location_borough: "RICHMOND" }),
+  pay(),
+  pay({ payroll_number: "256", agency_name: "NYC POLICE PENSION FUND", last_name: "SAMPLESON", first_name: "PATRICIA", mid_init: "", regular_gross_paid: "-5.00", total_ot_paid: "0.00", total_other_pay: "0.00" }),
+  pay({ payroll_number: "866", agency_name: "CONSUMER AND WORKER PROTECTION", last_name: "O'TEST-MADEUP", first_name: "ANA MARIA", mid_init: "", title_description: "INSPECTOR", work_location_borough: "RICHMOND" }),
+  pay({ payroll_number: "742", agency_name: "DEPT OF ED PEDAGOGICAL", last_name: "INVENTED", first_name: "LEE", title_description: "TEACHER", work_location_borough: "BROOKLYN" }),
+  pay({ payroll_number: "747", agency_name: "DEPT OF ED PER SESSION TEACHER", last_name: "INVENTED", first_name: "LEE", title_description: "TEACHER", base_salary: "50.00", pay_basis: "per Hour", regular_gross_paid: "500.00", total_ot_paid: "0.00", total_other_pay: "0.00", work_location_borough: "" }),
+  pay({ payroll_number: "740", agency_name: "DEPARTMENT OF EDUCATION ADMIN", last_name: "EXAMPLE", first_name: "JO", title_description: "ANALYST" }),
+  // No agency name, as in 2026.
+  pay({ fiscal_year: "2026", agency_name: "", total_ot_paid: "150000.00", leave_status_as_of_june_30: "CEASED" }),
+  pay({ fiscal_year: "2026", agency_name: "", payroll_number: "866", last_name: "O'TEST-MADEUP", first_name: "ANA MARIA", mid_init: "", title_description: "INSPECTOR" }),
+];
+export const buildPayroll = (dir, o = {}) => buildTable(dir, "payroll-annual", PAYROLL, o);

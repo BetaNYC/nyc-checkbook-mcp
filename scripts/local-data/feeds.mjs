@@ -29,7 +29,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { countsFor, due, main as refresh, newest, newYork } from "./refresh.mjs";
-import { REQUESTS, requestOf } from "./requests.mjs";
+import { BY_HAND, REQUESTS, requestOf } from "./requests.mjs";
 
 const SITE = "https://www.checkbooknyc.com";
 const FORM = "checkbook_datafeeds_form";
@@ -275,7 +275,7 @@ async function run({ saved, work, only, max, today, site, note }) {
   }
 
   const have = await newest(saved, today);
-  const wanted = only.length ? [...new Set(only)].map((id) => requestOf(id, today) ?? fail(`there is no request ${id}`)) : due(have, today);
+  const wanted = only.length ? [...new Set(only)].map((id) => (Object.hasOwn(BY_HAND, id) ? fail(`${id} does not come from Checkbook NYC`) : requestOf(id, today)) ?? fail(`there is no request ${id}`)) : due(have, today);
   const todo = wanted.filter((r) => asked[r.id] !== today && !waiting.some((w) => w.id === r.id));
   for (const r of problems.length ? [] : todo.slice(0, max)) {
     asked[r.id] = today; // before it is sent: a run that dies does not ask again today

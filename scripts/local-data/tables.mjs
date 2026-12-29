@@ -13,6 +13,8 @@ export const PATTERNS = {
   day: "[0-9]{4}-[0-9]{2}-[0-9]{2}",
   "day or none": "-?|[0-9]{4}-[0-9]{2}-[0-9]{2}",
   "US day or none": "-?|[0-9]{2}/[0-9]{2}/[0-9]{4}",
+  "number or none": "([1-9][0-9]{0,2})?",
+  "midnight or none": "([0-9]{4}-[0-9]{2}-[0-9]{2}T00:00:00[.]000)?",
   whole: "0|[1-9][0-9]*", // "02" would be another version than "2" to a check, and the same one in the file
   year: "20[0-9]{2}",
   "whole or none": "-?|[0-9]+",
@@ -80,6 +82,13 @@ const linesAddUp = (amount) => {
 /** A voided check is in the file as its own lines and again as VOIDED ones with the amount below zero, sometimes in another category. By number and
  * amount: a few numbers are on two payments, and voiding one leaves the other. */
 const NYCHA_VOID = `"Check Status" = 'VOIDED' or (coalesce("Document ID", '') not in ('', '-', 'N/A') and bool_or("Check Status" = 'VOIDED') over (partition by "Document ID", abs(${money("Check Amount")})))`;
+/** Agencies of the yearly payroll under the names they have only in fiscal year 2014, without a payroll number. */
+const PAYROLL_2014 = { "MANHATTAN DA": "901", "BRONX DA": "902", "KINGS DA": "903", "QUEENS DA": "904", "RICHMOND DA": "905", "SPEC NARCS-DA": "906" };
+/** A person's name to search in: " LAST FIRST M ", without accents and signs. The server writes a question the same way (nameWords in src/local-payroll.ts). */
+const nameKey = (...columns) => `' ' || trim(regexp_replace(regexp_replace(upper(strip_accents(concat_ws(' ', ${columns.map((c) => `"${c}"`).join(", ")}))), '[''’\`.]', '', 'g'), '[^A-Z0-9]+', ' ', 'g')) || ' '`;
+/** A field as it is in the file. Only an empty one is none: "-" stays, unlike in Checkbook NYC's downloads. */
+const asIs = (c) => `nullif("${c}", '')`;
+
 /** Whether the lines with one check number and amount have more than one value in a column. */
 const sameCheck = (amount, column) =>
   `("Document ID", ${amount}) in (select ("Document ID", ${amount}) from DOWNLOAD group by "Document ID", ${amount} having count(distinct coalesce("${column}", '')) > 1)`;
@@ -490,6 +499,45 @@ export const TABLES = {
       // two amounts, to one payee on one day: so by number and amount.
       "a check is not the sum of its lines":
         "not is_void and document_id not in ('N/A') and (document_id, check_amount) in (select (document_id, check_amount) from read_parquet(FILE) where not is_void and document_id not in ('N/A') group by document_id, check_amount having coalesce(sum(amount_spent), 0) <> check_amount)",
+    },
+  },
+
+  // Not Checkbook NYC's: the City's yearly payroll, from NYC Open Data (k397-673e), one file with every year (#99). Every field is there
+  // under its own name; agency, agency_number, total_paid and name_key are BetaNYC's.
+  "payroll-annual": {
+    columns: [
+      "fiscal_year", "payroll_number", "agency_name", "last_name", "first_name", "mid_init", "agency_start_date", "work_location_borough", "title_description", "leave_status_as_of_june_30",
+      "base_salary", "pay_basis", "regular_hours", "regular_gross_paid", "ot_hours", "total_ot_paid", "total_other_pay",
+    ],
+    checks: {
+      fiscal_year: "year", payroll_number: "number or none", agency_start_date: "midnight or none",
+      ...Object.fromEntries(["base_salary", "regular_hours", "regular_gross_paid", "ot_hours", "total_ot_paid", "total_other_pay"].map((c) => [c, "money"])),
+    },
+    input: { "a record has a payroll number or an agency name": `${asIs("payroll_number")} is null and ${asIs("agency_name")} is null` },
+    // The number of an agency from the records that have its name and its number; then its newest name.
+    join: `left join (select upper(agency_name) as called, max(payroll_number) as number_of_name from DOWNLOAD where agency_name <> '' and payroll_number <> '' group by 1 having count(distinct payroll_number) = 1
+      union all select * from (values ${Object.entries(PAYROLL_2014).map(([name, number]) => `(${q(name)}, ${q(number)})`).join(", ")})) on called = upper("agency_name")
+      left join (select payroll_number as number_named, max_by(agency_name, (fiscal_year, agency_name)) as newest_name from DOWNLOAD where agency_name <> '' and payroll_number <> '' group by 1) on number_named = coalesce(${asIs("payroll_number")}, number_of_name)`,
+    select: {
+      fiscal_year: '"fiscal_year"::smallint',
+      ...Object.fromEntries(["payroll_number", "agency_name", "last_name", "first_name", "mid_init"].map((c) => [c, asIs(c)])),
+      agency_start_date: `${asIs("agency_start_date")}::timestamp::date`,
+      ...Object.fromEntries(["work_location_borough", "title_description", "leave_status_as_of_june_30"].map((c) => [c, asIs(c)])),
+      base_salary: money("base_salary"),
+      pay_basis: asIs("pay_basis"),
+      ...Object.fromEntries(["regular_hours", "regular_gross_paid", "ot_hours", "total_ot_paid", "total_other_pay"].map((c) => [c, money(c)])),
+      agency: `coalesce(newest_name, ${asIs("agency_name")})`,
+      agency_number: `coalesce(${asIs("payroll_number")}, number_of_name)`,
+      total_paid: `(${["regular_gross_paid", "total_ot_paid", "total_other_pay"].map(money).join(" + ")})::decimal(18,2)`,
+      name_key: nameKey("last_name", "first_name", "mid_init"),
+    },
+    money: ["base_salary", "regular_hours", "regular_gross_paid", "ot_hours", "total_ot_paid", "total_other_pay", "total_paid"],
+    // Its records and its sums must be the download's in each year, not only in all.
+    totalsBy: "fiscal_year",
+    order: "fiscal_year, agency_number, last_name, first_name",
+    rules: {
+      "an agency has no name or no number": "agency is null or agency_number is null",
+      "a year between the first and the last is missing": "(select max(fiscal_year) - min(fiscal_year) + 1 <> count(distinct fiscal_year) from read_parquet(FILE))",
     },
   },
 };

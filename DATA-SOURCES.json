@@ -3,7 +3,7 @@
   "server": {
     "name": "nyc-checkbook-mcp",
     "title": "NYC Checkbook MCP server",
-    "description": "An MCP server for New York City spending, contracts, budget, payroll and revenue data from Checkbook NYC, the NYC Comptroller's financial transparency site. Answers come from the Checkbook NYC API at the time of the question, except on servers that BetaNYC has set up with its own copies of all but payroll; each answer says which.",
+    "description": "An MCP server for New York City spending, contracts, budget, payroll and revenue data from Checkbook NYC, the NYC Comptroller's financial transparency site. Answers come from the Checkbook NYC API at the time of the question, except on servers that BetaNYC has set up with its own copies of all but Checkbook NYC's payroll; each answer says which. Yearly payroll with employees' names comes only from a copy, of a City file on NYC Open Data.",
     "kind": "mcp",
     "repository": "https://github.com/BetaNYC/nyc-checkbook-mcp",
     "documentation_url": "https://github.com/BetaNYC/nyc-checkbook-mcp#readme",
@@ -673,6 +673,63 @@
         "2026-07-21-tools-ignored-settings-they-did-not-have-without-saying-so",
         "2026-07-06-agency-codes-lost-their-leading-zero"
       ]
+    },
+    {
+      "id": "annual-payroll-copy",
+      "title": "Yearly City payroll with names, BetaNYC's copy",
+      "what": "What each City employee was paid in each fiscal year, 2014 to 2026: name, agency, job title, borough, start date, base salary, hours, and regular, overtime and other pay. Only on servers that BetaNYC has set up with the file; the others cannot answer this. It is not Checkbook NYC's payroll, which has single payments and no names.",
+      "source_name": "Citywide Payroll Data (Fiscal Year), NYC Open Data",
+      "publisher": {
+        "name": "Office of Payroll Administration",
+        "url": "https://www.nyc.gov/site/opa/index.page"
+      },
+      "source_url": "https://data.cityofnewyork.us/d/k397-673e",
+      "official": true,
+      "how_gathered": "BetaNYC downloaded the whole file from NYC Open Data and wrote it into a smaller one. The records and the pay of each fiscal year were checked against the download. The server answers from that file, and each answer gives the day of the download.",
+      "changes": {
+        "changed": true,
+        "steps": [
+          "reshaped",
+          "counted"
+        ],
+        "detail": "BetaNYC kept every record and every field, names included, and changed no amounts. It added four fields. agency and agency_number are one name and one payroll number for each agency in all years: the newest name the City's file has for that number. In fiscal year 2026 the City's file has no agency names, and in 2015 to 2017 and part of 2014 no payroll numbers, so there BetaNYC filled in the one from the other. total_paid is regular, overtime and other pay together. name_key is the name in capitals without signs, only for searching, and is not shown. The server adds up records."
+      },
+      "verify_at": "https://data.cityofnewyork.us/d/k397-673e",
+      "freshness": {
+        "kind": "hook",
+        "key": "annual-payroll-copy"
+      },
+      "update_frequency": "unknown",
+      "coverage": {
+        "start": "2013-07-01",
+        "end": null,
+        "geography": "New York City: City agencies, and some others the City pays, such as community colleges, community boards and district attorneys",
+        "known_gaps": [
+          "The City's file has no agency names in fiscal year 2026, and almost no borough in 2014.",
+          "The City withholds some names of police and district attorney staff. They are XXX or blank.",
+          "First names longer than about 13 letters are cut short in the City's file.",
+          "A year is missing until the City publishes it and BetaNYC downloads it again."
+        ]
+      },
+      "terms": {
+        "license_name": "None stated by the publisher",
+        "terms_url": "https://opendata.cityofnewyork.us/overview/#termsofuse",
+        "credit_line": "Source: Citywide Payroll Data (Fiscal Year), Office of Payroll Administration, NYC Open Data."
+      },
+      "report_errors": {
+        "upstream_url": "https://opendata.cityofnewyork.us/engage/"
+      },
+      "tools": [
+        "search_annual_payroll"
+      ],
+      "caveats": [
+        "One record is one employee at one agency in one fiscal year. A person with two jobs has two records, so records are not a count of people.",
+        "The base salary is the one at the end of the fiscal year, so raises during the year do not show. It is a rate for a year, a day or an hour, as pay_basis says.",
+        "The City counts overtime hours another way since fiscal year 2023. Do not compare overtime hours before and after; overtime dollars can be compared.",
+        "The City says that in a few cases a check that was replaced counts twice in an employee's pay.",
+        "The same name does not prove that two records are the same person."
+      ],
+      "corrections": []
     },
     {
       "id": "revenue",

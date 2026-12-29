@@ -14,6 +14,8 @@ export const REPO = "BetaNYC/nyc-checkbook-mcp";
 export const MANIFEST_FORMAT = "betanyc-data-release/1";
 /** The oldest version of the server that reads the files built now. Raise it with a table's edition or columns. */
 export const READS_FROM = "1.10.0";
+/** Tables a release can be without: a person files them by hand, once a year (BY_HAND in requests.mjs). */
+export const OPTIONAL = ["payroll-annual"];
 const AGENT = { "User-Agent": "nyc-checkbook-mcp-data" };
 
 const TAG = /^data-(\d{4}-\d{2}-\d{2})(?:\.([2-9]|[1-9]\d))?$/;
@@ -29,12 +31,12 @@ export function compareTags(a, b) {
 export async function serverTables() {
   let parts;
   try {
-    parts = await Promise.all(["local-store", "local-spending", "local-contracts", "local-budget", "local-other-spending"].map((f) => import(new URL(`../../dist/${f}.js`, import.meta.url))));
+    parts = await Promise.all(["local-store", "local-spending", "local-contracts", "local-budget", "local-other-spending", "local-payroll"].map((f) => import(new URL(`../../dist/${f}.js`, import.meta.url))));
   } catch (e) {
     throw new Error(`the server is not built: run npm install and npm run build in this clone (${e.code ?? e.name})`);
   }
-  const [store, spending, contracts, budget, other] = parts;
-  const specs = [spending.SPENDING_TABLE, ...[...contracts.CONTRACT_TABLES, ...budget.BUDGET_TABLES, ...other.OTHER_SPENDING_TABLES].map((t) => t.spec)];
+  const [store, spending, contracts, budget, other, payroll] = parts;
+  const specs = [spending.SPENDING_TABLE, ...[...contracts.CONTRACT_TABLES, ...budget.BUDGET_TABLES, ...other.OTHER_SPENDING_TABLES, payroll.ANNUAL_PAYROLL].map((t) => t.spec)];
   return { specs: new Map(specs.map((s) => [s.name, s])), parseCurrent: store.parseCurrent, lastDownload: store.lastDownload };
 }
 

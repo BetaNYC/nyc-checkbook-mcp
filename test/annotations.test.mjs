@@ -35,9 +35,9 @@ test("every tool is annotated read-only, with openWorldHint and a title", async 
   assert.throws(() => assertEveryToolAnnotated([{ ...t, title: undefined, annotations: { ...t.annotations, title: undefined } }]), /no title/);
 });
 
-test("every Checkbook tool calls the live API (openWorldHint true) and has a title", async () => {
+test("every Checkbook tool calls the live API (openWorldHint true) and has a title; the yearly payroll has only the copy", async () => {
   for (const t of (await listTools()).filter((t) => !BETANYC_TOOL_NAMES.includes(t.name))) {
-    assert.equal(t.annotations.openWorldHint, true, t.name);
+    assert.equal(t.annotations.openWorldHint, t.name !== "search_annual_payroll", t.name);
     assert.ok(t.annotations.title, t.name);
   }
 });

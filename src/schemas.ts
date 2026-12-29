@@ -6,6 +6,7 @@ import { z } from "zod";
 import { LOCAL_PAGE_MAX, SUM_GROUPS } from "./local-spending.js";
 import { CITY_BUDGET, CITY_REVENUE, NYCHA_BUDGET, NYCHA_REVENUE } from "./local-budget.js";
 import { NYCEDC_SPENDING, NYCHA_SPENDING } from "./local-other-spending.js";
+import { ANNUAL_PAYROLL, PAY, type PayOf } from "./local-payroll.js";
 import { CITY_CONTRACTS, CITY_RECORDS, NYCEDC_CONTRACTS, NYCHA_CONTRACTS, NYCHA_RECORDS, type CityRecords, type NychaRecords } from "./local-contracts.js";
 import { MAX_RECORDS_PER_CALL } from "./checkbook.js";
 import { VENDOR_NAME_UNSUPPORTED_MESSAGE } from "./requests.js";
@@ -107,6 +108,25 @@ export const otherSpendingShape = {
 };
 export const allFieldsShape = {
   all_fields: z.boolean().optional().describe("true adds the rest of the file's fields to each record, such as department, capital project and, for NYCHA in search_spending, the invoice number. When exactly one record matches, it has them without this. Not with live=true"),
+};
+/** A long text is one more thing to look for in 7 million records, and no name or title is this long. */
+const shortText = () => z.string().max(200, "Write at most 200 letters.").optional();
+/** search_annual_payroll's inputs. */
+export const annualPayrollShape = {
+  name: shortText().describe("Employee's name, in any case and order: 'last first' or 'first last'"),
+  name_match: z.enum(["words", "starts_with"]).optional().describe("words (default): whole words of the name. starts_with: the start of each word is enough"),
+  agency: shortText().describe("Agency name, or its payroll number, e.g. '056' for NYPD"),
+  title: shortText().describe("Job title, or part of it"),
+  borough: shortText().describe("Borough of the workplace"),
+  fiscal_year: shortText().describe("Fiscal year, e.g. '2024'"),
+  pay_basis: shortText().describe("per Annum, per Day, per Hour or Prorated Annual"),
+  leave_status: shortText().describe("Status on June 30: ACTIVE, CEASED, ON LEAVE, ON SEPARATION LEAVE or SEASONAL"),
+  amount_min: z.number().optional().describe("Least pay, in dollars"),
+  amount_max: z.number().optional().describe("Most pay, in dollars"),
+  amount_of: z.enum(Object.keys(PAY) as [PayOf, ...PayOf[]]).optional().describe("The pay amount_min and amount_max look at, and the list is sorted by, largest first (groups never by base_salary). total (default) is regular, overtime and other pay together"),
+  group_by: groupBySchema(Object.keys(ANNUAL_PAYROLL.groups)),
+  page: pageSchema,
+  page_size: z.number().int().min(1).max(LOCAL_PAGE_MAX).optional().default(50).describe(`Results per page (default: 50, max: ${LOCAL_PAGE_MAX})`),
 };
 /** Page size where a copy answers: the copy's own limit, and the API's. */
 export const copyPageSizeSchema = pageSizeSchema.describe(`Results per page (default: 50, max: ${LOCAL_PAGE_MAX}, or ${MAX_RECORDS_PER_CALL} with live=true)`);

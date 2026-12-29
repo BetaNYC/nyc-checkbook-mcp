@@ -8,9 +8,10 @@ import { fileURLToPath } from "node:url";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { TABLES } from "../scripts/local-data/tables.mjs";
 import { compare, main, totals } from "../scripts/local-data/refresh.mjs";
-import { COUNTED, REQUESTS, requestsOn } from "../scripts/local-data/requests.mjs";
+import { ALL_TABLES, COUNTED, REQUESTS, requestsOn } from "../scripts/local-data/requests.mjs";
+import { OPTIONAL } from "../scripts/local-data/release.mjs";
 import { newDir, removeDir, row, toCsv as spendingCsv } from "./helpers/local-data.mjs";
-import { budget, city, edc, nycedcCheck, nycha, nychaBudget, nychaCheck, nychaRevenue, pending, revenue, toCsv, withCopies } from "./helpers/local-tables.mjs";
+import { budget, city, edc, nycedcCheck, nycha, nychaBudget, nychaCheck, nychaRevenue, pay, pending, revenue, toCsv, withCopies } from "./helpers/local-tables.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/local-data/refresh.mjs", import.meta.url));
 const MONDAY = "2025-12-15";
@@ -94,7 +95,8 @@ test("what a week asks for: this year and last year by each fiscal year, and the
   ]);
   // NYCHA's year turns in January, the City's in July.
   assert.ok(weekly("2027-01-01").includes("spending-nycha-2027") && weekly("2027-06-30").includes("spending-2027") && !weekly("2027-06-30").includes("spending-2028") && weekly("2027-07-01").includes("spending-2028"));
-  assert.deepEqual(Object.keys(REQUESTS).sort(), ["spending", ...Object.keys(TABLES)].sort());
+  assert.deepEqual(Object.keys(ALL_TABLES).sort(), ["spending", ...Object.keys(TABLES)].sort());
+  assert.deepEqual(Object.keys(ALL_TABLES).filter((t) => !Object.hasOwn(REQUESTS, t)), OPTIONAL, "never asked of Checkbook NYC, and a release can be without it");
   for (const r of Object.values(REQUESTS)) assert.ok(r.columns.length && r.money.length && (!r.year || r.columns.includes(r.yearColumn)), r.table);
 });
 
@@ -394,6 +396,35 @@ test("a missed week and a killed build are said", async () => {
   assert.ok(existsSync(join(builds, ".building")), "not taken away");
   utimesSync(join(builds, ".building"), new Date(), new Date());
   assert.match((await refresh("2025-12-24", "check", saved, builds)).line, /^LATE \(the build of 2025-12-24 stopped - another/, "at once, too");
+});
+
+test("the yearly payroll is filed by a person, built once, and carried on by every later week; a week without it is as before", async () => {
+  const [saved, builds] = after1();
+  const [A, B, C] = ["2025-12-22", "2025-12-29", "2026-01-05"];
+  const rows = many(200, (i) => pay({ last_name: `MADEUP${i}`, fiscal_year: i % 2 ? "2024" : "2025" }));
+  assert.ok(!(await refresh(MONDAY, "ask", saved, "--all")).out.some((l) => /payroll/.test(l)), "nobody is told to ask Checkbook NYC for it");
+  assert.match(await file(saved, "2025-12-16", "payroll-annual", rows, { count: 201 }), /^FAIL/);
+  assert.match(await file(saved, "2025-12-16", "payroll-annual", rows), /^OK \(payroll-annual of 2025-12-16/);
+  await week(saved, A);
+  assert.equal((await refresh(A, "build", saved, builds)).line, `OK (${A}, 12 tables built of 12)`);
+  const first = readJson(builds, A, "payroll-annual", "current.json");
+  assert.deepEqual([first.rows, first.data_date], [200, "2025-12-16"]);
+  // A week with nothing new of it: the file goes on as it is.
+  await week(saved, B);
+  assert.match((await refresh(B, "build", saved, builds)).line, /^OK \(2025-12-29, \d+ tables built of 12\)$/);
+  assert.deepEqual(readJson(builds, B, "payroll-annual", "current.json"), first);
+  assert.match(readFileSync(join(builds, B, "report.md"), "utf8"), /## payroll-annual\n\n200 records, downloaded 2025-12-16\. No newer download: as it was\./);
+  assert.match((await refresh(B, "build", saved, builds)).line, /^none newer/);
+  assert.match((await refresh(B, "check", saved, builds)).line, /^OK/);
+  // Also when the download is not kept, or the file was put into the build by hand.
+  renameSync(join(saved, "payroll-annual"), join(work, `gone${n++}`));
+  await week(saved, C);
+  assert.match((await refresh(C, "build", saved, builds)).line, /of 12\)$/);
+  assert.deepEqual(readJson(builds, C, "payroll-annual", "current.json"), first);
+  // A new one with a closed year cut in half stops, as for every table.
+  assert.match(await file(saved, "2026-01-06", "payroll-annual", [...rows.filter((r) => r.fiscal_year === "2025"), ...rows.filter((r) => r.fiscal_year === "2024").slice(50)]), /^OK/);
+  assert.match((await refresh("2026-01-06", "build", saved, builds)).line, /^FAIL \(moved more than it may - payroll-annual - ?2024|^FAIL \(moved more than it may - payroll-annual:2024/);
+  assert.match((await refresh("2026-01-06", "build", saved, builds, "--accept", "payroll-annual:2024")).line, /^OK \(2026-01-06, 1 table built of 12\)$/);
 });
 
 test("compare: what counts for a year, for contracts and for pending ones", () => {
