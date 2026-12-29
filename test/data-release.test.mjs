@@ -8,9 +8,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OTHER_COPIES } from "../dist/copy-answers.js";
 import { failure, pull } from "../scripts/local-data/pull.mjs";
-import { compareTags, isTag, REPO, serverTables } from "../scripts/local-data/release.mjs";
+import { compareTags, isTag, readManifest, REPO, serverTables } from "../scripts/local-data/release.mjs";
 import { build, newDir, removeDir, ROWS, row } from "./helpers/local-data.mjs";
-import { buildBudgets, buildContracts, buildOtherSpending, withCopies } from "./helpers/local-tables.mjs";
+import { buildBudgets, buildContracts, buildOtherSpending, buildPayroll, withCopies } from "./helpers/local-tables.mjs";
 
 const script = (name) => fileURLToPath(new URL(`../scripts/local-data/${name}`, import.meta.url));
 const run = (name, ...args) => spawnSync(process.execPath, [script(name), ...args], { encoding: "utf8" });
@@ -263,6 +263,40 @@ test("a table this version does not know is left out, and one the release lacks 
       assert.equal(existsSync(join(d, "payroll")), false);
     })
   ));
+
+test("the yearly payroll: carried on by a release whose folder lacks it, pulled, and left out by a version that does not know it", async () => {
+  const [with1, without2, old3] = ["p1", "p2", "p3"].map((x) => join(work, x));
+  cpSync(one, with1, { recursive: true });
+  buildPayroll(with1);
+  let r = run("publish.mjs", with1, "--previous", "none", "--out", with1);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /12 of 12 files to upload/);
+  const first = manifestOf(with1);
+  const payroll = first.tables["payroll-annual"];
+  assert.deepEqual([payroll.source.publisher, payroll.source.url], ["Office of Payroll Administration (OPA)", "https://data.cityofnewyork.us/d/k397-673e"]);
+  assert.match(readFileSync(join(with1, "notes.md"), "utf8"), /One table is not from Checkbook NYC: \[Citywide Payroll Data/);
+  // The next week's folder has no payroll, or an older one.
+  cpSync(two, without2, { recursive: true });
+  cpSync(two, old3, { recursive: true });
+  buildPayroll(old3, { date: "2026-12-01" });
+  for (const d of [without2, old3]) {
+    r = run("publish.mjs", d, "--previous", join(with1, "manifest.json"), "--out", d);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(manifestOf(d).tables["payroll-annual"], payroll);
+    assert.match(r.stdout, /1 of 12 files to upload/);
+  }
+  const releases = { [FIRST]: releaseOf(with1), [SECOND]: releaseOf(without2) };
+  await inFolder((d) =>
+    onGitHub(releases, async (calls) => {
+      assert.equal(await pulled(d), `OK (${SECOND}, 12 tables)`);
+      assert.ok(calls.includes(`${FIRST}/${payroll.asset}`));
+    }));
+  // 1.10.0 has the same readManifest and no such table.
+  const server = await serverTables();
+  const specs = new Map([...server.specs].filter(([name]) => name !== "payroll-annual"));
+  const read = readManifest(readFileSync(join(without2, "manifest.json"), "utf8"), { ...server, specs }, SECOND);
+  assert.deepEqual([read.unknown, read.tables.length, read.lacks], [["payroll-annual"], 11, []]);
+});
 
 test("a person who goes back to an older file is not overruled until a newer release comes", () =>
   inFolder(async (d) => {

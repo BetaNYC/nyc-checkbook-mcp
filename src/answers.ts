@@ -36,7 +36,7 @@ const SMART_SEARCH_CHANGES =
   "fields picked out of the web page's text; results with no readable fields left out; only the first line of a value kept; a field name seen twice keeps its last value; total_results is this server's own count when the page shows no total";
 /** The copy an answer came from: its date, how many downloads it was joined from and, for a table
  * other than spending, which one it is. */
-export type AnswerCopy = Pick<LocalTable, "dataDate" | "downloads"> & { def?: Pick<CopyTable, "source" | "changes"> };
+export type AnswerCopy = Pick<LocalTable, "dataDate" | "downloads"> & { def?: Pick<CopyTable, "source" | "changes" | "disclaimer"> };
 const spendingCopyChanges = ({ downloads: n }: AnswerCopy) =>
   `${n === 1 ? "made a smaller file from a Checkbook NYC download" : `joined ${n === 2 ? "two" : n} Checkbook NYC downloads into one file`}; added agency codes; sorted the records; no amounts changed`;
 const spendingSumChanges = ({ downloads: n }: AnswerCopy) =>
@@ -86,7 +86,7 @@ export function textResult(tool: string, json: Record<string, unknown>, copy?: A
   const p = answerProvenance(tool, new Date(), copy);
   return {
     content: [
-      { type: "text", text: `${JSON.stringify({ ...json, source: p.provenance }, null, 2)}\n\n${p.text}${DISCLAIMER}` },
+      { type: "text", text: `${JSON.stringify({ ...json, source: p.provenance }, null, 2)}\n\n${p.text}${copy?.def?.disclaimer ?? DISCLAIMER}` },
     ],
   };
 }

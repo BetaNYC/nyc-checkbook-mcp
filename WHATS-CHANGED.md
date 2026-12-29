@@ -9,6 +9,14 @@ This page lists the changes to nyc-checkbook-mcp that a reader would notice: new
 
 To report a bug in this server or ask for a new feature, [open an issue on GitHub](https://github.com/BetaNYC/nyc-checkbook-mcp/issues).
 
+## Unreleased: Look up what City employees were paid each year, with names
+
+- **Tags:** MCP
+- **What changed:** A new tool, `search_annual_payroll`, answers questions about City pay by year, 2014 to 2026. Search by an employee's name, agency, job title, borough or pay. It also adds up regular, overtime and other pay by agency, title, year or borough. The data is the City's own yearly payroll file from NYC Open Data, with names as the City publishes them. Every record and field is kept. BetaNYC added one agency name for all years, because the City's file has no agency names in 2026. One record is one employee at one agency in one year, so records are not a count of people. The payroll search from before, `search_payroll`, is the same: it asks Checkbook NYC for single payments, without names.
+- **Who it affects:** People who use a server that has been set up with BetaNYC's copy of the file. On other servers the tool says that it needs the copy.
+- **MCP version:** [nyc-checkbook-mcp 1.11.0](CHANGELOG.md)
+- **More detail:** [How it works](README.md#yearly-payroll) · [The City's file](https://data.cityofnewyork.us/d/k397-673e) · [The issue](https://github.com/BetaNYC/nyc-checkbook-mcp/issues/99)
+
 ## 2026-12-28: The server can show short notes from BetaNYC
 
 - **Tags:** MCP

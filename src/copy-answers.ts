@@ -8,6 +8,7 @@ import { aboutCopy, LOCAL_PAGE_MAX, LocalStoreError, REST_FIELDS, NotInCopyError
 import type { LocalRow, LocalStore } from "./local-store.js";
 import { aboutNames, aboutTable, copyGroups, copyPage, copySums, checkLiveRanges, checkValues, hasContract, isKnownName, liveLimits, openEnds, TEXT, type CopyTable, type NamesMet } from "./local-tables.js";
 import { BLANK, BUDGET_TABLES, largestOf, sumsOf, type SimpleTable } from "./local-budget.js";
+import { ANNUAL_PAYROLL } from "./local-payroll.js";
 import { NYCEDC_SPENDING, NYCHA_SPENDING, OTHER_SPENDING_TABLES } from "./local-other-spending.js";
 import {
   CITY_CONTRACTS, CITY_PENDING, cityGroupMeasures, cityListing, cityMeasures, cityOnly, CONTRACT_TABLES, countsOf, kindsIn, leftOut, NYCEDC_COLUMNS, NYCEDC_CONTRACTS,
@@ -186,7 +187,7 @@ export async function spendingSum(
 // ─── Contracts: BetaNYC's local copies, or the live API (#77) ────────────────
 
 /** What to say when a copy cannot answer now, for a table other than spending. */
-const COPY_PROBLEMS = (what: string): Partial<Record<LocalStoreError["problem"], string>> => ({
+export const COPY_PROBLEMS = (what: string): Partial<Record<LocalStoreError["problem"], string>> => ({
   starting: `This server is still checking its copy of ${what}. Nothing is wrong with your question. Try again in a minute.`,
   busy: "This server is busy: too many questions at once. Nothing is wrong with your question. Try again in a minute.",
   "too-big": "That question is too big for this server's memory limit. Make it smaller: add a filter, or ask for fewer records or groups.",
@@ -275,14 +276,14 @@ function namesGiven(def: CopyTable, input: object, store: LocalStore): string[] 
 }
 
 /** The fields every listing from a copy has. */
-const pageFields = (total: number, page: number, page_size: number, returned: number) => ({
+export const pageFields = (total: number, page: number, page_size: number, returned: number) => ({
   total_records: total,
   page,
   page_size,
   has_more: total > page * page_size,
   showing: showing(total, page, page_size, returned, LOCAL_PAGE_MAX),
 });
-const groupFields = (by: string, total: number, page: number, page_size: number, groups: LocalRow[]) => ({
+export const groupFields = (by: string, total: number, page: number, page_size: number, groups: LocalRow[]) => ({
   group_by: by,
   total_groups: total,
   page,
@@ -590,7 +591,7 @@ export async function nycedcFromCopy(store: LocalStore, input: EntityInput, crit
 // ─── Budget and revenue: BetaNYC's local copies, or the live API (#80) ───────
 
 /** The copy of every table other than spending. */
-export const OTHER_COPIES: readonly CopyTable[] = [...CONTRACT_TABLES, ...BUDGET_TABLES, ...OTHER_SPENDING_TABLES];
+export const OTHER_COPIES: readonly CopyTable[] = [...CONTRACT_TABLES, ...BUDGET_TABLES, ...OTHER_SPENDING_TABLES, ANNUAL_PAYROLL];
 
 const payeeAsked = (criteria: readonly Criteria[]) => {
   const value = criteria.find((c) => c.name === "payee_name" || c.name === "payee_name_exact")?.value;

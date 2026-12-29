@@ -286,9 +286,10 @@ test("about_data gives the copy's date, or says there is no copy on this server"
 
 test("the tool list with a copy stays small", async () => {
   // Measured 2026-12-26: about 27,000 characters, about 3,000 more than without a copy.
+  // 2026-12-29, #99: search_annual_payroll, about 1,900 more.
   await withTools(local(), async ({ client }) => {
     const size = toolListSize((await client.listTools()).tools, SERVER_INSTRUCTIONS);
-    assert.ok(size <= 27_500, `${size} characters`);
+    assert.ok(size <= 29_000, `${size} characters`);
   });
 });
 

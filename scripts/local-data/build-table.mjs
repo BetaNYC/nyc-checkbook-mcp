@@ -1,4 +1,4 @@
-// Build BetaNYC's local copy of one Checkbook NYC table from its data feed download, check it, then
+// Build BetaNYC's local copy of one Checkbook NYC table from its data feed download (or of the City's yearly payroll, from NYC Open Data), check it, then
 // put it in place (#77). Reads the download, never changes it. No network. Spending has its own
 // script, build-spending.mjs.
 //
@@ -11,7 +11,7 @@
 //   DATA_DIR/<table>/current.json   {format, table, edition (when the table has one), file, rows, data_date, data_date_to (when the downloads were made on more than one day), sha256, downloads}
 // First it checks every amount, date, number and category as Checkbook NYC wrote it: one it cannot
 // read exactly stops the build. The new file is written under a temporary name, then its rows and
-// the sum of every money column, in all and by kind of row, must equal the download's. current.json is replaced last. If any
+// the sum of every money column, in all and by kind of row (or by year), must equal the download's. current.json is replaced last. If any
 // step fails, the file in use stays in use. Older files are kept: delete them by hand.
 import { DuckDBInstance } from "@duckdb/node-api";
 import { createHash } from "node:crypto";
@@ -102,16 +102,16 @@ try {
   // Records that tie are sorted by every other column too, so the same download always makes the same file.
   const order = [def.order, ...Object.keys(def.select).filter((k) => !def.order.split(", ").includes(k))].join(", ");
   await c.run(`copy (select ${Object.entries(def.select).map(([name, sql]) => `${sql} as ${name}`).join(",\n      ")}
-    from ${from} order by ${order})
+    from ${from} ${(def.join ?? "").replaceAll("DOWNLOAD", () => from)} order by ${order})
     to ${q(tmp)} (format parquet, compression zstd, row_group_size 122880)`);
 
   // Every money column, by kind of row: once from the download as text, once from the new file.
-  const kind = def.select.kind ?? "'all'";
+  const kind = def.select.kind ?? (def.totalsBy ? `"${def.totalsBy}"` : "'all'");
   const sums = def.money.map((m, i) => ({ i, input: def.select[m], output: m }));
   const totals = (source, k, side) =>
     all(`select ${k} k, count(*) n${sums.map((s) => `, coalesce(sum(${s[side]}), 0)::decimal(38,2)::varchar s${s.i}`).join("")} from ${source} group by 1 order by 1`);
   const a = await totals(from, kind, "input");
-  const b = await totals(`read_parquet(${q(tmp)})`, def.select.kind ? "kind" : "'all'", "output");
+  const b = await totals(`read_parquet(${q(tmp)})`, def.select.kind ? "kind" : def.totalsBy ? `${def.totalsBy}::varchar` : "'all'", "output");
   if (JSON.stringify(a) !== JSON.stringify(b)) fail(`the copy does not match the download: ${JSON.stringify(a)} and ${JSON.stringify(b)}`);
   const rows = b.reduce((n, r) => n + Number(r.n), 0);
   if (rows !== Number(o["expect-rows"])) fail(`${rows} rows; expected ${o["expect-rows"]}`);
