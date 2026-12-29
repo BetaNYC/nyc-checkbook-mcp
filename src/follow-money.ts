@@ -49,6 +49,20 @@ async function payeesLike(store: LocalStore, asked: string, signal: AbortSignal)
   return [...all.values()];
 }
 
+/** The same payees with all they have in both files: each list above is cut on its own, so a name in one can be missing from the other. */
+async function counted(store: LocalStore, payees: readonly Payee[], signal: AbortSignal): Promise<{ name: string; paid_in_all_years: string; checks: number; contracts: number }[]> {
+  if (!payees.length) return [];
+  const values = [payees.map((p) => p.name.toUpperCase()).join(SEP)];
+  const of = (column: string, amount: string, only: string) => `select upper(${column}) as name, ${amount}::decimal(38,2)::varchar as paid, count(*) as n from t where ${only} and upper(${column}) in (select unnest(string_split($1, chr(31)))) group by 1`;
+  const [paid] = (await store.ask("spending", () => [{ sql: of("payee_name", "sum(check_amount)", "not is_sub_vendor"), values }], signal)).results;
+  const [contracts] = (await store.ask(CITY_CONTRACTS.spec.name, () => [{ sql: of("vendor", "0", KINDS), values }], signal)).results;
+  return payees.map((p) => {
+    const mine = (r: LocalRow) => r.name === p.name.toUpperCase();
+    const money = paid.find(mine);
+    return { name: p.name, paid_in_all_years: String(money?.paid ?? "0.00"), checks: Number(money?.n ?? 0), contracts: Number(contracts.find(mine)?.n ?? 0) };
+  });
+}
+
 type Found = { org?: Organization; payees: string[]; similar: Payee[] } | { choices: { organizations: Organization[]; payees: Payee[] } };
 /** Which organization a name or an EIN is. More than one that fits is a choice for the caller. */
 async function find(store: LocalStore, council: CouncilFiles | undefined, asked: string, onlyEin: string | undefined, signal: AbortSignal): Promise<Found> {
@@ -131,7 +145,7 @@ async function answer(store: LocalStore, council: CouncilFiles | undefined, { or
       asked, answered_from: copies, found: "more than one",
       message: "More than one organization fits, and this tool does not guess. Pick one and call again with its name exactly as written here, and its ein if it has one.",
       council_award_recipients: organizations.slice(0, CHOICES).map((o) => ({ ein: o.ein, name: o.names[0], ...(o.names.length > 1 ? { other_names: o.names.slice(1, 6) } : {}), awards: o.awards.length, linked_payees: o.payees.length })),
-      payees_not_linked_to_an_award: payees.slice(0, CHOICES).map((p) => ({ name: p.name, paid_in_all_years: p.paid, checks: p.checks, contracts: p.contracts })),
+      payees_not_linked_to_an_award: await counted(store, payees.slice(0, CHOICES), signal),
       ...(organizations.length > CHOICES || payees.length > CHOICES ? { showing: `The first ${CHOICES} of each. ${organizations.length.toLocaleString("en-US")} recipients and ${payees.length.toLocaleString("en-US")}${payees.length >= LOOKED_AT ? " or more" : ""} payees fit: write more of the name to see others.` } : {}),
       notes: council ? [] : [NO_COUNCIL],
     });
@@ -166,16 +180,26 @@ async function answer(store: LocalStore, council: CouncilFiles | undefined, { or
 
   // One row per year.
   const years = [...new Set([...byYear, ...vendorYears].map((r) => (r.y === null ? "not registered yet" : String(r.y))).concat(awards.map((a) => a.fiscal_year)))].sort();
+  // A year a file does not have is not a year with nothing.
+  const awardYears = new Set((council?.organizations() ?? []).flatMap((o) => o.awards.map((a) => a.fiscal_year)));
+  const firstContract = Number(contracts.facts[0].find((r) => r.k === "first year")?.n);
+  let unknown = false;
+  const known = <T,>(has: boolean, value: T, what: string): T | string => {
+    if (has) return value;
+    unknown = true;
+    return `not known: the ${what} does not have this year`;
+  };
   const rows = years.map((y) => {
+    const real = /^\d{4}$/.test(y);
     const paid = byYear.find((r) => String(r.y) === y);
     const c = vendorYears.find((r) => (r.y === null ? "not registered yet" : String(r.y)) === y);
     return {
       fiscal_year: y,
-      ...(council ? { council_awards: byStatus(awards.filter((a) => a.fiscal_year === y)) } : {}),
-      city_payments: { amount: paid ? String(paid.amount) : "0.00", checks: Number(paid?.n ?? 0) },
-      contracts_registered: {
+      ...(council ? { council_awards: !real ? [] : known(awardYears.has(y), byStatus(awards.filter((a) => a.fiscal_year === y)), "awards file") } : {}),
+      city_payments: !real ? "by year only: see the other rows" : known(paid !== undefined || covered.includes(Number(y)), { amount: paid ? String(paid.amount) : "0.00", checks: Number(paid?.n ?? 0) }, "spending copy"),
+      contracts_registered: known(!real || Number(y) >= firstContract, {
         contracts: Number(c?.contracts ?? 0), contracts_amount: String(c?.contracts_amount ?? "0.00"), orders: Number(c?.orders ?? 0), orders_amount: String(c?.orders_amount ?? "0.00"), master_agreements: Number(c?.master_agreements ?? 0),
-      },
+      }, "contracts copy"),
     };
   });
   const total = byYear.reduce((n, r) => n + cents(r.amount), 0n);
@@ -200,12 +224,13 @@ async function answer(store: LocalStore, council: CouncilFiles | undefined, { or
       ? org.payees.map((p) => ({ council_name: p.council_name, payee_name: p.payee_name, matched_how: p.matched_how, date: p.date, ...(p.note ? { note: p.note } : {}) }))
       : [{ payee_name: payees[0], matched_how: "the name you wrote is this payee's; no Council award is linked to it" }],
     ...(situation ? { what_is_missing: situation } : {}),
-    ...(similar.length ? { payees_with_the_same_name_not_counted: similar.slice(0, CHOICES).map((p) => ({ name: p.name, paid_in_all_years: p.paid, checks: p.checks, contracts: p.contracts })) } : {}),
+    ...(similar.length ? { payees_with_the_same_name_not_counted: await counted(store, similar.slice(0, CHOICES), signal) } : {}),
     notes: [
       "City payments are everything the City paid this payee, for any reason. They are not proof that a Council award was paid. No award is tied to a contract or a check here: one contract often covers several awards.",
       "Payments, contracts and awards are three views of partly the same money. Never add them together.",
       "Payments leave out sub-vendor records, which repeat money paid to another group. Money that reached this organization through another group is not here.",
       "BetaNYC joined these files by name. Checkbook NYC has no EIN, and the same name does not prove that two records are one organization.",
+      ...(unknown ? [`Some years are not in every file: payments are known for fiscal years ${covered[0]} to ${covered.at(-1)}${council ? `, awards for ${[...awardYears].sort().join(", ")}` : ""}. The totals leave out what is not known.`] : []),
       ...(council ? ["Awards are added up apart by status. Cleared means that the City cleared the group to get the money; it does not say that the money was paid. source is the Council's initiative or fund, and source_document is a file in New-York-City-Budget."] : []),
       ...(new Set(org?.payees.map((p) => coreName(p.payee_name))).size > 1 ? ["The payees linked to this EIN have different names. Most often the organization changed its name; it can also be a wrong EIN in the Council's file. payments_by_payee_name has each one's sum."] : []),
       ...(org?.payees.some((p) => p.note) ? ["A payee name here fits another EIN too: see its note. So the payments and contracts can be another organization's, in part or in all."] : []),

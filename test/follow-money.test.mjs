@@ -25,6 +25,8 @@ FY24,123456789,Made Up Helpers,10.50,Schedule C,,,,,FY24 Schedule C
 2025,222222222,Twin Group,1,Schedule C,,,,,FY25 Schedule C
 2025,333333333,"Twin Group, Inc.",2,Schedule C,,,,,FY25 Schedule C
 2025,444444444,Nobody Paid Yet Inc,30,Schedule C,,,,,FY25 Schedule C
+2009,555555555,Old Awards Group,4,Local,,,,,FY09
+2025,555555555,Old Awards Group,4,Local,,,,,FY25
 2025,,No Number Group,,Schedule C,,,,,FY25 Schedule C
 `;
 
@@ -48,6 +50,7 @@ before(() => {
     city({ "Prime Vendor": "MADE UP HELPERS INC", "Prime Contract ID": "CT126020240000001", "Prime Contract Current Amount": "5.00", "Prime Contract Registration Date": "2024-06-30" }),
     city({ "Prime Vendor": "MADE UP HELPERS INC", "Document Code": "MA1", "Prime Contract ID": "MA126020250000001", "Prime Contract Current Amount": "9999.00" }),
     sub({ "Sub Vendor": "MADE UP HELPERS INC" }),
+    city({ "Prime Vendor": "OLD CONTRACT LLC", "Prime Contract ID": "CT126019990000001", "Prime Contract Registration Date": "1999-01-05" }),
   ]);
   buildTable(dir, "budget", [
     budget(), budget({ "Expense Category": "BOOKS", Modified: "30.00" }), budget({ Year: "2024" }), budget({ Agency: "Department of Environmental Protection", "Budget Code": "0030", "Budget Name": "PIPES", Modified: "5.00" }),
@@ -164,6 +167,39 @@ test("follow_the_money never guesses, and says what is missing", () =>
       assert.match(r.text, why);
     }
   }));
+
+test("follow_the_money: a year that a file lacks is not known, never $0", () =>
+  asking(async ({ ask }) => {
+    const j = (await ask("follow_the_money", { organization: "Old Awards Group" })).json;
+    assert.deepEqual(j.by_fiscal_year.map((y) => [y.fiscal_year, typeof y.council_awards, y.city_payments]), [
+      ["2009", "object", "not known: the spending copy does not have this year"], ["2025", "object", { amount: "0.00", checks: 0 }],
+    ]);
+    assert.ok(j.notes.some((n) => /payments are known for fiscal years 2024 to 2025, awards for 2009, 2024, 2025/.test(n)));
+    // A contract of a year with no awards file and no payments.
+    const old = (await ask("follow_the_money", { organization: "OLD CONTRACT LLC" })).json;
+    assert.deepEqual(old.by_fiscal_year.map((y) => [y.fiscal_year, y.council_awards, y.city_payments, y.contracts_registered.contracts]), [
+      ["1999", "not known: the awards file does not have this year", "not known: the spending copy does not have this year", 1],
+    ]);
+    const known = (await ask("follow_the_money", { organization: "Made Up Helpers" })).json;
+    assert.ok(!known.notes.some((n) => /not in every file/.test(n)));
+  }));
+
+test("follow_the_money: the names to choose from have all their payments and contracts, also when more than 300 names fit", async () => {
+  const d = newDir();
+  const many = Array.from({ length: 305 }, (_, i) => `CROWD ${String(i).padStart(3, "0")} BUILDERS`);
+  try {
+    // LAST has the largest payment and, by name, one of the last contracts: the list of vendors is cut before it.
+    build(d, { rows: [check("CROWD ZZZ BUILDERS", "900.00"), ...many.map((n) => check(n, "1.00"))] });
+    buildTable(d, "contracts", [...many.flatMap((n, i) => [1, 2].map((k) => city({ "Prime Vendor": n, "Prime Contract ID": `CT12602025${String(i * 10 + k).padStart(7, "0")}` }))), city({ "Prime Vendor": "CROWD ZZZ BUILDERS", "Prime Contract ID": "CT126020259999999" })]);
+    await withCopies(d, async ({ ask }) => {
+      const j = (await ask("follow_the_money", { organization: "crowd" })).json;
+      assert.deepEqual(j.payees_not_linked_to_an_award[0], { name: "CROWD ZZZ BUILDERS", paid_in_all_years: "900.00", checks: 1, contracts: 1 });
+      assert.match(j.showing, /300 or more|30\d or more/);
+    });
+  } finally {
+    removeDir(d);
+  }
+});
 
 test("follow_the_money without the Council's files answers on payments and contracts, and says so", () =>
   asking(async ({ ask }) => {
