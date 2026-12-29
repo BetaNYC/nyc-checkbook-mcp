@@ -18,6 +18,14 @@ Stays on BetaNYC's shared module 1.6.0.
   payments by fiscal year (BetaNYC/New-York-City-Budget#365). Awards and payees are linked by a list of names. The list and the awards come with the
   package in `data/council/`, copied from BetaNYC/New-York-City-Budget. It lists the choices when several organizations fit. The City's own
   EIN is never one organization.
+- `search_annual_payroll` (#99): the City's yearly payroll, fiscal years 2014 to 2026, names included, from BetaNYC's copy of
+  Citywide Payroll Data (Fiscal Year) on NYC Open Data. Search by name (any case and order), agency (name or payroll number), title,
+  borough, year, pay basis, leave status and pay range; `group_by` agency, title, fiscal year or borough adds up regular, overtime and other
+  pay apart. There is no live source: without the copy the tool says so. It is listed on every server.
+- The table `payroll-annual`, made by `build-table.mjs` from the Open Data CSVs. Its records and sums must equal the download's in each year.
+  `agency`, `agency_number`, `total_paid` and `name_key` are BetaNYC's own columns.
+- `refresh.mjs add SAVED payroll-annual` files a new download. The next weekly build takes it, and every later build and release carries it on. A week
+  without it is as before, and a release can be without it. Version 1.10.0 leaves the table out and goes on with the other 11.
 - `scripts/local-data/feeds.mjs` asks Checkbook NYC's data feeds for the weekly files, picks them up and files them
   (#93). It is for the people who make BetaNYC's copies; the server and its tools do not change.
 

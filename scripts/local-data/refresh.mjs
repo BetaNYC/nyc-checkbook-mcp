@@ -18,6 +18,8 @@
 //   a lost or new column, an agency or a category the build scripts do not know, or other rows than the site said
 //   a closed year whose records or money moved by more than 1%, either way
 //   this year or last year with over 1% fewer records, a year that is gone
+//   (payroll-annual, the City's yearly payroll from NYC Open Data, is by hand: file it as `add SAVED payroll-annual FILE...`. The next
+//   build takes it, and later ones carry it on. Nothing asks for it, and a week without a new one is not late.)
 //   contracts, which have no closed year: a kind with over 1% fewer records or less money (not the pending
 //   ones: they come and go every day)
 // When only what moved stops it, the build stays in BUILDS/<today>-stopped-<time> with its report.md. After a
@@ -33,7 +35,7 @@ import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
-import { acceptable, ALL_YEARS, COUNTED, measuresOf, OURS, QUARTER, REQUESTS, requestOf, requestsOn, WEEK } from "./requests.mjs";
+import { acceptable, ALL_TABLES, ALL_YEARS, BY_HAND, COUNTED, measuresOf, OURS, QUARTER, REQUESTS, requestOf, requestsOn, WEEK } from "./requests.mjs";
 import { q } from "./tables.mjs";
 
 const run = promisify(execFile);
@@ -121,7 +123,7 @@ async function ask({ saved, today, all }) {
 
 async function add({ saved, id, files, rows, day, inPlace, downloads, today }) {
   const r = requestOf(id, today) ?? fail(`there is no request ${id}: see refresh.mjs ask SAVED --all`);
-  const spec = REQUESTS[r.table];
+  const spec = ALL_TABLES[r.table];
   if (!/^\d+$/.test(rows ?? "")) fail("--rows N is needed: the count the site gave for the download");
   if (!isDay(day) || day > today) fail("--day must be a real day and not in the future");
   if (!/^[1-9]\d?$/.test(downloads)) fail("--downloads must be a number and 1 or more");
@@ -245,7 +247,7 @@ async function buildOne(table, { parts, replaced, first, last }, out, { memory, 
 
 /** Records of a table, by year or by kind, and what the answers add up: a map of group to {rows, sums: {name: text}}. */
 export async function totals(all, table, file) {
-  const spec = REQUESTS[table];
+  const spec = ALL_TABLES[table];
   const measures = Object.entries(measuresOf(spec));
   const rows = await all(`select ${spec.group ? `${spec.group}::varchar` : "'all'"} g, count(*) n${measures.map(([, sql], i) => `, ${sql} s${i}`).join("")} from (select *${spec.latest ? `, ${spec.latest}` : ""} from read_parquet(${q(file)})) group by 1 order by 1`);
   return new Map(rows.map((r) => [r.g, { rows: Number(r.n), sums: Object.fromEntries(measures.map(([name], i) => [name, r[`s${i}`]])) }]));
@@ -253,7 +255,7 @@ export async function totals(all, table, file) {
 
 /** What moved between two builds of one table, and which of it stops the build. */
 export function compare(table, before, after, today) {
-  const spec = REQUESTS[table];
+  const spec = ALL_TABLES[table];
   const measures = Object.keys(measuresOf(spec));
   const thisYear = (spec.year ?? spec.closedBefore)?.(today);
   const lines = [];
@@ -282,11 +284,11 @@ function reportOf(day, last, results) {
   for (const { table, current, old, built, lines, accepted } of results) {
     out.push(`## ${table}`, "", `${count(current.rows)} records, downloaded ${current.data_date}${current.data_date_to ? ` to ${current.data_date_to}` : ""}.${built ? "" : " No newer download: as it was."}`, "");
     if (!built || !last) continue;
-    if (!old) out.push("Not compared: the last build did not have it (accepted by a person).", "");
+    if (!old) out.push(`Not compared: the last build did not have it${Object.hasOwn(BY_HAND, table) ? "" : " (accepted by a person)"}.`, "");
     else if (!lines.length) out.push("The same records and money in every group.", "");
     else {
-      const measures = Object.keys(measuresOf(REQUESTS[table]));
-      out.push(`| ${REQUESTS[table].year || REQUESTS[table].closedBefore ? "Year" : "Kind"} | Records before | Records now | ${measures.map((m) => `${m} before | ${m} now | `).join("")}Stops the build |`, `|---|${"---|".repeat(2 + 2 * measures.length + 1)}`);
+      const measures = Object.keys(measuresOf(ALL_TABLES[table]));
+      out.push(`| ${ALL_TABLES[table].year || ALL_TABLES[table].closedBefore ? "Year" : "Kind"} | Records before | Records now | ${measures.map((m) => `${m} before | ${m} now | `).join("")}Stops the build |`, `|---|${"---|".repeat(2 + 2 * measures.length + 1)}`);
       for (const l of lines) out.push(`| ${l.group}${l.closed ? " (closed)" : ""} | ${l.before ? count(l.before.rows) : "none"} | ${l.after ? count(l.after.rows) : "none"} | ${measures.map((m) => `${l.before?.sums[m] ?? "none"} | ${l.after?.sums[m] ?? "none"} | `).join("")}${l.stops.length ? `${l.stops.join(" and ")}${accepted(l) ? " (accepted by a person)" : ""}` : "no"} |`);
       out.push("");
     }
@@ -333,6 +335,17 @@ async function buildInto(work, { saved, builds, accept, today, memory, threads }
     // Without it nothing would be compared, and any change would go through.
     if (last && !old && !accept.includes(table)) fail(`the last build has no ${table}: look at ${last}. If that is right use --accept ${table}`);
     plan.push({ table, from, old, built: !old || old.edition !== REQUESTS[table].edition || JSON.stringify(made?.[table]) !== JSON.stringify(from.sources) });
+  }
+  // The ones a person files: built when there is a new download, otherwise carried on as they are, and never a reason to stop when there is none.
+  for (const [table, { edition }] of Object.entries(BY_HAND)) {
+    const old = last && (await readJson(join(last, table, "current.json")));
+    const d = have.get(table);
+    if (!d && !old) continue;
+    const sources = d && [{ id: d.id, day: d.day, rows: d.rows, files: d.files.map((f) => f.sha256) }];
+    // A person can have put a newer file in the build folder by hand: that one stays.
+    const built = d !== undefined && (!old || (d.day >= (old.data_date_to ?? old.data_date) && (old.edition !== edition || JSON.stringify(made?.[table]) !== JSON.stringify(sources))));
+    if (!built && old.edition !== edition) fail(`${table} was built for another version: file its download again with refresh.mjs add`);
+    plan.push({ table, old, built, from: built ? { parts: [d], replaced: [], sources, first: d.day, last: d.day } : { parts: [], sources: made?.[table] } });
   }
   if (plan.every((p) => !p.built)) return `none newer (${previous})`;
   if (previous === today) throw Object.assign(new Error(`there is a build of ${today} already: build the new downloads tomorrow`), { notABuild: true }); // that one is still good

@@ -47,14 +47,14 @@ export const SPENDING_COPY_OFF_REASON = "this server asks the live API for spend
 /** Why a copy other than spending is unavailable when no folder is set up. */
 export const COPIES_OFF_REASON = "this server asks the live API for this (CHECKBOOK_LOCAL_DATA_DIR is not set)";
 /** The same for the ones this server has no live version of. */
-const ONLY_COPIES: readonly string[] = ["nycha-budget-copy", "nycha-revenue-copy", "nycedc-spending-copy", "nycha-spending-copy", "council-awards"];
+const ONLY_COPIES: readonly string[] = ["nycha-budget-copy", "nycha-revenue-copy", "nycedc-spending-copy", "nycha-spending-copy", "annual-payroll-copy", "council-awards"];
 /** The Council awards come with the program or not at all: no setting turns them on. */
 export const NO_COUNCIL_REASON = "this server does not have the file, or not the copies it is joined with";
 export const ONLY_COPY_OFF_REASON = "this server cannot answer this (CHECKBOOK_LOCAL_DATA_DIR is not set)";
 /** The DATA-SOURCES.json ids of every local copy: an answer from one gives the copy's date, not "live". */
 export const COPY_SOURCES = [
   SPENDING_COPY_SOURCE, "contracts-copy", "contracts-pending-copy", "nycedc-contracts-copy", "nycha-contracts-copy", "budget-copy", "nycha-budget-copy", "revenue-copy", "nycha-revenue-copy",
-  "nycedc-spending-copy", "nycha-spending-copy", "council-awards",
+  "nycedc-spending-copy", "nycha-spending-copy", "annual-payroll-copy", "council-awards",
 ] as const;
 
 /** Settings the shared tools depend on. */

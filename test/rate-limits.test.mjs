@@ -187,7 +187,7 @@ test("#51 no call asks for more than 20,000 records", async () => {
   try {
     const withPageSize = (await client.listTools()).tools.filter((t) => t.inputSchema.properties?.page_size);
     assert.ok(withPageSize.length >= 5);
-    for (const t of withPageSize) assert.equal(t.inputSchema.properties.page_size.maximum, 20000, t.name);
+    for (const t of withPageSize) assert.equal(t.inputSchema.properties.page_size.maximum, t.name === "search_annual_payroll" ? 1000 : 20000, t.name); // that one never asks Checkbook NYC
 
     const bodies = [];
     await withFetch(

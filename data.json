@@ -85,6 +85,40 @@
       ]
     },
     {
+      "@id": "https://data.cityofnewyork.us/d/k397-673e",
+      "@type": "Dataset",
+      "title": "Citywide Payroll Data (Fiscal Year), NYC Open Data",
+      "description": "Citywide Payroll Data (Fiscal Year), NYC Open Data, published by Office of Payroll Administration.",
+      "identifier": "https://data.cityofnewyork.us/d/k397-673e",
+      "contactPoint": {
+        "@type": "Kind",
+        "fn": "BetaNYC (lists this dataset; report errors in the data to Office of Payroll Administration: https://opendata.cityofnewyork.us/engage/)",
+        "hasEmail": "mailto:lab@beta.nyc"
+      },
+      "publisher": {
+        "@type": "Organization",
+        "name": "Office of Payroll Administration",
+        "@id": "https://www.nyc.gov/site/opa/index.page"
+      },
+      "landingPage": {
+        "@type": "Document",
+        "title": "Citywide Payroll Data (Fiscal Year), NYC Open Data",
+        "accessURL": "https://data.cityofnewyork.us/d/k397-673e"
+      },
+      "page": [
+        {
+          "@type": "Document",
+          "title": "Check a figure at the source",
+          "accessURL": "https://data.cityofnewyork.us/d/k397-673e"
+        }
+      ],
+      "accrualPeriodicity": "unknown",
+      "rights": [
+        "License: None stated by the publisher",
+        "Terms of use: https://opendata.cityofnewyork.us/overview/#termsofuse"
+      ]
+    },
+    {
       "@id": "https://rnd.council.nyc.gov/expense_funding/",
       "@type": "Dataset",
       "title": "New York City Council expense funding disclosure",
@@ -1252,6 +1286,104 @@
         "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/WHATS-CHANGED.md#2026-07-21-tools-ignored-settings-they-did-not-have-without-saying-so",
         "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/WHATS-CHANGED.md#2026-07-06-agency-codes-lost-their-leading-zero"
       ]
+    },
+    {
+      "@id": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#annual-payroll-copy",
+      "@type": "Dataset",
+      "title": "Yearly City payroll with names, BetaNYC's copy (NYC Checkbook MCP server)",
+      "description": "What each City employee was paid in each fiscal year, 2014 to 2026: name, agency, job title, borough, start date, base salary, hours, and regular, overtime and other pay. Only on servers that BetaNYC has set up with the file; the others cannot answer this. It is not Checkbook NYC's payroll, which has single payments and no names.",
+      "identifier": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#annual-payroll-copy",
+      "contactPoint": {
+        "@type": "Kind",
+        "fn": "BetaNYC (serves this dataset; report errors in the data to BetaNYC: https://github.com/BetaNYC/nyc-checkbook-mcp/issues; errors in the original records to Office of Payroll Administration: https://opendata.cityofnewyork.us/engage/)",
+        "hasEmail": "mailto:lab@beta.nyc"
+      },
+      "publisher": {
+        "@type": "Organization",
+        "@id": "https://www.beta.nyc/",
+        "name": "BetaNYC",
+        "subOrganizationOf": [
+          {
+            "@type": "Organization",
+            "name": "Fund for the City of New York"
+          }
+        ]
+      },
+      "source": [
+        {
+          "@id": "https://data.cityofnewyork.us/d/k397-673e",
+          "@type": "Dataset",
+          "title": "Citywide Payroll Data (Fiscal Year), NYC Open Data",
+          "description": "Citywide Payroll Data (Fiscal Year), NYC Open Data, published by Office of Payroll Administration.",
+          "identifier": "https://data.cityofnewyork.us/d/k397-673e",
+          "contactPoint": {
+            "@type": "Kind",
+            "fn": "BetaNYC (lists this dataset; report errors in the data to Office of Payroll Administration: https://opendata.cityofnewyork.us/engage/)",
+            "hasEmail": "mailto:lab@beta.nyc"
+          },
+          "publisher": {
+            "@type": "Organization",
+            "name": "Office of Payroll Administration",
+            "@id": "https://www.nyc.gov/site/opa/index.page"
+          },
+          "landingPage": {
+            "@type": "Document",
+            "title": "Citywide Payroll Data (Fiscal Year), NYC Open Data",
+            "accessURL": "https://data.cityofnewyork.us/d/k397-673e"
+          },
+          "page": [
+            {
+              "@type": "Document",
+              "title": "Check a figure at the source",
+              "accessURL": "https://data.cityofnewyork.us/d/k397-673e"
+            }
+          ],
+          "accrualPeriodicity": "unknown",
+          "rights": [
+            "License: None stated by the publisher",
+            "Terms of use: https://opendata.cityofnewyork.us/overview/#termsofuse"
+          ]
+        }
+      ],
+      "provenance": [
+        "BetaNYC modified this data: reshaped it and counted or added up records. This copy should not be considered the official record. Official record: Citywide Payroll Data (Fiscal Year), NYC Open Data (Office of Payroll Administration), https://data.cityofnewyork.us/d/k397-673e",
+        "BetaNYC downloaded the whole file from NYC Open Data and wrote it into a smaller one. The records and the pay of each fiscal year were checked against the download. The server answers from that file, and each answer gives the day of the download.",
+        "Modified by BetaNYC: BetaNYC kept every record and every field, names included, and changed no amounts. It added four fields. agency and agency_number are one name and one payroll number for each agency in all years: the newest name the City's file has for that number. In fiscal year 2026 the City's file has no agency names, and in 2015 to 2017 and part of 2014 no payroll numbers, so there BetaNYC filled in the one from the other. total_paid is regular, overtime and other pay together. name_key is the name in capitals without signs, only for searching, and is not shown. The server adds up records."
+      ],
+      "page": [
+        {
+          "@type": "Document",
+          "title": "Check a figure at the source",
+          "accessURL": "https://data.cityofnewyork.us/d/k397-673e"
+        }
+      ],
+      "temporal": [
+        {
+          "@type": "PeriodOfTime",
+          "startDate": "2013-07-01"
+        }
+      ],
+      "spatial": {
+        "@type": "Location",
+        "prefLabel": "New York City: City agencies, and some others the City pays, such as community colleges, community boards and district attorneys"
+      },
+      "wasGeneratedBy": [
+        {
+          "@type": "Activity",
+          "label": "reshaped"
+        },
+        {
+          "@type": "Activity",
+          "label": "counted"
+        }
+      ],
+      "accrualPeriodicity": "unknown",
+      "rights": [
+        "License: None stated by the publisher",
+        "Credit: Source: Citywide Payroll Data (Fiscal Year), Office of Payroll Administration, NYC Open Data.",
+        "Terms of use: https://opendata.cityofnewyork.us/overview/#termsofuse"
+      ],
+      "scopeNote": "Known gap: The City's file has no agency names in fiscal year 2026, and almost no borough in 2014. Known gap: The City withholds some names of police and district attorney staff. They are XXX or blank. Known gap: First names longer than about 13 letters are cut short in the City's file. Known gap: A year is missing until the City publishes it and BetaNYC downloads it again. Caveat: One record is one employee at one agency in one fiscal year. A person with two jobs has two records, so records are not a count of people. Caveat: The base salary is the one at the end of the fiscal year, so raises during the year do not show. It is a rate for a year, a day or an hour, as pay_basis says. Caveat: The City counts overtime hours another way since fiscal year 2023. Do not compare overtime hours before and after; overtime dollars can be compared. Caveat: The City says that in a few cases a check that was replaced counts twice in an employee's pay. Caveat: The same name does not prove that two records are the same person."
     },
     {
       "@id": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#revenue",

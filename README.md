@@ -54,7 +54,7 @@ Note that the API is rate-limited to **one request per second**. This server enf
 
 ## What it does
 
-Exposes 13 tools over MCP. One of them, `smart_search`, is off unless the server is started with the environment variable `CHECKBOOK_ENABLE_SMART_SEARCH` set to `1` or `true`. While it is off, it sends nothing and answers that it is disabled, pointing to the structured tools. A server set up with [BetaNYC's copies of the data](#betanycs-copies-of-the-data) has two more, `sum_spending` and [`follow_the_money`](#follow-the-money), and its contracts, budget and revenue tools can count and add up. Contracts can be searched by vendor name, and budget, revenue and spending have NYCHA's too, and spending NYCEDC's.
+Exposes 14 tools over MCP. One of them, `smart_search`, is off unless the server is started with the environment variable `CHECKBOOK_ENABLE_SMART_SEARCH` set to `1` or `true`. While it is off, it sends nothing and answers that it is disabled, pointing to the structured tools. A server set up with [BetaNYC's copies of the data](#betanycs-copies-of-the-data) has two more, `sum_spending` and [`follow_the_money`](#follow-the-money), can answer `search_annual_payroll`, and its contracts, budget and revenue tools can count and add up. Contracts can be searched by vendor name, and budget, revenue and spending have NYCHA's too, and spending NYCEDC's.
 
 | Tool | Description |
 |---|---|
@@ -62,7 +62,8 @@ Exposes 13 tools over MCP. One of them, `smart_search`, is off unless the server
 | `get_contract` | Look up a single contract by ID |
 | `search_spending` | Search spending (check) records by agency, payee, contract, date, amount |
 | `search_budget` | Search budget data by agency, department, fiscal year |
-| `search_payroll` | Search payroll records by agency, title, pay frequency, pay date, amount range (no employee names) |
+| `search_payroll` | Search payroll records by agency, title, pay frequency, pay date, amount range (single payments, no employee names) |
+| `search_annual_payroll` | What each City employee was paid in each fiscal year, with names, and totals by agency, title, year or borough. Only with [BetaNYC's copy](#yearly-payroll) |
 | `search_revenue` | Search revenue data by agency and fiscal year |
 | `get_agency_spending` | All spending for a specific agency in a fiscal year |
 | `search_nycedc_contracts` | NYCEDC / Other Government Entities (OGE) contracts — separate from citywide |
@@ -209,7 +210,7 @@ Search NYC budget allocations.
 
 Search NYC payroll records. **Requires `fiscal_year` or `calendar_year`.**
 
-> The Checkbook NYC API does **not** expose employee names — payroll records are keyed by agency, title, pay frequency, and pay date. There is no employee-name search.
+> The Checkbook NYC API does **not** expose employee names — payroll records are keyed by agency, title, pay frequency, and pay date. There is no employee-name search. For names, or pay for a whole year, use [`search_annual_payroll`](#search_annual_payroll).
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -226,6 +227,33 @@ Search NYC payroll records. **Requires `fiscal_year` or `calendar_year`.**
 | `page_size` | number | no | `50` | Results per page |
 
 *Either `fiscal_year` or `calendar_year` is required (enforced).
+
+---
+
+### `search_annual_payroll`
+
+What City employees were paid in each fiscal year, names included. It answers only from [BetaNYC's copy](#yearly-payroll) of the City's yearly payroll file; without the copy it says so, and asks nobody else.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `name` | string | no | — | Employee's name, in any case and order: `last first` or `first last`. Extra spaces and signs do not matter |
+| `name_match` | string | no | `words` | `words`: whole words of the name. `starts_with`: the start of each word is enough |
+| `agency` | string | no | — | Agency name, or its payroll number, e.g. `"056"` for NYPD. Words that several agencies have find them all, and the answer lists them |
+| `title` | string | no | — | Job title (partial match) |
+| `borough` | string | no | — | Borough of the workplace |
+| `fiscal_year` | string | no | — | e.g. `"2026"` |
+| `pay_basis` | string | no | — | `per Annum`, `per Day`, `per Hour` or `Prorated Annual` |
+| `leave_status` | string | no | — | On June 30: `ACTIVE`, `CEASED`, `ON LEAVE`, `ON SEPARATION LEAVE` or `SEASONAL` |
+| `amount_min` / `amount_max` | number | no | — | Pay range, in dollars |
+| `amount_of` | string | no | `total` | The pay that range looks at: `total`, `regular`, `overtime`, `other` or `base_salary`. With it, the list is sorted by that pay, largest first |
+| `group_by` | string | no | — | Totals by `agency`, `title`, `fiscal_year` or `borough` instead of records |
+| `page` | number | no | `1` | Pagination |
+| `page_size` | number | no | `50` | Results per page (max 1000) |
+
+```
+search_annual_payroll(agency="Fire Department", title="paramedic", fiscal_year="2026")
+search_annual_payroll(group_by="agency", fiscal_year="2026", amount_of="overtime")
+```
 
 ---
 
@@ -334,7 +362,7 @@ Natural-language questions this MCP can answer today, by persona:
 
 - **Budget analyst:** "What was the NYPD's adopted budget for FY2026, broken down by budget code?" — `search_budget` returns budget lines by agency, department, budget code, and fiscal year (`get_agency_spending` gives the companion "what did they actually spend" view).
 
-- **Labor/compensation reporter:** "What did FDNY paramedics earn in FY2026, and which pay frequencies show the most supplemental pay?" — `search_payroll` filters by agency, job title, pay frequency, pay date, and amount range.
+- **Labor/compensation reporter:** "What did FDNY paramedics earn in FY2026, and which pay frequencies show the most supplemental pay?" — `search_payroll` filters by agency, job title, pay frequency, pay date, and amount range. On a server with BetaNYC's copy, `search_annual_payroll` gives each employee's pay for the year, and totals by title.
 
 - **Fiscal-policy researcher:** "How much revenue did the Department of Finance collect in FY2025, grouped by revenue category?" — `search_revenue` filters by agency, revenue category/class/source, fund class, and fiscal year.
 
@@ -441,9 +469,9 @@ The list is public: [BetaNYC/mcp-notices](https://github.com/BetaNYC/mcp-notices
 
 ## BetaNYC's copies of the data
 
-A server can answer spending, contracts, budget and revenue questions from files instead of the live API. This is **off** unless `CHECKBOOK_LOCAL_DATA_DIR` is set, and the server itself never downloads the files (a script you run [does](#getting-the-files-betanyc-made)). When it is off, the only difference is that `about_data` lists the copies as not available on this server. Payroll always comes from the live API.
+A server can answer spending, contracts, budget, revenue and yearly payroll questions from files instead of the live API. This is **off** unless `CHECKBOOK_LOCAL_DATA_DIR` is set, and the server itself never downloads the files (a script you run [does](#getting-the-files-betanyc-made)). When it is off, the only difference is that `about_data` lists the copies as not available on this server. `search_payroll` always asks the live API; the yearly payroll with names comes only from a file.
 
-Each table is its own file and works without the others. If one is missing or damaged, its questions go to the live API, and the answers say so. NYCHA's budget and revenue, and NYCEDC's and NYCHA's spending, have no live version in this server, so there you get a plain error.
+Each table is its own file and works without the others. If one is missing or damaged, its questions go to the live API, and the answers say so. NYCHA's budget and revenue, NYCEDC's and NYCHA's spending, and the yearly payroll have no live version in this server, so there you get a plain error.
 
 ### Spending
 
@@ -579,6 +607,18 @@ Most dollars that do not match are on checks without a budget code. The others a
 * **Sub-vendor records are left out of payments.**
 * **The awards and the name list** come with this program, in `data/council/`: `council_awards.csv.gz` (fiscal years 2009 and 2011 to 2027) and `payee_names.csv`. `about.json` has the day they were copied and the commit. A recipient without a payee in the list gets its awards and no payments, and the answer says so.
 
+### Yearly payroll
+
+`search_annual_payroll` answers from the City's own yearly file, [Citywide Payroll Data (Fiscal Year)](https://data.cityofnewyork.us/d/k397-673e), which the Office of Payroll Administration publishes on NYC Open Data. It is not Checkbook NYC's payroll.
+
+* **Names are as the City publishes them.** Nothing is hidden. The City itself withholds some, mostly of police and district attorney staff: they are `XXX` or blank.
+* **A record is not a person.** It is one employee at one agency in one fiscal year. Someone with two jobs has two records that year. The same name can be several people.
+* **Regular, overtime and other pay are kept apart.** `total_paid` is the three together, added up by BetaNYC. `base_salary` is a rate, for a year, a day or an hour, and is never added up.
+* **BetaNYC added one agency name.** The City's file has no agency names in 2026, and no payroll numbers in 2015 to 2017 and part of 2014. `agency` and `agency_number` fill in the one from the other, with the agency's newest name in every year. `agency_name` and `payroll_number` stay as the City wrote them.
+* **The Department of Education has several payrolls**, such as pedagogical, per session and administration. Asking for the department counts them all and lists them.
+* **Do not compare overtime hours before and after fiscal year 2023.** The City counts them another way since then. Overtime dollars can be compared.
+* **Nearly all records of 2014 have no borough.**
+
 ### Settings
 
 | Variable | Normal | What it does |
@@ -608,7 +648,7 @@ Two questions run at a time; up to 40 wait, at most 20 seconds each. A big quest
 
 ### Getting the files BetaNYC made
 
-BetaNYC publishes its files as [releases](https://github.com/BetaNYC/nyc-checkbook-mcp/releases) of this repository named `data-` and a date, about 1.1 GB in all. From a clone of the version you run, with Node 18.15 or newer:
+BetaNYC publishes its files as [releases](https://github.com/BetaNYC/nyc-checkbook-mcp/releases) of this repository named `data-` and a date, about 1.3 GB in all. From a clone of the version you run, with Node 18.15 or newer:
 
 ```bash
 npm install && npm run build
@@ -646,6 +686,14 @@ node scripts/local-data/build-table.mjs --table contracts --input 'download/*.cs
 
 The spending script stops at an agency name it does not know. Add the name to `scripts/local-data/agency-codes.json`: under its code if you can confirm it, otherwise under `unresolved`. The budget and revenue tables stop the same way: add the spelling to `agency-codes.json`, or to `NO_CODE` in `scripts/local-data/tables.mjs` if it has no code.
 
+The yearly payroll is one file from [NYC Open Data](https://data.cityofnewyork.us/d/k397-673e), as CSV, in one piece or more:
+
+```bash
+node scripts/local-data/build-table.mjs --table payroll-annual --input 'download/*.csv' --out DATA_DIR --data-date 2026-12-26 --expect-rows 7337410
+```
+
+It checks the records and every amount column in each fiscal year.
+
 ### Refreshing the files every week
 
 An answer says its copy is old after 14 days. `scripts/local-data/refresh.mjs` makes a new set of files from new downloads and the saved older ones. It sends nothing: `scripts/local-data/feeds.mjs` asks for the files on the [data feeds page](https://www.checkbooknyc.com/data-feeds), or a person does.
@@ -664,6 +712,8 @@ node scripts/local-data/refresh.mjs check SAVED BUILDS                          
 2. **Add** each download with `--rows`, the count the site gave. A file with a lost or new column, another year or another count is refused, and so is the same file twice. `SAVED` keeps every download, or with `--in-place` notes where it is. If the site has nothing yet for a year that just began, use `--rows 0` and no file. To replace a download of the same day, move its folder out of `SAVED` first.
 3. **Build.** It makes `BUILDS/<today>`, with the newest download of each year. Tables with no newer download are copied from the last build. `report.md` in it shows every year or kind whose records or money changed.
 4. **Publish** that folder with `publish.mjs`.
+
+The yearly payroll has no week. Once a year, when the City has published a new one, a person files it: `refresh.mjs add SAVED payroll-annual FILE... --rows N`. The next build takes it, and every later build copies it on. `publish.mjs` keeps the last release's when the folder has none. `ask` and `check` never mention it, and `feeds.mjs` never asks for it.
 
 These stop a build, and the last one stays as it is: a closed year whose records or money moved by more than 1%; this year or last year with over 1% fewer records; a year that is gone; a kind of contract with over 1% fewer records or less money (not the pending ones: they come and go every day). That build is kept as `BUILDS/<today>-stopped-<time>`, with its report. If a person finds the change right, `--accept budget:2024` lets it through.
 

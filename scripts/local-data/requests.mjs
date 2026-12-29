@@ -44,6 +44,16 @@ const LIST = {
 export const REQUESTS = Object.fromEntries(
   Object.entries(LIST).map(([table, r]) => [table, { table, edition: TABLES[table]?.edition, columns: TABLES[table]?.columns, money: TABLES[table]?.money, yearColumn: TABLES[table]?.yearly, ...r }]),
 );
+/** Tables that are not from Checkbook NYC and have no week: feeds.mjs never asks for them, `ask` and `check` never list them, and a
+ * release can be without them. A person files a new download (refresh.mjs add); a build takes it once, and every
+ * later build and release carries it on. A closed year is as for the others: City years, this one and the last still open. */
+export const BY_HAND = {
+  "payroll-annual": {
+    table: "payroll-annual", edition: TABLES["payroll-annual"].edition, columns: TABLES["payroll-annual"].columns, yearColumn: "fiscal_year",
+    money: ["regular_gross_paid", "total_ot_paid", "total_other_pay"], group: "fiscal_year", closedBefore: cityYear,
+  },
+};
+export const ALL_TABLES = { ...REQUESTS, ...BY_HAND };
 /** What two builds of a table are compared by, beside all its records: the records in the answers, and each sum. */
 export const COUNTED = "records in the answers";
 export function measuresOf({ money, leftOut, alsoSummed, onlyWhen = {} }) {
@@ -59,9 +69,9 @@ export function measuresOf({ money, leftOut, alsoSummed, onlyWhen = {} }) {
 /** Whether --accept can name it: a table, or one of its years or kinds. */
 export function acceptable(text) {
   const [table, group, ...more] = text.split(":");
-  if (!Object.hasOwn(REQUESTS, table) || more.length) return false;
+  if (!Object.hasOwn(ALL_TABLES, table) || more.length) return false;
   if (group === undefined) return true;
-  const { year, closedBefore, groups = ["all"] } = REQUESTS[table];
+  const { year, closedBefore, groups = ["all"] } = ALL_TABLES[table];
   return year || closedBefore ? /^\d{4}$/.test(group) : groups.includes(group);
 }
 /** A download of every year at once. Only the City's spending has one: the first file, of December 2026. */
@@ -78,4 +88,4 @@ export function requestsOn(day) {
   });
 }
 /** The request an id stands for, or undefined. */
-export const requestOf = (id, day) => (id === ALL_YEARS ? { id, table: "spending" } : requestsOn(day).find((r) => r.id === id));
+export const requestOf = (id, day) => (id === ALL_YEARS ? { id, table: "spending" } : Object.hasOwn(BY_HAND, id) ? { id, table: id } : requestsOn(day).find((r) => r.id === id));

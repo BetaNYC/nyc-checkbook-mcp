@@ -67,6 +67,8 @@ export interface CopyTable {
   years?: string;
   /** What BetaNYC did to the data, for the Source line. */
   changes: string;
+  /** Said under an answer instead of the usual words about Checkbook NYC, for a table that is not from there. */
+  disclaimer?: string;
   /** By API criterion name. */
   filters: Readonly<Record<string, Filter>>;
   /** Inputs that can be a name here but only a code in the live API, with how such a code looks. */

@@ -32,7 +32,7 @@ import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { assetUrl, compareTags, get, isTag, manifestText, newestTag, readCurrent, readManifest, retry, serverTables, sha256Of, size } from "./release.mjs";
+import { assetUrl, compareTags, get, isTag, manifestText, newestTag, OPTIONAL, readCurrent, readManifest, retry, serverTables, sha256Of, size } from "./release.mjs";
 
 const note = (line) => process.stderr.write(`${line}\n`);
 const unique = () => `${process.pid}-${Date.now().toString(36)}`;
@@ -361,12 +361,14 @@ async function update(server, root, source, waits, last, inUse, bad) {
     }
   }
   const tables = release.tables.length;
+  // One that a release can be without is only in the notes above.
+  const lacks = release.lacks.filter((n) => !OPTIONAL.includes(n));
   const parts = [
     release.release ?? "from a folder",
     `${tables} table${tables === 1 ? "" : "s"}`,
     ...(todo.length && todo.length < tables ? [`${todo.length} changed`] : []),
     ...(kept.length ? [`kept ${kept.join(" and ")}`] : []),
-    ...(release.lacks.length ? [`none for ${release.lacks.join(" and ")}`] : []),
+    ...(lacks.length ? [`none for ${lacks.join(" and ")}`] : []),
     ...(old.n ? [`${old.n} old file${old.n === 1 ? "" : "s"} ${size(old.bytes)}`] : []),
   ];
   return `${todo.length ? "OK" : "none newer"} (${parts.join(", ")})`;

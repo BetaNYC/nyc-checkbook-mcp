@@ -58,6 +58,7 @@ const EXPECTED_TOOLS = [
   "search_spending",
   "search_budget",
   "search_payroll",
+  "search_annual_payroll",
   "search_revenue",
   "get_agency_spending",
   "search_nycedc_contracts",

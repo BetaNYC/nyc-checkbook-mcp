@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { DuckDBInstance } from "@duckdb/node-api";
-import { assetsOf, compareTags, hasAsset, isTag, MANIFEST_FORMAT, manifestText, newestTag, readCurrent, readManifest, READS_FROM, REPO, serverTables, sha256Of, size, wrongColumns } from "./release.mjs";
+import { assetsOf, compareTags, hasAsset, isTag, MANIFEST_FORMAT, manifestText, newestTag, OPTIONAL, readCurrent, readManifest, READS_FROM, REPO, serverTables, sha256Of, size, wrongColumns } from "./release.mjs";
 
 const { values: o, positionals } = parseArgs({
   allowPositionals: true,
@@ -35,6 +35,13 @@ const version = o["code-version"] ?? READS_FROM;
 if (!/^\d+\.\d+\.\d+$/.test(version)) fail("--code-version must be like 1.10.0");
 if (o.release !== undefined && !isTag(o.release)) fail("--release must be data-YYYY-MM-DD, or data-YYYY-MM-DD.2 for a second one that day");
 const server = await serverTables();
+/** The tables that are not Checkbook NYC's say so in the manifest themselves. */
+const SOURCES = {
+  "payroll-annual": {
+    name: "Citywide Payroll Data (Fiscal Year), NYC Open Data", publisher: "Office of Payroll Administration (OPA)", url: "https://data.cityofnewyork.us/d/k397-673e",
+    changes: "BetaNYC modified this data: it wrote the City's file into a smaller one, every record and field kept, and added agency, agency_number, total_paid and name_key.",
+  },
+};
 
 // The release before this one.
 let before;
@@ -53,7 +60,19 @@ const tables = {};
 let lastDay = "";
 for (const [name, spec] of server.specs) {
   const at = join(built, name, "current.json");
-  if (!existsSync(at)) fail(`${name} is missing: a release has every table this version reads`);
+  const byHand = OPTIONAL.includes(name);
+  const dayOf = (t) => t.data_date_to ?? t.data_date;
+  const old = before && Object.hasOwn(before.tables, name) ? before.tables[name] : undefined;
+  if (!existsSync(at) && !byHand) fail(`${name} is missing: a release has every table this version reads`);
+  // One that comes once a year, and not into every BUILT_DIR: the last release's goes on as it is, also when the folder's is older.
+  if (byHand && (!existsSync(at) || (old && dayOf(old.current) > dayOf(JSON.parse(readFileSync(at, "utf8")))))) {
+    console.error(old ? `${name} in the folder is older or missing: the last release's goes on.` : `${name} is not in the folder and was in no release: left out.`);
+    if (old) {
+      readCurrent(server, name, old.current);
+      tables[name] = { ...old, carried: true };
+    }
+    continue;
+  }
   const current = JSON.parse(readFileSync(at, "utf8"));
   const table = readCurrent(server, name, current);
   const path = join(built, name, table.file);
@@ -68,10 +87,9 @@ for (const [name, spec] of server.specs) {
   if (wrong) fail(wrong);
   const day = server.lastDownload(table);
   if (day > lastDay) lastDay = day;
-  const old = before && Object.hasOwn(before.tables, name) ? before.tables[name] : undefined;
-  if (old && (old.current.data_date_to ?? old.current.data_date) > day) fail(`${name} was downloaded on ${day}, before the last release's`);
+  if (old && dayOf(old.current) > day) fail(`${name} was downloaded on ${day}, before the last release's`);
   const same = old?.current.sha256 === table.sha256 && old.bytes === bytes;
-  tables[name] = { current, bytes, columns, release: same ? old.release : undefined, asset: same ? old.asset : table.file };
+  tables[name] = { current, bytes, columns, release: same ? old.release : undefined, asset: same ? old.asset : table.file, ...(byHand && { source: SOURCES[name] }) };
 }
 c.closeSync();
 db.closeSync();
@@ -85,13 +103,15 @@ if (o.previous === undefined || o.publish) {
   for (const t of Object.values(tables).filter((x) => x.release !== tag)) {
     if (!releases.has(t.release)) releases.set(t.release, await assetsOf(t.release));
     if (hasAsset(releases.get(t.release), t.asset, t.bytes, t.current.sha256)) continue;
+    if (t.carried) fail(`${t.release} no longer has ${t.asset}, and the folder has no copy of it: put it back in BUILT_DIR`);
     console.log(`${t.release} no longer has ${t.asset}: it is uploaded again.`);
     Object.assign(t, { release: tag, asset: t.current.file });
   }
 } else if (before) console.log("Not checked: whether the earlier releases still have the files that did not change.");
+for (const t of Object.values(tables)) delete t.carried;
 const upload = Object.entries(tables).filter(([, t]) => t.release === tag);
 // The same content downloaded on a later day is news: the answers give that day.
-if (!upload.length && Object.entries(tables).every(([name, t]) => isDeepStrictEqual(t.current, before.tables[name].current))) fail(`nothing changed since ${before.release}`);
+if (!upload.length && Object.entries(tables).every(([name, t]) => isDeepStrictEqual(t.current, before.tables[name]?.current))) fail(`nothing changed since ${before.release}`);
 const manifest = {
   format: MANIFEST_FORMAT,
   release: tag,
@@ -106,7 +126,7 @@ const count = (n) => n.toLocaleString("en-US");
 const notes = `Data files for [nyc-checkbook-mcp](https://github.com/${REPO}), for people who run the server themselves. Version ${version} or newer reads them. This is not a release of the program.
 
 **Source.** [Checkbook NYC](https://www.checkbooknyc.com/data-feeds), published by the New York City Comptroller. BetaNYC modified the data: it wrote the downloads into smaller files. Names and notes are as Checkbook NYC publishes them. The spending copies have every field; the contracts copies leave some out. What changed in each table is in [DATA-SOURCES.json](https://github.com/${REPO}/blob/main/DATA-SOURCES.json). The official record is Checkbook NYC.
-
+${Object.values(tables).filter((t) => t.source).map((t) => `\nOne table is not from Checkbook NYC: [${t.source.name}](${t.source.url}), published by the ${t.source.publisher}. ${t.source.changes} Employees' names are as the City publishes them.\n`).join("")}
 | Table | Records | Downloaded | Size | File |
 |---|---|---|---|---|
 ${Object.entries(tables).map(([name, t]) => `| ${name} | ${count(t.current.rows)} | ${t.current.data_date}${t.current.data_date_to ? ` to ${t.current.data_date_to}` : ""} | ${size(t.bytes)} | ${t.release === tag ? "in this release" : `not changed: in ${t.release}`} |`).join("\n")}
@@ -122,7 +142,7 @@ for (const [name, content] of [["manifest.json", text], ["notes.md", notes]]) {
 }
 const files = upload.map(([name, t]) => join(built, name, t.asset));
 const args = ["release", "create", tag, join(out, "manifest.json"), ...files, "--repo", REPO, "--title", `Data files ${tag.slice(5)}`, "--notes-file", join(out, "notes.md"), "--latest=false"];
-console.log(`${tag}: ${upload.length} of ${server.specs.size} files to upload, ${size(upload.reduce((n, [, t]) => n + t.bytes, 0))}. For version ${version} or newer.`);
+console.log(`${tag}: ${upload.length} of ${Object.keys(tables).length} files to upload, ${size(upload.reduce((n, [, t]) => n + t.bytes, 0))}. For version ${version} or newer.`);
 for (const [name, t] of Object.entries(tables)) console.log(`  ${name}: ${count(t.current.rows)} records, ${size(t.bytes)}, ${t.release === tag ? "new" : `in ${t.release}`}`);
 console.log(`Manifest and notes: ${out}`);
 

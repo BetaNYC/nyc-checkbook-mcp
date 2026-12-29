@@ -9,7 +9,7 @@
  * rules, and the smart_search availability handling) match the live
  * CheckbookNYC API as verified in PR #4 (2026-07-06): the Budget year
  * criterion is "year" (not "fiscal_year"); payroll exposes no employee-name
- * fields; smart_search returns a structured unavailability result when the
+ * fields (the yearly file behind search_annual_payroll has them); smart_search returns a structured unavailability result when the
  * WAF/JS-rendered web endpoint is unusable server-side.
  */
 
@@ -25,6 +25,7 @@ import { readCouncilFiles, type CouncilFiles } from "./council-files.js";
 import { COUNCIL_SOURCE, followTheMoney } from "./follow-money.js";
 import { BUDGET_LINE, budgetLines } from "./budget-spending.js";
 import { CITY_BUDGET, CITY_REVENUE, NYCHA_BUDGET, NYCHA_REVENUE } from "./local-budget.js";
+import { ANNUAL_PAYROLL } from "./local-payroll.js";
 import { NYCHA_SPENDING } from "./local-other-spending.js";
 import { checkLiveRanges, checkValues, liveLimits } from "./local-tables.js";
 import { CITY_CONTRACTS, CITY_PENDING, NYCEDC_CONTRACTS, NYCHA_CONTRACTS } from "./local-contracts.js";
@@ -38,12 +39,14 @@ import {
 import {
   pageSchema, pageSizeSchema, fiscalYearSchema, AGENCY_CODE, VENDOR_NAME_TIP, RESELLER_TIP, CONTRACT_FIELDS, agencyCodeSchema, liveSchema, CONTRACTS_COPY_TIP,
   ENTITY_COPY_TIP, COPY_TIP, cityCopyShape, nychaCopyShape, nycedcCopyShape, budgetCopyShape, revenueCopyShape, BUDGET_COPY_TIP, SPENDING_GROUPS, otherSpendingShape, allFieldsShape,
-  copyPageSizeSchema, codeFilter, categorySchema, ifCopy, spendingFilters, copyFilters, VENDOR_ALIAS_HINT, strictSchema,
+  annualPayrollShape, copyPageSizeSchema, codeFilter, categorySchema, ifCopy, spendingFilters, copyFilters, VENDOR_ALIAS_HINT, strictSchema,
 } from "./schemas.js";
 import {
   spendingCriteria, spendingPage, SUM_LIMIT_MAX, spendingSum, copyOrLive, checkCategory, checkStatusFilters, cityFromCopy, categoryOf, oneFromCopy, nychaFromCopy, nycedcFromCopy,
   OTHER_COPIES, budgetOrRevenue, checkCityOnly, entitySpending, usedCopyOnly,
 } from "./copy-answers.js";
+
+import { annualPayroll } from "./payroll-answers.js";
 
 // For the tests and scripts/check-default-columns.mjs.
 export { answerProvenance, failure, showing } from "./answers.js";
@@ -197,6 +200,7 @@ function checkbookTools(local: LocalSpending | undefined, council: CouncilFiles 
   const contracts = local?.store.names.includes(CITY_CONTRACTS.spec.name) ? local : undefined;
   const others = local?.store.names.includes(NYCHA_SPENDING.spec.name) ? local : undefined;
   const budgets = local?.store.names.includes(CITY_BUDGET.spec.name) ? local : undefined;
+  const payroll = local?.store.names.includes(ANNUAL_PAYROLL.spec.name) ? local : undefined;
   return [
     defineTool(
       "smart_search",
@@ -525,7 +529,8 @@ function checkbookTools(local: LocalSpending | undefined, council: CouncilFiles 
           "Search NYC payroll records by agency, job title, pay frequency, pay date, or amount range. " +
           "Requires fiscal_year or calendar_year. " +
           "NOTE: no employee names, and no search by name. Each row is one unnamed payment; several can share " +
-          "an agency, title and pay date, so one is not the group's total.",
+          "an agency, title and pay date, so one is not the group's total. " +
+          "For an employee by name, or pay for a whole year, use search_annual_payroll.",
         inputSchema: strictSchema({
           fiscal_year: z
             .string()
@@ -577,6 +582,21 @@ function checkbookTools(local: LocalSpending | undefined, council: CouncilFiles 
           if (amount) criteria.push(amount);
           return runSearch("search_payroll", "Payroll", DEFAULT_COLUMNS["Payroll"], criteria, input.page, input.page_size, limits ? { live_limits: limits } : undefined, local && signal);
         })
+    ),
+
+    // Listed without a copy too: it then says that it needs one.
+    defineTool(
+      "search_annual_payroll",
+      {
+        annotations: readOnlyAnnotations(false, "Search yearly payroll, with names"),
+        description:
+          "What City employees were paid in each fiscal year since 2014, by name, agency, job title, borough or pay, with totals; group_by adds up regular, overtime and other pay. " +
+          "One record is one employee at one agency in one year, not one person. From BetaNYC's copy of the City's yearly payroll file on NYC Open Data, not from Checkbook NYC. " +
+          "For single payments by pay date, use search_payroll." +
+          (payroll ? "" : " This server has no copy, so it cannot answer."),
+        inputSchema: strictSchema(annualPayrollShape),
+      },
+      async (input, { signal }) => guard(() => annualPayroll(payroll, input, signal))
     ),
 
     defineTool(
