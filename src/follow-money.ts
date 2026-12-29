@@ -186,16 +186,19 @@ async function answer(store: LocalStore, council: CouncilFiles | undefined, { or
   const linked = groups.flatMap((g) => g.payees);
 
   // One row per year.
-  const years = [...new Set([...byYear, ...vendorYears].map((r) => (r.y === null ? "not registered yet" : String(r.y))).concat(awards.map((a) => a.fiscal_year)))].sort();
+  const years = [...new Set([...byYear, ...vendorYears].map((r) => (r.y === null ? "not registered yet" : String(r.y))).concat(awards.map((a) => a.fiscal_year), year ?? []))].sort();
   // A year a file does not have is not a year with nothing.
   const awardYears = council?.years() ?? new Set<string>();
   const firstContract = Number(contracts.facts[0].find((r) => r.k === "first year")?.n);
-  let unknown = false;
+  let unknown = !!council && !year && covered.some((y) => !awardYears.has(String(y)));
   const known = <T,>(has: boolean, value: T, what: string): T | string => {
     if (has) return value;
     unknown = true;
     return `not known: the ${what} does not have this year`;
   };
+  // The year asked for can be one that a file lacks: then its total is not known either.
+  const statusOf = (list: readonly Award[]) => known(!year || awardYears.has(year), byStatus(list), "awards file");
+  const contractsKnown = !year || Number(year) >= firstContract;
   const rows = years.map((y) => {
     const real = /^\d{4}$/.test(y);
     const paid = byYear.find((r) => String(r.y) === y);
@@ -218,7 +221,7 @@ async function answer(store: LocalStore, council: CouncilFiles | undefined, { or
     : !names.length
       ? `No payment was found under ${groups.length > 1 ? "any name of this EIN" : "this name"}: the list links no City payee to it. That is not proof that the City did not pay it: it can be paid under another name${others.length ? ", or through a sponsor" : ""}.`
       : !byYear.length && !contractCount
-        ? `The linked payee has no payments and no contracts${year ? ` in fiscal year ${year}` : ""} in the copies.`
+        ? `The linked payee has no payments${contractsKnown ? " and no contracts" : ""}${year ? ` in fiscal year ${year}` : ""} in the copies.`
         : !groups.some((g) => g.rows.length)
           ? "This organization is in the list, and has no award in the awards file."
           : "";
@@ -226,8 +229,8 @@ async function answer(store: LocalStore, council: CouncilFiles | undefined, { or
     asked,
     answered_from: copies,
     organization: { name: org?.names[0] ?? payees[0], ein: org?.ein ?? "", ...(org && org.names.length > 1 ? { other_spellings_in_the_council_file: org.names.slice(1, 11) } : {}) },
-    ...(groups.length > 1 ? { names_with_this_ein: namesWithEin(groups, awardsOf, byPayee) } : {}),
-    ...(others.length ? { other_names_with_this_ein_not_counted: otherNames(org!.ein, others, awardsOf) } : {}),
+    ...(groups.length > 1 ? { names_with_this_ein: namesWithEin(groups, awardsOf, statusOf, byPayee, year) } : {}),
+    ...(others.length ? { other_names_with_this_ein_not_counted: otherNames(org!.ein, others, awardsOf, statusOf) } : {}),
     how_the_names_were_matched: org
       ? linked.map((p) => ({ council_name: p.council_name, payee_name: p.payee_name, matched_how: p.matched_how, date: p.date, ...(p.note ? { note: p.note } : {}) }))
       : [{ payee_name: payees[0], matched_how: "the name you wrote is this payee's; no Council award is linked to it" }],
@@ -245,38 +248,55 @@ async function answer(store: LocalStore, council: CouncilFiles | undefined, { or
       ...(linked.some((p) => p.note) ? ["A payee name here fits another EIN too: see its note. So the payments and contracts can be another organization's, in part or in all."] : []),
       ...(contractCount ? ["A contract is in the year it was registered, which BetaNYC worked out from its date. A master agreement's amount is a ceiling, so it is counted and not added up. Delivery orders are left out: the file has no amounts for them."] : []),
     ],
-    totals: { city_payments: dollars(total), checks: byYear.reduce((n, r) => n + Number(r.n), 0), contracts_and_orders_and_master_agreements: contractCount, ...(council ? { council_awards: byStatus(awards) } : {}) },
+    totals: { city_payments: dollars(total), checks: byYear.reduce((n, r) => n + Number(r.n), 0), contracts_and_orders_and_master_agreements: known(contractsKnown, contractCount, "contracts copy"), ...(council ? { council_awards: statusOf(awards) } : {}) },
     ...(byPayee.length > 1 ? { payments_by_payee_name: byPayee.map((r) => ({ payee_name: r.name, amount: r.amount, checks: Number(r.n) })) } : {}),
     by_fiscal_year: rows,
-    ...(council ? { council_awards_listed: `${Math.min(limit, awards.length)} of ${awards.length}, newest year first, then largest`, council_awards: [...awards].sort((a, b) => b.fiscal_year.localeCompare(a.fiscal_year) || (amountOf(b) > amountOf(a) ? 1 : amountOf(b) < amountOf(a) ? -1 : 0)).slice(0, limit) } : {}),
-    contracts_listed: `${list.length} of ${contractCount}, newest first${contractCount > list.length ? ". For more, raise limit, or use search_contracts with vendor_name" : ""}`,
+    ...(council ? { council_awards_listed: known(!year || awardYears.has(year), `${Math.min(limit, awards.length)} of ${awards.length}, newest year first, then largest`, "awards file"), council_awards: [...awards].sort((a, b) => b.fiscal_year.localeCompare(a.fiscal_year) || (amountOf(b) > amountOf(a) ? 1 : amountOf(b) < amountOf(a) ? -1 : 0)).slice(0, limit) } : {}),
+    contracts_listed: known(contractsKnown, `${list.length} of ${contractCount}, newest first${contractCount > list.length ? ". For more, raise limit, or use search_contracts with vendor_name" : ""}`, "contracts copy"),
     contracts: list,
   });
 }
 
 const NAMES_SHOWN = 25;
-/** Each name of an EIN apart, the one with the most awards first. */
-function namesWithEin(groups: readonly Group[], awardsOf: (g: Group) => Award[], byPayee: readonly LocalRow[]) {
-  const sorted = [...groups].sort((a, b) => b.rows.length - a.rows.length);
+const OTHERS_SHOWN = 10;
+type StatusOf = (list: readonly Award[]) => ReturnType<typeof byStatus> | string;
+/**
+ * Each name of an EIN apart, the one with the most awards first, all of it in the year asked for. What is cut off is added up, so the
+ * parts are the total.
+ */
+function namesWithEin(groups: readonly Group[], awardsOf: (g: Group) => Award[], statusOf: StatusOf, byPayee: readonly LocalRow[], year: string | undefined) {
+  const payeesOf = (some: readonly Group[]) => some.flatMap((g) => [...new Set(g.payees.map((p) => p.payee_name.toUpperCase()))]);
+  const paidTo = (some: readonly Group[], but: readonly string[] = []) => {
+    const names = new Set(payeesOf(some));
+    const paid = byPayee.filter((r) => names.has(String(r.name).toUpperCase()) && !but.includes(String(r.name).toUpperCase()));
+    return { linked: names.size > 0, cents: paid.reduce((n, r) => n + cents(r.amount), 0n), checks: paid.reduce((n, r) => n + Number(r.n), 0) };
+  };
+  const money = (p: ReturnType<typeof paidTo>) => (p.linked ? { amount: dollars(p.cents), checks: p.checks } : "no payee is linked to this name");
+  const each = groups.map((g) => ({ g, awards: awardsOf(g), paid: paidTo([g]) }));
+  const active = each.filter((x) => x.awards.length || x.paid.checks).sort((a, b) => b.awards.length - a.awards.length || (b.paid.cents > a.paid.cents ? 1 : b.paid.cents < a.paid.cents ? -1 : 0));
+  const [shown, rest] = [active.slice(0, NAMES_SHOWN), active.slice(NAMES_SHOWN)];
+  const without = each.length - active.length;
+  const what = typeof statusOf([]) === "string" ? "payments" : "awards or payments";
+  // One payee can be linked to two names: its payments are at each of them, and once in the total.
+  const linked = payeesOf(shown.map((x) => x.g));
+  const twice = byPayee.filter((r) => linked.filter((n) => n === String(r.name).toUpperCase()).length > 1);
   return {
-    showing: `${Math.min(NAMES_SHOWN, groups.length)} of ${groups.length}, most awards first`,
-    names: sorted.slice(0, NAMES_SHOWN).map((g) => {
-      const mine = new Set(g.payees.map((p) => p.payee_name.toUpperCase()));
-      const paid = byPayee.filter((r) => mine.has(String(r.name).toUpperCase()));
-      return {
-        name: g.names[0], council_awards: byStatus(awardsOf(g)),
-        city_payments: mine.size ? { amount: dollars(paid.reduce((n, r) => n + cents(r.amount), 0n)), checks: paid.reduce((n, r) => n + Number(r.n), 0) } : "no payee is linked to this name",
-      };
-    }),
+    showing: `${shown.length} of the ${active.length} names with ${what}${year ? ` in fiscal year ${year}` : ""}, ${what === "payments" ? "largest payments" : "most awards"} first${without ? `. ${without} more ${without === 1 ? "name has" : "names have"} no ${what}` : ""}`,
+    names: shown.map((x) => ({ name: x.g.names[0], council_awards: statusOf(x.awards), city_payments: money(x.paid) })),
+    ...(rest.length ? { names_not_shown: { names: rest.length, council_awards: statusOf(rest.flatMap((x) => x.awards)), city_payments: money(paidTo(rest.map((x) => x.g), linked)) } } : {}),
+    ...(twice.length ? { payees_linked_to_more_than_one_name: { payees: twice.map((r) => r.name), note: "The payments to these payees are at each name they are linked to, and only once in the totals. So do not add up the payments of the names." } } : {}),
   };
 }
 /** What else has the EIN of the name asked for: how many names, and their awards. Not their payments, which are not this group's. */
-function otherNames(ein: string, others: readonly Group[], awardsOf: (g: Group) => Award[]) {
-  const each = others.map((g) => ({ g, awards: awardsOf(g) })).filter((x) => x.awards.length || x.g.payees.length).sort((a, b) => b.awards.length - a.awards.length);
+function otherNames(ein: string, others: readonly Group[], awardsOf: (g: Group) => Award[], statusOf: StatusOf) {
+  const each = others.map((g) => ({ g, awards: awardsOf(g) })).filter((x) => x.awards.length).sort((a, b) => b.awards.length - a.awards.length);
+  const rest = each.slice(OTHERS_SHOWN);
+  const all = statusOf(each.flatMap((x) => x.awards));
   return {
     ein, ...(ein === CITY_EIN ? { note: "This is the City of New York's own EIN. The Council's file has it on awards to its schools, agencies and others." } : {}),
-    names: each.length, council_awards: byStatus(each.flatMap((x) => x.awards)),
-    with_the_most_awards: each.slice(0, 10).map(({ g, awards }) => ({ name: g.names[0], council_awards: byStatus(awards) })),
+    names: others.length, council_awards: all, ...(typeof all === "string" ? {} : { names_with_awards: each.length }),
+    with_the_most_awards: each.slice(0, OTHERS_SHOWN).map(({ g, awards }) => ({ name: g.names[0], council_awards: statusOf(awards) })),
+    ...(rest.length ? { names_not_shown: { names: rest.length, council_awards: statusOf(rest.flatMap((x) => x.awards)) } } : {}),
   };
 }
 

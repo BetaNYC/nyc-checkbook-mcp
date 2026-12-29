@@ -602,10 +602,11 @@ Most dollars that do not match are on checks without a budget code. The others a
 * **Names link the files.** Checkbook NYC has no EINs. BetaNYC keeps a list of which payee each award recipient is, in [New-York-City-Budget](https://github.com/BetaNYC/New-York-City-Budget). The answer says how each name was matched. A payee that only has the same name is listed and not counted.
 * **It does not guess.** When more than one organization fits, it lists them.
 * **A name gets only its own money.** One EIN can have several names in the Council's file: a group that changed its name, a fiscal sponsor and the groups it is paid for, the City's own schools and agencies, or a wrong EIN. Asked by name, the answer has the awards and payees of that name and its plain spelling variants. It says how many other names have the EIN and what they were awarded, and does not count them.
-* **Asked by EIN, it has every name together**, and each one apart. The City's own EIN, 13-6400434, is on hundreds of schools and agencies, so there you pick a name.
+* **Asked by EIN, it has every name together**, and each one apart: up to 25, the most awards in the year asked for first. The rest are added up in one line. The City's own EIN, 13-6400434, is on hundreds of schools and agencies, so there you pick a name.
 * **One payee name can fit two EINs.** Then the answer says so: the payments can be the other organization's.
 * **Awards, contracts and payments are never added together**, and awards are added up apart by status, such as cleared and pending.
 * **Sub-vendor records are left out of payments.**
+* **A year that a file lacks is "not known", never $0.** The awards file has no 2010.
 * **The awards and the name list** come with this program, in `data/council/`: `council_awards.csv.gz` (fiscal years 2009 and 2011 to 2027) and `payee_names.csv`. `about.json` has the day they were copied and the commit. A recipient without a payee in the list gets its awards and no payments, and the answer says so.
 
 ### Yearly payroll

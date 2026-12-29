@@ -222,7 +222,7 @@ test("follow_the_money: a name gets only its own awards and payments, and its EI
     const project = await get({ organization: "sponsored test project" });
     assert.deepEqual([project.totals.city_payments, project.totals.council_awards], ["0.00", [{ status: "Cleared", awards: 1, amount: "300.00" }, { status: "Pending", awards: 1, amount: "5.00" }]]);
     assert.match(project.what_is_missing, /^No payment was found under this name.*through a sponsor/);
-    assert.deepEqual(project.other_names_with_this_ein_not_counted, { ein: "777777777", names: 1, council_awards: [{ status: "Cleared", awards: 2, amount: "42.00" }], with_the_most_awards: [{ name: "Pretend Sponsor Inc.", council_awards: [{ status: "Cleared", awards: 2, amount: "42.00" }] }] });
+    assert.deepEqual(project.other_names_with_this_ein_not_counted, { ein: "777777777", names: 1, council_awards: [{ status: "Cleared", awards: 2, amount: "42.00" }], names_with_awards: 1, with_the_most_awards: [{ name: "Pretend Sponsor Inc.", council_awards: [{ status: "Cleared", awards: 2, amount: "42.00" }] }] });
     assert.ok(project.notes.some((n) => /fiscal sponsor can have been paid for it/.test(n)));
     assert.doesNotMatch(JSON.stringify(project), /4000/, "the sponsor's payments are nowhere in it");
     const sponsor = await get({ organization: "Pretend Sponsor" });
@@ -235,6 +235,77 @@ test("follow_the_money: a name gets only its own awards and payments, and its EI
     const twin = await get({ organization: "Twin Group", ein: "222222222" });
     assert.match(twin.how_the_names_were_matched[0].note, /also matches EIN 333333333/);
     assert.ok(twin.notes.some((n) => /fits another EIN too/.test(n)));
+  }, readCouncilFiles(files));
+});
+
+test("follow_the_money: a year asked for that a file lacks is said to be not known, also when nothing matches", async () => {
+  const d = newDir();
+  const notKnown = (what) => `not known: the ${what} does not have this year`;
+  try {
+    build(d, { rows: [check("MADE UP HELPERS INC", "7.00", { "Fiscal year": "2023", "Issue Date": "2023-01-05" }), check("MADE UP HELPERS INC", "1.00")] });
+    // The first contract is of fiscal year 2024.
+    buildTable(d, "contracts", [city({ "Prime Vendor": "OLD CONTRACT LLC", "Prime Contract Registration Date": "2024-01-05" })]);
+    await withCopies(d, async ({ ask }) => {
+      for (const organization of ["12-3456789", "Made Up Helpers", "Old Awards Group"]) {
+        const r = await ask("follow_the_money", { organization, fiscal_year: "2023" });
+        const j = r.json;
+        const paid = organization === "Old Awards Group" ? { amount: "0.00", checks: 0 } : { amount: "7.00", checks: 1 };
+        assert.deepEqual(j.by_fiscal_year, [{ fiscal_year: "2023", council_awards: notKnown("awards file"), city_payments: paid, contracts_registered: notKnown("contracts copy") }], organization);
+        assert.deepEqual([j.totals.council_awards, j.council_awards_listed, j.totals.contracts_and_orders_and_master_agreements, j.contracts_listed], [notKnown("awards file"), notKnown("awards file"), notKnown("contracts copy"), notKnown("contracts copy")]);
+        assert.ok(j.notes.some((n) => /Some years are not in every file/.test(n)));
+      }
+      // Its EIN's other names too.
+      const library = (await ask("follow_the_money", { organization: "Sample Library", fiscal_year: "2023" })).json;
+      assert.equal(library.other_names_with_this_ein_not_counted.council_awards, notKnown("awards file"));
+      // All years: the total says that the awards file lacks one of them.
+      assert.ok((await ask("follow_the_money", { organization: "Made Up Helpers" })).json.notes.some((n) => /Some years are not in every file/.test(n)));
+    }, undefined, council);
+    // A year that every file has, with nothing in it, is a real zero.
+    await asking(async ({ ask }) => {
+      const j = (await ask("follow_the_money", { organization: "Old Awards Group", fiscal_year: "2024" })).json;
+      assert.deepEqual([j.by_fiscal_year.map((y) => [y.fiscal_year, y.council_awards]), j.totals.council_awards], [[["2024", []]], []]);
+    });
+  } finally {
+    removeDir(d);
+  }
+});
+
+test("follow_the_money: the names of an EIN are picked by the year asked for, and with what is not shown they add up to the total", () => {
+  const files = join(dir, "council3");
+  mkdirSync(files);
+  writeFileSync(join(files, "about.json"), ABOUT);
+  const name = (i) => `Crowd ${String.fromCharCode(65 + (i % 26))}${String.fromCharCode(65 + Math.floor(i / 26))} Project`;
+  // 30 names with many awards in 2024 and one in 2025. "Quiet Branch" has one award of its life, in 2025, and it is the largest; "Two Branch" has two.
+  const crowd = Array.from({ length: 30 }, (_, i) => [...Array(3).fill(`2024,888888888,${name(i)},1,Local,,,Cleared,,F`), `2025,888888888,${name(i)},10,Local,,,Cleared,,F`]).flat();
+  const rows = [...crowd, "2025,888888888,Two Branch,5,Local,,,Cleared,,F", "2025,888888888,Two Branch,5,Local,,,Pending,,F", "2025,888888888,Quiet Branch,280000,Local,,,Cleared,,F", "2009,888888888,Gone Branch,3,Local,,,Cleared,,F"];
+  writeFileSync(join(files, "council_awards.csv.gz"), gzipSync(`${AWARDS}${rows.join("\n")}\n`));
+  // One payee under two names, and one under a name that is not shown.
+  writeFileSync(join(files, "payee_names.csv"), `${NAMES}888888888,Two Branch,TEST AGENCY,checked by a person,2026-12-28,\n888888888,Quiet Branch,TEST AGENCY,checked by a person,2026-12-28,\n888888888,Quiet Branch,SAMPLE LIBRARY,checked by a person,2026-12-28,\n`);
+  const sum = (lists) => lists.flat().filter((s) => s.status === "Cleared").reduce((n, s) => [n[0] + s.awards, n[1] + Number(s.amount)], [0, 0]);
+  return asking(async ({ ask }) => {
+    const j = (await ask("follow_the_money", { organization: "88-8888888", fiscal_year: "2025" })).json;
+    const n = j.names_with_this_ein;
+    assert.equal(n.showing, "25 of the 32 names with awards or payments in fiscal year 2025, most awards first. 1 more name has no awards or payments");
+    assert.deepEqual(n.names.slice(0, 2).map((x) => [x.name, x.city_payments]), [["Two Branch", { amount: "4000.00", checks: 1 }], ["Quiet Branch", { amount: "4020.00", checks: 2 }]]);
+    assert.equal(n.names_not_shown.names, 7);
+    assert.deepEqual(sum([...n.names, n.names_not_shown].map((x) => x.council_awards)), sum([j.totals.council_awards]));
+    assert.deepEqual(sum([j.totals.council_awards]), [32, 280305]);
+    assert.deepEqual([n.payees_linked_to_more_than_one_name.payees, j.totals.city_payments], [["TEST AGENCY"], "4020.00"]);
+    const o = (await ask("follow_the_money", { organization: "Two Branch", fiscal_year: "2025" })).json.other_names_with_this_ein_not_counted;
+    assert.deepEqual([o.names, o.names_with_awards, o.with_the_most_awards.length, o.names_not_shown.names], [32, 31, 10, 21]);
+    assert.deepEqual(sum([...o.with_the_most_awards, o.names_not_shown].map((x) => x.council_awards)), sum([o.council_awards]));
+    assert.deepEqual(sum([o.council_awards]), [31, 280300]);
+    // A year the awards file lacks: no name is said to have no awards.
+    const files4 = join(dir, "council4");
+    mkdirSync(files4);
+    writeFileSync(join(files4, "about.json"), ABOUT);
+    writeFileSync(join(files4, "payee_names.csv"), NAMES);
+    writeFileSync(join(files4, "council_awards.csv.gz"), gzipSync(`${AWARDS.split("\n")[0]}\n${rows.filter((x) => !x.startsWith("2024")).join("\n")}\n`));
+    await asking(async ({ ask: again }) => {
+      const lacks = (await again("follow_the_money", { organization: "88-8888888", fiscal_year: "2024" })).json;
+      assert.equal(lacks.names_with_this_ein.showing, "0 of the 0 names with payments in fiscal year 2024, largest payments first. 33 more names have no payments");
+      assert.match(lacks.totals.council_awards, /^not known/);
+    }, readCouncilFiles(files4));
   }, readCouncilFiles(files));
 });
 
