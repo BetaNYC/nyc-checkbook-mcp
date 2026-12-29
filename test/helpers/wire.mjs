@@ -127,9 +127,9 @@ const OTHER_LINES = [
   ["ping", "{}"], ["resources/list", "{}"], ["prompts/list", "{}"], ["completion/complete", `{"ref":{"type":"ref/prompt","name":"x"},"argument":{"name":"a","value":"b"}}`], ["logging/setLevel", `{"level":"info"}`], ["no/such", "{}"],
 ]);
 
-/** Answers that quote WHATS-CHANGED.md or DATA-SOURCES.json at length change with those files, so
+/** Answers that quote WHATS-CHANGED.md, DATA-SOURCES.json or data/council/ at length change with those files, so
  * they are compared between two builds, not recorded. */
-const quotesFiles = (params, line) => /"name":"(whats_changed|about_betanyc|about_data)"/.test(params) && !line.includes(`"isError":true`);
+const quotesFiles = (params, line) => /"name":"(whats_changed|about_betanyc|about_data|follow_the_money)"/.test(params) && !line.includes(`"isError":true`);
 const SHARED = /^(whats_changed|about_betanyc|about_data)$/;
 
 /** The run that is not recorded: what McpServer did with a call that leaves `arguments` out

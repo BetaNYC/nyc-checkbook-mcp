@@ -85,7 +85,7 @@ const entitySchema = z.enum(["city", "nycha"]).optional().describe("Whose: city 
 export const budgetCopyShape = {
   entity: entitySchema,
   keyword: z.string().optional().describe("Words in the department, budget name or expense category (NYCHA: also the funding source, responsibility center, program or project)"),
-  group_by: groupBySchema([...new Set([CITY_BUDGET, NYCHA_BUDGET].flatMap((t) => Object.keys(t.groups)))]),
+  group_by: groupBySchema(["budget_line", ...new Set([CITY_BUDGET, NYCHA_BUDGET].flatMap((t) => Object.keys(t.groups)))]),
   live: liveSchema,
 };
 export const revenueCopyShape = {

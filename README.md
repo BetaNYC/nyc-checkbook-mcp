@@ -54,7 +54,7 @@ Note that the API is rate-limited to **one request per second**. This server enf
 
 ## What it does
 
-Exposes 14 tools over MCP. One of them, `smart_search`, is off unless the server is started with the environment variable `CHECKBOOK_ENABLE_SMART_SEARCH` set to `1` or `true`. While it is off, it sends nothing and answers that it is disabled, pointing to the structured tools. A server set up with [BetaNYC's copies of the data](#betanycs-copies-of-the-data) has one more, `sum_spending`, can answer `search_annual_payroll`, and its contracts, budget and revenue tools can count and add up. Contracts can be searched by vendor name, and budget, revenue and spending have NYCHA's too, and spending NYCEDC's.
+Exposes 14 tools over MCP. One of them, `smart_search`, is off unless the server is started with the environment variable `CHECKBOOK_ENABLE_SMART_SEARCH` set to `1` or `true`. While it is off, it sends nothing and answers that it is disabled, pointing to the structured tools. A server set up with [BetaNYC's copies of the data](#betanycs-copies-of-the-data) has two more, `sum_spending` and [`follow_the_money`](#follow-the-money), can answer `search_annual_payroll`, and its contracts, budget and revenue tools can count and add up. Contracts can be searched by vendor name, and budget, revenue and spending have NYCHA's too, and spending NYCEDC's.
 
 | Tool | Description |
 |---|---|
@@ -553,6 +553,61 @@ What to know about the answers:
 * **City budget totals include money that moves between agencies**, so they are higher than the City's own budget total.
 * **NYCHA's expense budget amounts, adopted and modified, are all 0 from 2024 on** in Checkbook NYC's own file. What NYCHA spent is there. Its revenue has only the budget year. NYCHA's fiscal year is the calendar year.
 * **Names, not codes.** Agencies can be a code or a name. Departments and revenue categories, classes and sources are names in the files; a search with a code goes to the live API. A name is never sent there as a code.
+
+### Budget lines beside spending
+
+`search_budget(group_by="budget_line")` lists the lines of the City's budget, largest first, each with what was spent from it. It is an option and not a tool of its own, because the filters are the same as for any budget search.
+
+* **How BetaNYC joins the two files.** They have no key in common. A budget line is one fiscal year, agency, department and budget code. Checks belong to it when all four are the same. The spending file writes the code with its name behind it, so the first four characters are the code. An agency is the same by its code, or by any name the budget file has for that code.
+* **Payroll and capital are always left out** of `spent`, and so are sub-vendor records. `payroll_and_capital_checks_left_out` says how much that is for the line.
+* **`cash_expense` is from the budget file, `spent` from the checks.** They can differ, and `cash_expense` has payroll in it. The answer names both files and their dates.
+* **`spending_matched` says `no` and why** when a line has no such checks. That is not proof that nothing was spent.
+
+How much of the spending matches a budget line, outside payroll and capital, measured on the files of December 28, 2026. A group is one agency, department and budget code. Spending of 2010 has no match: the budget file starts in 2011.
+
+| Fiscal year | Groups matched | Dollars matched | Share | Dollars without a budget code |
+|---|---|---|---|---|
+| 2011 | 2,506 of 2,610 | $39.10B of $41.63B | 93.9% | $2.31B |
+| 2012 | 2,608 of 2,771 | $40.16B of $43.26B | 92.8% | $1.25B |
+| 2013 | 2,627 of 2,785 | $40.81B of $44.23B | 92.3% | $3.05B |
+| 2014 | 2,649 of 3,001 | $42.67B of $47.16B | 90.5% | $4.05B |
+| 2015 | 2,757 of 2,879 | $46.82B of $51.36B | 91.2% | $4.20B |
+| 2016 | 2,881 of 3,007 | $49.36B of $53.60B | 92.1% | $3.89B |
+| 2017 | 2,918 of 3,042 | $51.34B of $54.80B | 93.7% | $3.11B |
+| 2018 | 3,017 of 3,171 | $53.79B of $58.41B | 92.1% | $4.23B |
+| 2019 | 3,061 of 3,195 | $55.24B of $59.52B | 92.8% | $3.87B |
+| 2020 | 3,146 of 3,280 | $54.80B of $59.06B | 92.8% | $3.73B |
+| 2021 | 3,129 of 3,303 | $60.92B of $64.85B | 93.9% | $3.26B |
+| 2022 | 3,174 of 3,292 | $66.20B of $71.47B | 92.6% | $4.52B |
+| 2023 | 3,190 of 3,315 | $65.73B of $70.28B | 93.5% | $3.68B |
+| 2024 | 3,174 of 3,321 | $68.55B of $72.58B | 94.4% | $3.19B |
+| 2025 | 3,314 of 3,442 | $76.88B of $80.59B | 95.4% | $3.57B |
+| 2026 | 3,287 of 3,414 | $74.04B of $79.48B | 93.2% | $5.36B |
+| 2027 | 2,902 of 3,044 | $34.69B of $36.84B | 94.2% | $2.06B |
+
+Most dollars that do not match are on checks without a budget code. The others are mostly codes the budget file has under no line of that agency and department, such as the Mayoralty's `0501` and legal defense in 2020 to 2024.
+
+### Follow the money
+
+`follow_the_money` starts from one organization and gives its City Council awards, its City contracts and what the City paid it, by fiscal year.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `organization` | string | yes | — | The organization's name, or its EIN |
+| `ein` | string | no | — | With a name: its EIN, to choose between organizations of one name |
+| `fiscal_year` | string | no | all | One fiscal year |
+| `limit` | number | no | `20` | How many awards and how many contracts to list (max 200) |
+
+* **Payments are everything the City paid that payee.** They are not proof that an award was paid. No award is tied to a contract or a check.
+* **Names link the files.** Checkbook NYC has no EINs. BetaNYC keeps a list of which payee each award recipient is, in [New-York-City-Budget](https://github.com/BetaNYC/New-York-City-Budget). The answer says how each name was matched. A payee that only has the same name is listed and not counted.
+* **It does not guess.** When more than one organization fits, it lists them.
+* **A name gets only its own money.** One EIN can have several names in the Council's file: a group that changed its name, a fiscal sponsor and the groups it is paid for, the City's own schools and agencies, or a wrong EIN. Asked by name, the answer has the awards and payees of that name and its plain spelling variants. It says how many other names have the EIN and what they were awarded, and does not count them.
+* **Asked by EIN, it has every name together**, and each one apart: up to 25, the most awards in the year asked for first. The rest are added up in one line. The City's own EIN, 13-6400434, is on hundreds of schools and agencies, so there you pick a name.
+* **One payee name can fit two EINs.** Then the answer says so: the payments can be the other organization's.
+* **Awards, contracts and payments are never added together**, and awards are added up apart by status, such as cleared and pending.
+* **Sub-vendor records are left out of payments.**
+* **A year that a file lacks is "not known", never $0.** The awards file has no 2010.
+* **The awards and the name list** come with this program, in `data/council/`: `council_awards.csv.gz` (fiscal years 2009 and 2011 to 2027) and `payee_names.csv`. `about.json` has the day they were copied and the commit. A recipient without a payee in the list gets its awards and no payments, and the answer says so.
 
 ### Yearly payroll
 

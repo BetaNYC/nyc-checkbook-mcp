@@ -21,10 +21,10 @@ test("#76: every answer on the wire is the recorded one, byte for byte", async (
   for (let i = 0; i < bare.length; i += 2) assert.deepEqual(bare[i].result, bare[i + 1].result, bare[i].sent);
   // The recording holds what it should: both tool lists, each tool refused and answered.
   const lists = want.filter((x) => x.sent.includes('"tools/list"')).map((x) => JSON.parse(x.got).result.tools.map((t) => t.name));
-  assert.deepEqual(lists.map((l) => [l.length, l.includes("sum_spending")]), [[14, false], [15, true]]);
+  assert.deepEqual(lists.map((l) => [l.length, l.includes("sum_spending")]), [[14, false], [16, true]]);
   for (const name of lists[1]) {
     const answers = want.filter((x) => x.run === "copy" && x.sent.includes(`"name":"${name}"`));
     assert.ok(answers.some((x) => /Input validation error/.test(x.got)), `${name}: refused arguments`);
-    if (!/^(smart_search|whats_changed|about_)/.test(name)) assert.ok(answers.some((x) => { const { result } = JSON.parse(x.got); return result?.content?.length > 0 && !result.isError; }), `${name}: an answer`);
+    if (!/^(smart_search|whats_changed|about_|follow_the_money)/.test(name)) assert.ok(answers.some((x) => { const { result } = JSON.parse(x.got); return result?.content?.length > 0 && !result.isError; }), `${name}: an answer`);
   }
 });

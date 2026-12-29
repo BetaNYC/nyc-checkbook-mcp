@@ -11,6 +11,13 @@ Stays on BetaNYC's shared module 1.6.0.
 
 ### Added
 
+- `search_budget` takes `group_by="budget_line"` on a server with the copies: each City budget line with the checks of the same fiscal year,
+  agency, department and budget code beside it (BetaNYC/New-York-City-Budget#366). Payroll, capital and sub-vendor records are left out,
+  and a line without a match says why. The README has the match rate for each year.
+- `follow_the_money`, on a server with the spending and contracts copies: one organization's City Council awards, City contracts and City
+  payments by fiscal year (BetaNYC/New-York-City-Budget#365). Awards and payees are linked by a list of names. The list and the awards come with the
+  package in `data/council/`, copied from BetaNYC/New-York-City-Budget. It lists the choices when several organizations fit. A name
+  gets only its own awards and payments; other names with the same EIN are named and not counted. Asked by EIN, it has them all, split by name.
 - `search_annual_payroll` (#99): the City's yearly payroll, fiscal years 2014 to 2026, names included, from BetaNYC's copy of
   Citywide Payroll Data (Fiscal Year) on NYC Open Data. Search by name (any case and order), agency (name or payroll number), title,
   borough, year, pay basis, leave status and pay range; `group_by` agency, title, fiscal year or borough adds up regular, overtime and other

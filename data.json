@@ -119,6 +119,39 @@
       ]
     },
     {
+      "@id": "https://rnd.council.nyc.gov/expense_funding/",
+      "@type": "Dataset",
+      "title": "New York City Council expense funding disclosure",
+      "description": "New York City Council expense funding disclosure, published by New York City Council.",
+      "identifier": "https://rnd.council.nyc.gov/expense_funding/",
+      "contactPoint": {
+        "@type": "Kind",
+        "fn": "BetaNYC (lists this dataset; report errors in the data to BetaNYC: https://github.com/BetaNYC/New-York-City-Budget/issues)",
+        "hasEmail": "mailto:lab@beta.nyc"
+      },
+      "publisher": {
+        "@type": "Organization",
+        "name": "New York City Council",
+        "@id": "https://council.nyc.gov/"
+      },
+      "landingPage": {
+        "@type": "Document",
+        "title": "New York City Council expense funding disclosure",
+        "accessURL": "https://rnd.council.nyc.gov/expense_funding/"
+      },
+      "page": [
+        {
+          "@type": "Document",
+          "title": "Check a figure at the source",
+          "accessURL": "https://rnd.council.nyc.gov/expense_funding/"
+        }
+      ],
+      "accrualPeriodicity": "unknown",
+      "rights": [
+        "License: None stated by the publisher"
+      ]
+    },
+    {
       "@id": "https://www.checkbooknyc.com/",
       "@type": "Dataset",
       "title": "Checkbook NYC",
@@ -1014,7 +1047,7 @@
       "provenance": [
         "BetaNYC modified this data: joined it with other data, reshaped it, and counted or added up records. This copy should not be considered the official record. Official record: Checkbook NYC data feeds (Office of the New York City Comptroller), https://www.checkbooknyc.com/data-feeds",
         "BetaNYC downloaded one file per year from Checkbook NYC's data feeds page and joined them into one file. The server answers from that file, and each answer gives the day of the download.",
-        "Modified by BetaNYC: BetaNYC joined the yearly files and added agency codes from Checkbook NYC's own list where the name is clear. No amounts were changed. The server adds up records."
+        "Modified by BetaNYC: BetaNYC joined the yearly files and added agency codes from Checkbook NYC's own list where the name is clear. No amounts were changed. The server adds up records. For a list by budget line it adds up each line's records and joins to them the checks of the same fiscal year, agency, department and budget code from the spending copy, without payroll, capital and sub-vendor records."
       ],
       "page": [
         {
@@ -1053,7 +1086,7 @@
         "Credit: Source: Checkbook NYC, Office of the New York City Comptroller.",
         "Terms of use: https://comptroller.nyc.gov/disclaimer/"
       ],
-      "scopeNote": "Known gap: Amounts recorded after the download are missing. Known gap: A few agency names, such as General Reserve, have no agency code. A search by code does not find them; a search or a list by name does. Known gap: Department codes are not in the file, only department names. Caveat: One agency can appear under more than one spelling. Each record keeps its own; a list by agency uses Checkbook NYC's current name for the code. Caveat: Totals include money that moves between City agencies, so they are higher than the City's own budget total. Caveat: For the City's published budget books, see BetaNYC's NYC Budget server, https://github.com/BetaNYC/New-York-City-Budget. Caveat: Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission. Caveat: Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com."
+      "scopeNote": "Known gap: Amounts recorded after the download are missing. Known gap: A few agency names, such as General Reserve, have no agency code. A search by code does not find them; a search or a list by name does. Known gap: Department codes are not in the file, only department names. Caveat: The match of budget lines to checks was tested on each fiscal year from 2011 to 2027 (December 28, 2026): 90.5% to 95.4% of the dollars outside payroll and capital match a line. Most of the rest are checks without a budget code. Caveat: One agency can appear under more than one spelling. Each record keeps its own; a list by agency uses Checkbook NYC's current name for the code. Caveat: Totals include money that moves between City agencies, so they are higher than the City's own budget total. Caveat: For the City's published budget books, see BetaNYC's NYC Budget server, https://github.com/BetaNYC/New-York-City-Budget. Caveat: Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission. Caveat: Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com."
     },
     {
       "@id": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#nycha-budget-copy",
@@ -2032,6 +2065,106 @@
         "Terms of use: https://comptroller.nyc.gov/disclaimer/"
       ],
       "scopeNote": "Known gap: The file has no year. When you ask for a fiscal year, the server uses the calendar year, which is NYCHA's fiscal year, in which the record was approved or, with no approval date, started, and says so. Known gap: Vendor codes are not in the file. A search by vendor code goes to the live API. Known gap: Blanket and planned agreements have no approval date, and neither do a few thousand other records. Known gap: The lines of some orders do not add up to the order, for some because one line is there two times. Sums of lines leave those out, and the answer says how many. Caveat: Contracts, releases and lines repeat the same money. Never add one kind to another. Caveat: About 41,700 lines have no invoiced amount, which is not the same as $0. A sum says how many it leaves out. Caveat: Checkbook NYC links every page to the Comptroller's website disclaimer, which says the Comptroller does not guarantee that the information is accurate, complete or current, and that commercial use of the materials needs the Comptroller's written permission. Caveat: Figures depend on what City agencies report to the Comptroller's office. Records may be incomplete, delayed, or reflect later amendments, so check important figures on checkbooknyc.com. Caveat: A name match does not prove that two records are the same company or group."
+    },
+    {
+      "@id": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#council-awards",
+      "@type": "Dataset",
+      "title": "City Council awards, linked to City payees (NYC Checkbook MCP server)",
+      "description": "City Council discretionary expense awards, fiscal years 2009 and 2011 to 2027: recipient, EIN, amount, initiative, sponsor, agency and status. With a list that says which City payee a recipient is. Only on servers that BetaNYC has set up with its copies.",
+      "identifier": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#council-awards",
+      "contactPoint": {
+        "@type": "Kind",
+        "fn": "BetaNYC (serves this dataset; report errors in the data to BetaNYC: https://github.com/BetaNYC/New-York-City-Budget/issues)",
+        "hasEmail": "mailto:lab@beta.nyc"
+      },
+      "publisher": {
+        "@type": "Organization",
+        "@id": "https://www.beta.nyc/",
+        "name": "BetaNYC",
+        "subOrganizationOf": [
+          {
+            "@type": "Organization",
+            "name": "Fund for the City of New York"
+          }
+        ]
+      },
+      "source": [
+        {
+          "@id": "https://rnd.council.nyc.gov/expense_funding/",
+          "@type": "Dataset",
+          "title": "New York City Council expense funding disclosure",
+          "description": "New York City Council expense funding disclosure, published by New York City Council.",
+          "identifier": "https://rnd.council.nyc.gov/expense_funding/",
+          "contactPoint": {
+            "@type": "Kind",
+            "fn": "BetaNYC (lists this dataset; report errors in the data to BetaNYC: https://github.com/BetaNYC/New-York-City-Budget/issues)",
+            "hasEmail": "mailto:lab@beta.nyc"
+          },
+          "publisher": {
+            "@type": "Organization",
+            "name": "New York City Council",
+            "@id": "https://council.nyc.gov/"
+          },
+          "landingPage": {
+            "@type": "Document",
+            "title": "New York City Council expense funding disclosure",
+            "accessURL": "https://rnd.council.nyc.gov/expense_funding/"
+          },
+          "page": [
+            {
+              "@type": "Document",
+              "title": "Check a figure at the source",
+              "accessURL": "https://rnd.council.nyc.gov/expense_funding/"
+            }
+          ],
+          "accrualPeriodicity": "unknown",
+          "rights": [
+            "License: None stated by the publisher"
+          ]
+        }
+      ],
+      "provenance": [
+        "BetaNYC modified this data: joined it with other data, reshaped it, and counted or added up records. This copy should not be considered the official record. Official record: New York City Council expense funding disclosure, https://rnd.council.nyc.gov/expense_funding/",
+        "BetaNYC's New York City Budget project (https://github.com/BetaNYC/New-York-City-Budget) keeps the Council's yearly disclosure files, and makes the list of names. Both files are copied from there and come with this program. Each answer gives the day and the commit.",
+        "Modified by BetaNYC: BetaNYC put the awards of all years into one file. It made the list that links a recipient to a payee in Checkbook NYC by name, because Checkbook NYC has no EINs. The list says how each name was matched. The server adds up awards, apart for each status."
+      ],
+      "page": [
+        {
+          "@type": "Document",
+          "title": "Check a figure at the source",
+          "accessURL": "https://rnd.council.nyc.gov/expense_funding/"
+        }
+      ],
+      "temporal": [
+        {
+          "@type": "PeriodOfTime",
+          "startDate": "2008-07-01"
+        }
+      ],
+      "spatial": {
+        "@type": "Location",
+        "prefLabel": "New York City"
+      },
+      "wasGeneratedBy": [
+        {
+          "@type": "Activity",
+          "label": "merged"
+        },
+        {
+          "@type": "Activity",
+          "label": "reshaped"
+        },
+        {
+          "@type": "Activity",
+          "label": "counted"
+        }
+      ],
+      "accrualPeriodicity": "unknown",
+      "rights": [
+        "License: None stated by the publisher",
+        "Credit: Source: New York City Council budget documents, read by BetaNYC."
+      ],
+      "scopeNote": "Known gap: Fiscal year 2010 is not there. Known gap: A recipient without a payee in the list has no payments here. It can have been paid under another name, or through a sponsor. Known gap: Money that reached a group through another group is not shown. Caveat: City payments are everything the City paid a payee. They are not proof that an award was paid. Caveat: The same name does not prove that two records are the same organization. Where a payee name fits more than one EIN, the answer says so. Caveat: One EIN can have several names: a group that changed its name, a fiscal sponsor and its groups, the City's own schools and agencies, or a wrong EIN. Asked by name, only that name's awards and payees are counted, and the answer says what else has the EIN."
     },
     {
       "@id": "https://github.com/BetaNYC/nyc-checkbook-mcp/blob/HEAD/DATA-SOURCES.json#smart-search",

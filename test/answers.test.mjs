@@ -138,7 +138,7 @@ test("#54 get_contract says when a contract has more records than it shows", asy
 const kindOf = (s) => (!s.official ? "produced-by-betanyc" : s.changes?.changed || s.changes?.steps?.length ? "modified-by-betanyc" : "published-as-is");
 
 /** The copy an answer about this source comes from, if it is one. */
-const copyOf = (id) => (COPY_SOURCES.includes(id) ? { dataDate: "2026-11-17", downloads: 2, def: OTHER_COPIES.find((t) => t.source === id) } : undefined);
+const copyOf = (id) => (COPY_SOURCES.includes(id) ? { dataDate: "2026-11-17", downloads: 2, def: OTHER_COPIES.find((t) => t.source === id) ?? (id === "council-awards" ? { source: id, changes: "joined" } : undefined) } : undefined);
 
 test("review of #65: every tool's answer says what about_data says about its source", () => {
   for (const s of DS.sources) {
