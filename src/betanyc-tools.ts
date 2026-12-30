@@ -1,5 +1,5 @@
 // betanyc-shared: betanyc-tools.ts v1.7.0
-// betanyc-shared-sha256: 7917aaef200e04b0e2c765583a7ce8914ac3eb765941ca69fb7cff9fc513eb6c
+// betanyc-shared-sha256: a556f6f945dfcff91f31c15385012028c8f733c1ba408d2547b9cbfb20fbe22e
 // Canonical copy: betanyc-ai-workspace scripts/mcp_shared/betanyc-tools.ts. Do not edit a copy
 // in a server repo; change the canonical file, re-stamp it, and copy it again.
 // Drift check: scripts/whats_changed_drift.py. Standard: platform/system/whats-changed-standard.md.
@@ -973,7 +973,7 @@ function whatsChangedAnswer(
       const fixes = rest.filter((e) => e.tags.includes("Correction")).length;
       notes.push(
         `Showing the newest ${returned.length} of ${matching.length}. ${rest.length} older ${rest.length === 1 ? "one is" : "ones are"} not shown` +
-          (fixes ? `, and ${fixes === 1 ? "1 of them is a correction" : `${fixes} of them are corrections`}: call again with tag "Correction" for every correction` : "") +
+          (fixes ? `, and ${fixes === 1 ? "1 of them is a correction" : `${fixes} of them are corrections`}: call again with tag "Correction" and limit ${MAX_LIMIT} for the corrections` : "") +
           `. For more, call again with limit (max ${MAX_LIMIT}), or with since and a date.`,
       );
     }
@@ -1572,7 +1572,7 @@ export const ABOUT_DATA_TOOL: ToolDefinition = {
     "report an error (to BetaNYC when BetaNYC modified or produced the data, to the publisher for the original records, " +
     "and to this server's issues for a bug), which tools use it, and corrections that touched it. " +
     "Call it whenever someone asks where an answer comes from, how current or accurate it is, or how to check or cite it. " +
-    "topic narrows it to one kind of data, or to the data behind one tool (give the tool's name). With no topic, a server with many sources gives a short list; topic gives the full entry. " +
+    "topic narrows it to one kind of data, or to the data behind one tool (give the tool's name). With no topic, a server with many sources gives a short list; topic gives the full entry, and \"all\" every one. " +
     "For who built this server, use about_betanyc.",
   inputSchema: {
     type: "object",
@@ -2042,13 +2042,14 @@ export async function handleAboutDataAsync(config: BetanycServerConfig, args: un
 
 function aboutData(config: BetanycServerConfig, args: unknown, now: Date, outcome: (key: string) => HookOutcome): ToolResult {
   let topic: string | null = null;
+  let all = false; // asked for with topic "all": every source in full, whatever the size
   try {
     const a = checkArgs("about_data", args, ["topic"]);
     if (a.topic !== undefined) {
       if (typeof a.topic !== "string") throw new Error("topic must be a string: a kind of data or a tool name.");
       if (a.topic.length > 128) throw new Error("topic must be a source id or a tool name, 128 characters at most.");
       topic = trim(a.topic).toLowerCase() || null;
-      if (topic === "all") topic = null;
+      if (topic === "all") { all = true; topic = null; }
     }
   } catch (e) {
     return errorResult(e instanceof Error ? e.message : String(e));
@@ -2200,12 +2201,12 @@ function aboutData(config: BetanycServerConfig, args: unknown, now: Date, outcom
     .filter(Boolean).join("\n");
   const text = [head.join("\n"), ...blocks, tail, note ?? ""].filter(Boolean).join("\n\n");
   const full = { ...base, topic, topics, sources: out, catalog, left_out: leftOut, note };
-  if (topic !== null || isShort(text, full)) return textResult(text, full);
+  if (topic !== null || all || isShort(text, full)) return textResult(text, full);
 
   // No topic, and too large for some AI apps: every source, with only what tells them apart (1.7.0).
   const shortHead = [
     `Where the data in ${config.serverName} ${config.version} comes from: ${plural(out.length, "source")}.`,
-    "This is the short list. For the full entry of a source (what it covers, what is missing, what BetaNYC did to it, terms, credit line, corrections, where to check a figure or report an error), call about_data again with its topic, or with a tool's name.",
+    "This is the short list. For the full entry of a source (what it covers, what is missing, what BetaNYC did to it, terms, credit line, corrections, where to check a figure or report an error), call about_data again with its topic, or with a tool's name. Topic \"all\" gives every source in full, which is long.",
     "Only a source marked \"BetaNYC did not modify it\" is an official record. Data BetaNYC modified or produced is not. Repeat that part when you use the data.",
     `Full list: ${base.source_file}`,
   ];
@@ -2969,7 +2970,7 @@ export function withNotices<T extends TransportLike>(transport: T, notices: Noti
     } else if (isPlainObject(m.error) && typeof m.error.message === "string") {
       if (note) out = { ...m, error: { ...m.error, message: `${m.error.message}\n\n${note}` } };
     } else return m; // no place for a note: still owed
-    if (owed && !(note !== notices.forAnswer() && isLarge(m))) connectOwed = false; // with nothing to show too: news that starts later must not pop up mid-session
+    if (owed && !(note !== notices.forAnswer() && isLarge(out))) connectOwed = false; // with nothing to show too: news that starts later must not pop up mid-session
     return out;
   };
 

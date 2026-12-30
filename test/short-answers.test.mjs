@@ -27,7 +27,7 @@ const small = (r, what) => {
 
 test("about_data with no topic: a short list under 8 KB with every source, and what tells them apart", async () => {
   for (const [what, tools] of Object.entries(SERVERS)) {
-    for (const r of [tools.call("about_data", {}), tools.call("about_data", { topic: "all" }), await tools.callAsync("about_data", {})]) {
+    for (const r of [tools.call("about_data", {}), await tools.callAsync("about_data", {})]) {
       small(r, what);
       const { structuredContent: s, content: [{ text }] } = r;
       valid("about_data", s);
@@ -46,6 +46,13 @@ test("about_data with no topic: a short list under 8 KB with every source, and w
       }
     }
   }
+});
+
+test("about_data with topic all: every source in full, whatever the size", () => {
+  const { structuredContent: s, content: [{ text }] } = SERVERS["no copies"].call("about_data", { topic: "all" });
+  valid("about_data", s);
+  assert.ok(!("short_list" in s) && bytes(text) > SHORT_ANSWER_MAX_BYTES);
+  assert.deepEqual(s.sources.map((x) => [x.topic, Object.keys(x).length]), DS.sources.map((x) => [x.id, 20]));
 });
 
 /** A server on another DATA-SOURCES.json: made from this one's sources. */
@@ -82,6 +89,9 @@ test("whats_changed with no filter: the newest that fit in 8 KB, a count of the 
   assert.ok(s.note.startsWith(`Showing the newest ${s.returned} of ${all.total_matching}. ${rest.length} older`), s.note);
   assert.ok(fixes > 1 && s.note.includes(`${fixes} of them are corrections`));
   assert.match(s.note, /limit \(max 50\)/);
+  assert.match(s.note, /tag "Correction" and limit 50/);
+  const fixed = tools.call("whats_changed", { tag: "Correction", limit: 50 }).structuredContent;
+  assert.equal(fixed.returned, all.entries.filter((e) => e.tags.includes("Correction")).length, "what the note says to ask for gives them all");
   assert.ok(r.content[0].text.includes(s.note));
   // With a filter or a limit, as before.
   assert.equal(tools.call("whats_changed", { limit: 10 }).structuredContent.returned, Math.min(10, all.total_matching));
@@ -138,6 +148,13 @@ test("the note on a large first answer, which may be lost, is shown again until 
     assert.match(later, /The source is down/, "urgent on every answer");
     assert.ok(!NEWS.test(later) && !VERSION.test(later));
   }
+});
+
+test("the note counts in an answer's size: one that is large only with it is shown again", async () => {
+  const ask = await session();
+  assert.ok(NEWS.test(await ask(39_800)));
+  assert.ok(NEWS.test(await ask(500)));
+  assert.ok(!NEWS.test(await ask(500)));
 });
 
 test("a normal session shows news once, also when its answers are of a usual size", async () => {
