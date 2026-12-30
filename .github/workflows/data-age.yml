@@ -1,0 +1,28 @@
+# Are the data files people can download too old (#93)? It runs here, not on the Mac that makes them, so it still
+# tells us when that Mac is off. A red run is the alarm: GitHub emails the person who last changed the `cron` line.
+# GitHub turns a schedule off after 60 days without activity in the repository.
+name: Data age
+
+on:
+  schedule:
+    - cron: "17 14 * * *" # after the night's refresh in New York
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  age:
+    name: Data age
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+          cache: "npm"
+      - run: npm ci && npm run build
+      - run: node scripts/local-data/age.mjs
+        env:
+          CHECKBOOK_DATA_GITHUB_TOKEN: ${{ github.token }}
