@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] — Unreleased
 
-Moves to BetaNYC's shared module 1.7.0.
+Moves to BetaNYC's shared module 1.8.0.
 
 ### Changed
 
@@ -19,6 +19,8 @@ Moves to BetaNYC's shared module 1.7.0.
   are, how many of them are corrections, and how to get them.
 - News and new-version notes are shown again on the next answer when the one that had them was over 40,000 bytes, because an AI app may
   have dropped it. The new-version note says how to update.
+- A note from BetaNYC is also in `structuredContent`, first, as `note_from_betanyc`, when an answer has that part. Some AI apps read only
+  that part, so their users did not see the notes on `about_data` and `whats_changed`.
 
 ### Added
 

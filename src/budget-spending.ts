@@ -112,6 +112,7 @@ async function linesFromCopy(store: LocalStore, input: LineInput, criteria: Crit
         ...(spent
           ? [
               "Payroll and capital checks are always left out of spent, and so are sub-vendor records. payroll_and_capital_checks_left_out is what the same line has of those checks. So spent can be far below cash_expense, which has payroll.",
+              "Spent can also be more than modified or cash_expense. A check counts in the fiscal year it was written, so a bill from the year before that was paid after July 1 is in this year's spent. That alone does not mean that a line went over its budget.",
               `${matched} of the ${groups.length} lines on this page have matching checks. No match is not proof that nothing was spent: in each fiscal year from 2011 on, 5% to 10% of the City's spending outside payroll and capital matches no budget line, most of it because the check has no budget code.`,
             ]
           : lines.length ? ["The copy of the spending data is not available on this server right now, so there is no spending here."] : []),
