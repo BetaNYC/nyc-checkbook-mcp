@@ -56,13 +56,15 @@ test("every tool's answer ends with the urgent note, and the rest of the answer 
       assert.deepEqual({ ...withNote, content: withNote.content.slice(0, -1) }, without, name);
       assert.equal(withNote.content.at(-1).text.includes("Open Data Week"), name === "about_betanyc", `${name}: info note`);
     }
-    // Good answers too, with structuredContent as it was.
+    // Good answers too, with the note in structuredContent as well.
     for (const name of ["about_betanyc", "about_data", "whats_changed"]) {
       const withNote = await a.client.callTool({ name, arguments: {} });
       const without = await b.client.callTool({ name, arguments: {} });
       assert.ok(!withNote.isError && withNote.structuredContent, name);
       assert.ok(withNote.content.at(-1).text.includes(URGENT), name);
-      assert.deepEqual({ ...withNote, content: withNote.content.slice(0, -1) }, without, name);
+      const { note_from_betanyc: said, ...data } = withNote.structuredContent;
+      assert.equal(said, withNote.content.at(-1).text, `${name}: some AI apps read only structuredContent`);
+      assert.deepEqual({ ...withNote, content: withNote.content.slice(0, -1), structuredContent: data }, without, name);
     }
     const unknown = await a.client.callTool({ name: "no_such_tool", arguments: {} }).then((r) => r.content.at(-1).text, (e) => e.message);
     assert.ok(unknown.includes(URGENT), "an unknown tool");
