@@ -2,7 +2,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { localCopiesFromEnv, registerTools } from "./tools.js";
-import { REPO_URL, SERVER_NAME, serverInstructions } from "./betanyc.js";
+import { NPM_PACKAGE, REPO_URL, SERVER_NAME, serverInstructions } from "./betanyc.js";
 import { connectNotices } from "./betanyc-tools.js";
 import { VERSION } from "./version.js";
 
@@ -17,5 +17,5 @@ registerTools(server, local);
 
 // Short notes from BetaNYC (#73): read in the background, never part of the data. BETANYC_NOTICES
 // turns them down or off; off makes no request. stdout is the protocol's, so this goes to stderr.
-const transport = connectNotices(new StdioServerTransport(), { serverName: SERVER_NAME, version: VERSION, repoUrl: REPO_URL });
+const transport = connectNotices(new StdioServerTransport(), { serverName: SERVER_NAME, version: VERSION, repoUrl: REPO_URL, npmPackage: NPM_PACKAGE });
 await server.connect(transport);

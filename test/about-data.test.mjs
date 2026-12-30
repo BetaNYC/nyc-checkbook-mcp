@@ -47,8 +47,8 @@ async function listedToolNames() {
 const ask = (args, smartSearch = false) => betanycTools({ smartSearch }).call("about_data", args);
 const one = (r, topic) => r.structuredContent.sources.find((s) => s.topic === topic);
 
-test("shared module 1.6.0", () => {
-  assert.equal(SHARED_MODULE_VERSION, "1.6.0");
+test("shared module 1.7.0", () => {
+  assert.equal(SHARED_MODULE_VERSION, "1.7.0");
 });
 
 test("every tool says where its data comes from, so a new tool cannot ship unexplained", async () => {
@@ -64,7 +64,7 @@ test("every source names its source, publisher, link and whether it is official"
   assert.deepEqual(r.structuredContent.topics, API_TOPICS.flatMap((t) => [t, ...(COPIES[t] ?? [])]).concat("council-awards", "smart-search"));
   for (const s of r.structuredContent.sources.filter((x) => !["annual-payroll-copy", "council-awards"].includes(x.topic))) {
     assert.equal(s.publisher, "Office of the New York City Comptroller", s.topic);
-    assert.ok(s.source && s.source_url.startsWith("https://www.checkbooknyc.com/"), s.topic);
+    assert.ok(one(ask({ topic: s.topic }), s.topic).source && s.source_url.startsWith("https://www.checkbooknyc.com/"), s.topic);
     assert.equal(s.official, true, s.topic);
   }
   const annual = r.structuredContent.sources.find((x) => x.topic === "annual-payroll-copy");

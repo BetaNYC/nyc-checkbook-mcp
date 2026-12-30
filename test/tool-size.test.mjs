@@ -17,6 +17,7 @@
 // 2026-12-27, #77: about_data lists four more topics, one per local copy; 24,157 characters, budget
 // raised from 24,100 to 24,300. #80: four more; #81: two more; 24,267 characters, 24,500.
 // 2026-12-29, #99: one more tool, search_annual_payroll, with 13 inputs, and its topic; 25,524 characters, 25,800.
+// 2026-12-29, shared module 1.7.0: about_data and whats_changed say that they give a short answer when nothing is asked for; 25,883 characters, 26,000.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -26,7 +27,7 @@ import { registerTools } from "../dist/tools.js";
 import { SERVER_INSTRUCTIONS } from "../dist/betanyc.js";
 import { toolListSize } from "../dist/betanyc-tools.js";
 
-const BUDGET_CHARS = 25_800;
+const BUDGET_CHARS = 26_000;
 
 test("tools/list plus server instructions stay within the size budget", async () => {
   const server = new Server({ name: "nyc-checkbook-mcp", version: "0" });

@@ -33,6 +33,8 @@ import {
 import { VERSION } from "./version.js";
 
 export const SERVER_NAME = "nyc-checkbook-mcp";
+/** package.json's name (a test compares them). */
+export const NPM_PACKAGE = "@betanyc/nyc-checkbook-mcp";
 export const REPO_URL = "https://github.com/BetaNYC/nyc-checkbook-mcp";
 
 /** The DATA-SOURCES.json source behind smart_search, and why it is unavailable when off. */
