@@ -561,6 +561,7 @@ What to know about the answers:
 * **How BetaNYC joins the two files.** They have no key in common. A budget line is one fiscal year, agency, department and budget code. Checks belong to it when all four are the same. The spending file writes the code with its name behind it, so the first four characters are the code. An agency is the same by its code, or by any name the budget file has for that code.
 * **Payroll and capital are always left out** of `spent`, and so are sub-vendor records. `payroll_and_capital_checks_left_out` says how much that is for the line.
 * **`cash_expense` is from the budget file, `spent` from the checks.** They can differ, and `cash_expense` has payroll in it. The answer names both files and their dates.
+* **`spent` can be more than the budget.** A check counts in the fiscal year it was written. A bill from the year before that was paid after July 1 is in this year's `spent`. In fiscal years 2023 to 2025, more than a third of the matched lines had more in checks than in `cash_expense`. That alone does not mean that a line went over its budget.
 * **`spending_matched` says `no` and why** when a line has no such checks. That is not proof that nothing was spent.
 
 How much of the spending matches a budget line, outside payroll and capital, measured on the files of December 28, 2026. A group is one agency, department and budget code. Spending of 2010 has no match: the budget file starts in 2011.
