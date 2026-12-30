@@ -7,7 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] — Unreleased
 
-Stays on BetaNYC's shared module 1.6.0.
+Moves to BetaNYC's shared module 1.7.0.
+
+### Changed
+
+- `about_data` with no topic is a short list: every source with its topic, title, publisher, whether BetaNYC modified it, the link to the
+  official record and how current it is. It was 69 KB of text and 71 KB of `structuredContent`; it is now under 8 KB of each. One AI app
+  showed nothing at all for the large answer. `topic` still gives the full entry, and
+  `topic: "all"` every entry in full. In `structuredContent`, `short_list: true` marks it.
+- `whats_changed` with no filter and no limit gives the newest entries that fit in 8 KB, not the newest 10. It says how many older ones there
+  are, how many of them are corrections, and how to get them.
+- News and new-version notes are shown again on the next answer when the one that had them was over 40,000 bytes, because an AI app may
+  have dropped it. The new-version note says how to update.
 
 ### Added
 

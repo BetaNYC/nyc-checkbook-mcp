@@ -69,9 +69,9 @@ Exposes 14 tools over MCP. One of them, `smart_search`, is off unless the server
 | `search_nycedc_contracts` | NYCEDC / Other Government Entities (OGE) contracts — separate from citywide |
 | `search_nycha_contracts` | NYCHA (Housing Authority) contracts at release/line-item granularity |
 | `smart_search` | Off by default (see above and the note under *Tools reference*). When switched on, it reads the checkbooknyc.com search page, which usually answers that it is unavailable |
-| `whats_changed` | What changed in this server, newest first, from [WHATS-CHANGED.md](WHATS-CHANGED.md) (filter by date or tag) |
+| `whats_changed` | What changed in this server, newest first, from [WHATS-CHANGED.md](WHATS-CHANGED.md) (filter by date or tag). With no filter it gives the newest few and says how many more there are |
 | `about_betanyc` | Who built this server, where to report a bug in this server or ask for a new feature, and BetaNYC's links |
-| `about_data` | Where each kind of data comes from, from [DATA-SOURCES.json](DATA-SOURCES.json): the publisher, whether it is an official record, how current it is, terms and credit line, where to check a figure and where to report an error (filter by topic or tool name) |
+| `about_data` | Where each kind of data comes from, from [DATA-SOURCES.json](DATA-SOURCES.json): the publisher, whether it is an official record, how current it is, terms and credit line, where to check a figure and where to report an error (filter by topic or tool name). With no topic it gives a short list of every source; a topic gives the full entry |
 
 Every answer names its source and publisher, links to the Checkbook NYC API page, and gives the time it was fetched (a `source` object and a line after the JSON). An answer from one of [BetaNYC's copies](#betanycs-copies-of-the-data) links to the data feeds page and gives the day of the download instead. `about_data` says BetaNYC modified this data (it turns XML into JSON, asks for fewer fields and trims spaces from values), so that line says so too: "BetaNYC modified this data: … This copy should not be considered the official record. Fetched … Official record: …". Every list says which records it holds, of how many, and which `page` to ask for next (a `showing` sentence).
 
@@ -453,7 +453,7 @@ To turn off news, set BETANYC_NOTICES to "urgent". To turn off everything, set i
 
 | `BETANYC_NOTICES` | What shows |
 |---|---|
-| `all` (normal) | Urgent notes on every answer. News and new-version notes once each time your AI app connects, on an early answer, and in `about_betanyc` |
+| `all` (normal) | Urgent notes on every answer. News and new-version notes once each time your AI app connects, on an early answer, and in `about_betanyc`. If that answer is very large (over 40,000 bytes), an AI app may drop it, so the next answer has the notes again |
 | `urgent` | The same, without news |
 | `off` | Nothing, and the list is never downloaded |
 
