@@ -27,8 +27,10 @@ const PAUSE_MS = 1_500;
 // NYCHA refuses a search by year alone, so its two searches have a vendor. The year is one that vendor has a record in: a fixed
 // year goes wrong when the vendor has none in it (2025, seen 2026-12-31: a true 0).
 const NYCHA_VENDOR = { vendor_name: "HOME DEPOT" };
+/** A year the record is listed in, or undefined. An empty year would be left out, and the search would pass as the one without a year. */
+const yearOf = (r) => [r.start_date, r.approved_date].map((d) => /^\d{4}(?=-)/.exec(d ?? "")?.[0]).find(Boolean);
 
-/** Every search, in order. `from` makes the arguments from the records an earlier search returned. */
+/** Every search, in order. `from` makes the arguments from the records an earlier search returned, or none when they lack what it needs. */
 export const SHAPES = [
   { name: "registered expense", tool: "search_contracts", args: { status: "registered", category: "expense" } },
   // Without fiscal_year: with it, the API is known to return no records (#42).
@@ -37,7 +39,7 @@ export const SHAPES = [
   { name: "pending", tool: "search_contracts", args: { status: "pending" } },
   { name: "one revenue contract", tool: "get_contract", from: "registered revenue", args: ([r]) => ({ contract_id: r.contract_id, category: "revenue" }) },
   { name: "NYCHA without fiscal_year", tool: "search_nycha_contracts", args: NYCHA_VENDOR },
-  { name: "NYCHA with fiscal_year", tool: "search_nycha_contracts", from: "NYCHA without fiscal_year", args: ([r]) => ({ fiscal_year: String(r.start_date).slice(0, 4), ...NYCHA_VENDOR }) },
+  { name: "NYCHA with fiscal_year", tool: "search_nycha_contracts", from: "NYCHA without fiscal_year", args: ([r]) => yearOf(r) && { fiscal_year: yearOf(r), ...NYCHA_VENDOR } },
   { name: "NYCEDC with fiscal_year", tool: "search_nycedc_contracts", args: { fiscal_year: "2025" } },
   { name: "NYCEDC without fiscal_year", tool: "search_nycedc_contracts", args: {} },
 ];
@@ -74,8 +76,14 @@ export async function checkShapes({ say = console.log, pause = () => wait(PAUSE_
         say(`FAIL  ${name}: not asked, because "${from}" returned no record to ask about`);
         continue;
       }
+      const asked = from ? args(found[from]) : args;
+      if (!asked) {
+        failed++;
+        say(`FAIL  ${name}: not asked, because the record from "${from}" has no date to take the year from`);
+        continue;
+      }
       if (i) await pause();
-      const input = { ...(from ? args(found[from]) : args), ...(tool === "get_contract" ? {} : { page_size: 1 }) };
+      const input = { ...asked, ...(tool === "get_contract" ? {} : { page_size: 1 }) };
       status = undefined;
       const r = await client.callTool({ name: tool, arguments: input }, undefined, { timeout: 180_000 });
       const { text } = r.content[0];

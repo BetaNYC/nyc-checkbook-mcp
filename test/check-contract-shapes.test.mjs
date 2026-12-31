@@ -68,6 +68,18 @@ test("a search without a record fails, and the others are still asked", async ()
   assert.match(silent.lines[0], /^FAIL {2}registered expense: .*12,?293/);
 });
 
+test("the NYCHA search by year is never sent without a year", async () => {
+  const dated = (dates) => run((n) => new Response(n === 6 ? xml(1).replace("<start_date>2016-05-20</start_date>", dates) : xml(1)));
+  const approved = await dated("<start_date/><approved_date>2022-06-27</approved_date>");
+  assert.equal(approved.ok, true, approved.lines.join("\n"));
+  assert.match(approved.sent[6], /<name>fiscal_year<\/name>\s*<type>value<\/type>\s*<value>2022</);
+  for (const none of ["", "<start_date/><approved_date/>", "<start_date>-</start_date>"]) {
+    const { ok, sent, lines } = await dated(none);
+    assert.deepEqual([ok, sent.length], [false, 8], none);
+    assert.match(lines[6], /^FAIL {2}NYCHA with fiscal_year: not asked.*no date/);
+  }
+});
+
 test("the README names the command, and nothing runs it by itself", () => {
   const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
   assert.match(read("README.md"), /npm run check:shapes/);
