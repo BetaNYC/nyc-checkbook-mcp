@@ -57,6 +57,7 @@ export async function checkShapes({ say = console.log, pause = () => wait(PAUSE_
     if (status !== undefined) throw new Error("one request for each search");
     status = "no reply";
     const reply = await realFetch(...request);
+    await reply.clone().text(); // the whole of it: one cut off in the middle counts as no reply
     status = `HTTP ${reply.status}`;
     return reply;
   };
