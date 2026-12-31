@@ -26,6 +26,12 @@ Stays on BetaNYC's shared module 1.8.0.
 
 ### Fixed
 
+- A live `search_nycha_contracts` answer with `fiscal_year` says what the year means: agreements in effect in that calendar year, with all their
+  releases and lines, and purchase orders approved in it. A vendor with only old contracts has none for a later year, and "No records match"
+  alone could look as if it had none at all. The note on the copy's answers says how its own year differs. No numbers changed.
+- For maintainers: `npm run check:shapes` asks for NYCHA contracts in a year its vendor has a record in. It asked for 2025, where that
+  vendor has none, so it failed on a right answer.
+
 Small ones from #87, on a server with BetaNYC's copies:
 
 - A revenue contract's number with `category="expense"` is refused, with what to do. Before, a contract the copy lacks was asked for at Checkbook NYC, where that search finds nothing.

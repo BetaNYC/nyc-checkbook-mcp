@@ -9,7 +9,7 @@ import { freshUpstream, withFetch } from "./helpers/upstream.mjs";
 
 beforeEach(() => void freshUpstream());
 
-const xml = (rows) => `<response><status><result>success</result></status><result_records><record_count>${rows}</record_count><t>${rows ? "<transaction><contract_id>RCT1</contract_id></transaction>" : ""}</t></result_records></response>`;
+const xml = (rows) => `<response><status><result>success</result></status><result_records><record_count>${rows}</record_count><t>${rows ? "<transaction><contract_id>RCT1</contract_id><start_date>2016-05-20</start_date></transaction>" : ""}</t></result_records></response>`;
 /** Runs the check with a fake API; `reply` gets the request's number, from 1, and its body. */
 async function run(reply) {
   const [sent, lines] = [[], []];
@@ -32,11 +32,12 @@ test("nine searches, one request each, with a pause between, and all pass when e
     assert.equal(lines.filter((l) => l.startsWith("PASS")).length, 9);
     const domains = sent.map((b) => b.match(/<type_of_data>(\w+)</)[1]);
     assert.deepEqual(domains, [...Array(5).fill("Contracts"), ...Array(2).fill("Contracts_NYCHA"), ...Array(2).fill("Contracts_OGE")]);
-    assert.deepEqual(sent.map((b) => b.includes("<name>fiscal_year</name>")), [false, false, false, false, false, true, false, true, false]);
+    assert.deepEqual(sent.map((b) => b.includes("<name>fiscal_year</name>")), [false, false, false, false, false, false, true, true, false]);
     const asked = (name) => sent.slice(0, 5).map((b) => b.match(new RegExp(`<name>${name}</name>\\s*<type>value</type>\\s*<value>(\\w+)<`))?.[1]);
     assert.deepEqual(asked("status"), ["registered", "registered", "registered", "pending", "registered"]);
     assert.deepEqual(asked("category"), ["expense", "revenue", "all", "expense", "revenue"]);
     assert.match(sent[4], /<value>RCT1<\/value>/, "the contract the revenue search found");
+    assert.match(sent[6], /<name>fiscal_year<\/name>\s*<type>value<\/type>\s*<value>2016</, "a year the vendor has a record in");
   } finally {
     delete process.env.CHECKBOOK_LOCAL_DATA_DIR;
     removeDir(dir);
@@ -65,6 +66,18 @@ test("a search without a record fails, and the others are still asked", async ()
   const silent = await run((n) => new Response(n === 1 ? readFileSync(new URL("./fixtures/contracts-revenue-silent-empty.xml", import.meta.url), "utf8") : xml(1)));
   assert.equal(silent.ok, false);
   assert.match(silent.lines[0], /^FAIL {2}registered expense: .*12,?293/);
+});
+
+test("the NYCHA search by year is never sent without a year", async () => {
+  const dated = (dates) => run((n) => new Response(n === 6 ? xml(1).replace("<start_date>2016-05-20</start_date>", dates) : xml(1)));
+  const approved = await dated("<start_date/><approved_date>2022-06-27</approved_date>");
+  assert.equal(approved.ok, true, approved.lines.join("\n"));
+  assert.match(approved.sent[6], /<name>fiscal_year<\/name>\s*<type>value<\/type>\s*<value>2022</);
+  for (const none of ["", "<start_date/><approved_date/>", "<start_date>-</start_date>"]) {
+    const { ok, sent, lines } = await dated(none);
+    assert.deepEqual([ok, sent.length], [false, 8], none);
+    assert.match(lines[6], /^FAIL {2}NYCHA with fiscal_year: not asked.*no date/);
+  }
 });
 
 test("the README names the command, and nothing runs it by itself", () => {

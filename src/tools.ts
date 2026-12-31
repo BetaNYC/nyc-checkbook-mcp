@@ -33,7 +33,7 @@ import { readOnlyAnnotations, type ToolAnnotations } from "./betanyc-tools.js";
 import { textResult, showing, GuidanceError, guard } from "./answers.js";
 import {
   valueCriteria, rangeCriterion, GET_CONTRACT_MAX, runSearch, REVENUE_FISCAL_YEAR_UNSUPPORTED_MESSAGE, isRegisteredRevenueFiscalYear, VENDOR_NAME_UNSUPPORTED_MESSAGE,
-  contractsColumns, sendsFiscalYear, nychaTooBroad, NYCHA_TOO_BROAD_RULE, NYCHA_TOO_BROAD_MESSAGE, FISCAL_YEAR_AMOUNTS_NOTE, nychaContractsColumns,
+  contractsColumns, sendsFiscalYear, nychaTooBroad, NYCHA_FISCAL_YEAR_NOTE, NYCHA_TOO_BROAD_RULE, NYCHA_TOO_BROAD_MESSAGE, FISCAL_YEAR_AMOUNTS_NOTE, nychaContractsColumns,
   nycedcContractsColumns, contractsCriteria, nycedcContractsCriteria, nychaContractsCriteria,
 } from "./requests.js";
 import {
@@ -830,7 +830,7 @@ function checkbookTools(local: LocalSpending | undefined, council: CouncilFiles 
           const criteria = nychaContractsCriteria(input);
           return copyOrLive(contracts, NYCHA_CONTRACTS, input, usedCopyOnly(input, ["vendor_match", "records", "group_by"]), signal, (store) => nychaFromCopy(store, input, criteria, signal), async (note) => {
             if (nychaTooBroad(criteria)) throw new GuidanceError(NYCHA_TOO_BROAD_MESSAGE);
-            return runSearch("search_nycha_contracts", "Contracts_NYCHA", nychaContractsColumns(criteria), criteria, input.page, input.page_size, { ...note }, contracts && signal);
+            return runSearch("search_nycha_contracts", "Contracts_NYCHA", nychaContractsColumns(criteria), criteria, input.page, input.page_size, { ...note, ...(sendsFiscalYear(criteria) ? { note: NYCHA_FISCAL_YEAR_NOTE } : {}) }, contracts && signal);
           });
         })
     ),
