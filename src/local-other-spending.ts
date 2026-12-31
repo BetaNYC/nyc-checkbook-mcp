@@ -98,7 +98,12 @@ export const NYCHA_SPENDING: SimpleTable = {
   blank: "amount_spent is null",
   // The file has at most 6 voided checks in each year of 2010 to 2018, and a steady number of them only from July 2019 on. The status RECONCILED UNACCOUNTED
   // is in 2010 to 2012 only, on most checks.
-  adding: (table) => `${(table.facts[0] ?? []).some((r) => r.k === "fiscal_year" && Number(r.n) < 2020) ? "Checkbook NYC's file marks almost no check as voided before July 2019, so sums for earlier dates can include checks that were voided. " : ""}${(table.facts[0] ?? []).some((r) => r.k === "fiscal_year" && Number(r.n) < 2013) ? "The check_status RECONCILED UNACCOUNTED is on most checks of 2010 to 2012 and on none later; Checkbook NYC's file does not say what it means, and they are counted. " : ""}Totals add up amount_spent. The payees "N/A" and "N/A(Privacy/Security)" are Checkbook NYC's own words, for payees its file does not name. amount_min and amount_max look at amount_spent, the line's share, not the whole check. records counts lines, not checks. Some lines are negative and lower the total, such as TENANT RENT lines in Section 8. records_without_an_amount, where shown, counts lines whose share Checkbook NYC left blank: they add nothing to the total.`,
+  adding: (table, criteria) => {
+    const has = (before: number) => (table.facts[0] ?? []).some((r) => r.k === "fiscal_year" && Number(r.n) < before);
+    // The first day asked about: a question about later days only does not need a note on earlier ones.
+    const from = criteria.reduce((day, c) => [day, c.name === "fiscal_year" ? `${c.value}-01-01` : c.name === "issue_date" ? c.start ?? "" : ""].sort().at(-1)!, "");
+    return `${has(2020) && from < "2019-07-01" ? "Checkbook NYC's file marks almost no check as voided before July 2019, so sums for earlier dates can include checks that were voided. " : ""}${has(2013) && from < "2013-01-01" ? "The check_status RECONCILED UNACCOUNTED is on most checks of 2010 to 2012 and on none later; Checkbook NYC's file does not say what it means, and they are counted. " : ""}Totals add up amount_spent. The payees "N/A" and "N/A(Privacy/Security)" are Checkbook NYC's own words, for payees its file does not name. amount_min and amount_max look at amount_spent, the line's share, not the whole check. records counts lines, not checks. Some lines are negative and lower the total, such as TENANT RENT lines in Section 8. records_without_an_amount, where shown, counts lines whose share Checkbook NYC left blank: they add nothing to the total.`;
+  },
 };
 
 export const OTHER_SPENDING_TABLES: readonly SimpleTable[] = [NYCEDC_SPENDING, NYCHA_SPENDING];

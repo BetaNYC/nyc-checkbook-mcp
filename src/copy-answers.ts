@@ -70,7 +70,7 @@ export async function spendingPage(
   if (input.live && input.all_fields) throw new GuidanceError("all_fields works only with BetaNYC's copy. Leave out live=true.");
   checkFilters(criteria); // before choosing a side: a value that is wrong on both is never sent on
   const names = criteria.filter((c) => Object.hasOwn(SPENDING_CODES, c.name) && !SPENDING_CODES[c.name].test(c.value ?? "")).map((c) => c.name);
-  if (names.length) throw new GuidanceError(`${tool} takes ${names.join(" and ")} only as a code, not a name. Use the code, or leave it out: sum_spending can group by it and lists the names.`);
+  if (names.length) throw new GuidanceError(`${tool} takes ${names.join(" and ")} only as a code, not a name. Use the code${tool === "get_agency_spending" ? "" : ", or leave it out"}: sum_spending can group by it and lists the names.`);
   if (input.live) return live();
   let found;
   try {
@@ -341,7 +341,6 @@ export async function cityFromCopy(store: LocalStore, input: CityInput, signal: 
   if (input.category === "revenue" && input.records && input.records !== "contracts") throw new GuidanceError(`Revenue contracts have no ${what}. Leave out category, or records.`);
   // A contract number says what kind it is, so it is found without saying `records` or `category`.
   const id = input.contract_id || undefined;
-  if (id && !pending) checkCategory(id, input.category);
   const records: CityRecords = input.records ?? (id?.startsWith("DO") ? "delivery_orders" : "contracts");
   const { category } = input;
   const only = cityOnly(records, category);
@@ -406,8 +405,9 @@ function nameKinds(records: CityRecords, category: string, pending: boolean): { 
   return [...(category === "revenue" ? [] : expense), ...(category === "expense" ? [] : revenue)].map(([name, kind]) => ({ name, count: of(kind) }));
 }
 
-/** Refuses category="revenue" for a contract whose number says it is not one. */
-export function checkCategory(contract_id: string, category: string): void {
+/** Refuses a category the caller gave when the contract's number says it is another. */
+export function checkCategory(contract_id: string, category: string | undefined): void {
+  if (category === "expense" && contract_id.startsWith("RCT")) throw new GuidanceError(`${contract_id.slice(0, 40)} is not an expense contract: revenue contracts' numbers start with RCT. Leave out category.`);
   if (category === "revenue" && !contract_id.startsWith("RCT")) throw new GuidanceError(`${contract_id.slice(0, 40)} is not a revenue contract: their numbers start with RCT. Leave out category.`);
 }
 
@@ -430,7 +430,6 @@ const SUBS_IN_ONE_CONTRACT = 50;
 /** get_contract from the copy. Undefined when it is not there. */
 export async function oneFromCopy(store: LocalStore, contract_id: string, pending: boolean, asked: "expense" | "revenue" | undefined, signal: AbortSignal): Promise<CallToolResult | undefined> {
   const def = pending ? CITY_PENDING : CITY_CONTRACTS;
-  if (asked && !pending) checkCategory(contract_id, asked);
   const kind: CityRecords = contract_id.startsWith("DO") ? "delivery_orders" : "contracts";
   const category = asked ?? categoryOf(contract_id, pending);
   const only = cityOnly(kind, category);
@@ -626,7 +625,7 @@ async function simpleFromCopy(store: LocalStore, def: SimpleTable, tool: string,
       );
   const { kind: _kind, n, ...totals } = noBlanks(found.counts[0] ?? {});
   if ("groups" in found) found.groups = found.groups.map(noBlanks);
-  const note = def.adding(found.table);
+  const note = def.adding(found.table, base.criteria);
   return textResult(
     tool,
     {

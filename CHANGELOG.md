@@ -21,6 +21,16 @@ Stays on BetaNYC's shared module 1.8.0.
   tool, and no tool here takes a list. The newer SDK words a refusal of wrong arguments shorter: "Expected string, received number at
   fiscal_year" and not a block of JSON. Copies started with `npx` already had it.
 
+### Fixed
+
+Small ones from #87, on a server with BetaNYC's copies:
+
+- A revenue contract's number with `category="expense"` is refused, with what to do. Before, a contract the copy lacks was asked for at Checkbook NYC, where that search finds nothing.
+- `search_spending` with one date, before 1990 or after 2099, no longer says only to swap two dates. It says which date the server fills in.
+- `get_agency_spending` no longer says to leave out `agency_code`, which it needs.
+- `revenue_category` with a letter and a space is not sent to Checkbook NYC as a code.
+- NYCHA's sums have the note on checks voided before July 2019, and the one on the status RECONCILED UNACCOUNTED, only when the question can reach those years.
+
 ## [1.11.0] — 2026-12-29
 
 Moves to BetaNYC's shared module 1.8.0.

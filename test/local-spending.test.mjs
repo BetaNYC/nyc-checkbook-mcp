@@ -462,6 +462,8 @@ test("final review of #75: a value that is wrong everywhere is refused with no u
           [{ fiscal_year: "2025", amount_min: 5, amount_max: 4 }, /more than amount_max/],
           [{ issue_date_from: "2025-02-30" }, /not a real date/],
           [{ issue_date_from: "2025-03-02", issue_date_to: "2025-03-01" }, /Swap them/],
+          [{ fiscal_year: "2025", issue_date_to: "1989-12-31" }, /or give both: when left out, issue_date_from is 1990-01-01/],
+          [{ issue_date_from: "2100-01-01" }, /or give both: .* issue_date_to is 2099-12-31/],
         ]) {
           const r = await ask("search_spending", { ...args, ...extra });
           assert.equal(r.error, true, JSON.stringify(args));

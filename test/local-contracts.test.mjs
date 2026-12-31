@@ -650,7 +650,7 @@ test("a question the live API cannot be asked is refused, and nothing is sent", 
   await withTools(async ({ ask, calls }) => {
     for (const [tool, args, says] of [
       ["search_contracts", { award_method: "RFP" }, /award_method only as a code/], ["search_nycedc_contracts", { award_method: "RFP", live: true }, /award_method only as a code/], ["search_budget", { fiscal_year: "2025", department_code: "FIRE" }, /department_code only as a code/], ["search_revenue", { fund_class: "CITY" }, /fund_class only as a code/],
-      ["get_agency_spending", { agency_code: "NYPD", fiscal_year: "2025" }, /get_agency_spending takes agency_code only as a code/],
+      ["get_agency_spending", { agency_code: "NYPD", fiscal_year: "2025" }, /get_agency_spending takes agency_code only as a code, not a name\. Use the code: sum_spending/],
       ["search_nycedc_contracts", { expense_category: "IOTB CONSTRUCTION" }, /expense_category only as a code/],
       ["search_contracts", { vendor_code: "Acme Company" }, /vendor_code only as a code.*For a name, use vendor_name/], ["search_nycha_contracts", { vendor_code: "ACME", live: true }, /vendor_code only as a code/],
       ["search_contracts", { amount_max: -1, live: true }, /from \$0 when amount_min is left out.*Add amount_min/], ["search_contracts", { registration_date_to: "1989-12-31", live: true }, /Add registration_date_from/],
@@ -659,6 +659,8 @@ test("a question the live API cannot be asked is refused, and nothing is sent", 
       ["search_payroll", { fiscal_year: "2025", agency_code: "Police Department" }, /agency_code only as a code/], ["search_payroll", { fiscal_year: "2025", amount_max: -5 }, /Add amount_min/],
       ["search_payroll", { calendar_year: "25" }, /calendar_year must be a 4-digit year/], ["search_payroll", { fiscal_year: "2025", pay_date_from: "2025-02-01", pay_date_to: "2025-01-01" }, /pay_date_from is after pay_date_to/],
       ["search_contracts", { contract_id: "DO185820252009241", category: "revenue", live: true }, /not a revenue contract/], ["get_contract", { contract_id: "DO185820252009241", category: "revenue", live: true }, /not a revenue contract/],
+      ["search_contracts", { contract_id: "RCT199999999999999", category: "expense" }, /not an expense contract/], ["get_contract", { contract_id: "RCT199999999999999", category: "expense", live: true }, /not an expense contract/],
+      ["search_revenue", { revenue_category: "T " }, /revenue_category only as a code/],
     ]) {
       const r = await ask(tool, args);
       assert.equal(r.error, true, JSON.stringify(args));

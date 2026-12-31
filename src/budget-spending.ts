@@ -117,7 +117,7 @@ async function linesFromCopy(store: LocalStore, input: LineInput, criteria: Crit
             ]
           : lines.length ? ["The copy of the spending data is not available on this server right now, so there is no spending here."] : []),
         ...(input.keyword ? ["The keyword chose the lines. Each line is shown whole, also its records without the keyword."] : []),
-        CITY_BUDGET.adding(table),
+        CITY_BUDGET.adding(table, criteria),
       ],
       group_by: BUDGET_LINE, total_groups: total, page, page_size: pageSize, has_more: total > page * pageSize,
       showing: total === 0 ? "No budget lines match." : showing(total, page, pageSize, groups.length, LOCAL_PAGE_MAX).replace("records", "budget lines"),
