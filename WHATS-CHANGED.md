@@ -12,8 +12,8 @@ To report a bug in this server or ask for a new feature, [open an issue on GitHu
 ## Unreleased: Clearer messages when a search cannot be answered
 
 - **Tags:** MCP
-- **What changed:** When a search has a wrong value, the message is shorter and says in plain words what is wrong. Some messages gave advice that did not fit. For example, a spending search with one date before 1990 said to swap two dates. NYCHA's spending totals no longer repeat a note about voided checks before July 2019 when you ask only about later dates. No numbers changed.
-- **Who it affects:** The shorter messages are for everyone. The rest is for people who use a server that has been set up with BetaNYC's copies.
+- **What changed:** When a search has a wrong value, the message is shorter and says in plain words what is wrong. Some messages gave advice that did not fit. For example, a spending search with one date before 1990 said to swap two dates. NYCHA's spending totals no longer repeat a note about voided checks before July 2019 when you ask only about later dates. A search of NYCHA's contracts by year now says what the year means. Checkbook NYC counts agreements in effect in that year and purchase orders approved in it. So "no records" for one year does not mean the vendor never had a contract. No numbers changed.
+- **Who it affects:** The shorter messages and the note on NYCHA's years are for everyone. The rest is for people who use a server that has been set up with BetaNYC's copies.
 - **MCP version:** [nyc-checkbook-mcp 1.11.1](CHANGELOG.md)
 - **More detail:** [The issue](https://github.com/BetaNYC/nyc-checkbook-mcp/issues/87)
 

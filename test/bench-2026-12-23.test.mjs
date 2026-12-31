@@ -103,6 +103,15 @@ for (const args of [{ fiscal_year: "2025", page_size: 3 }, { page_size: 3 }]) {
   });
 }
 
+test("a live NYCHA answer for a year says what the year means, also with no records", async () => {
+  const none = "<response><status><result>success</result></status><result_records><record_count>0</record_count></result_records></response>";
+  const ask = async (args) => JSON.parse((await call("search_nycha_contracts", args, () => new Response(none))).result.content[0].text.split("\n}\n")[0] + "}");
+  const { note, showing } = await ask({ fiscal_year: "2025", vendor_name: "ACME" });
+  assert.equal(showing, "No records match.");
+  assert.match(note, /in effect at any time in that calendar year.*for that year only: leave out fiscal_year/);
+  assert.equal((await ask({ vendor_name: "ACME" })).note, undefined);
+});
+
 test("search_nycha_contracts with fiscal_year and a narrower filter is sent as before", async () => {
   const { result, bodies } = await call("search_nycha_contracts", { fiscal_year: "2025", vendor_code: "12345" });
   assert.notEqual(result.isError, true);

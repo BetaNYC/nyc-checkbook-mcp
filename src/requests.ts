@@ -293,6 +293,13 @@ export const FISCAL_YEAR_AMOUNTS_NOTE =
   "With fiscal_year, each contract's amount and version are the ones in that fiscal year, which can be an older version. " +
   "Spent to date is not limited to that year, so it can be more than the amount shown. For the latest amount, use get_contract.";
 
+/** What a year means in the live API's NYCHA contracts. From the City's published code (ContractsUtil.php, checkbook_api_adjustNYCHAContractsParams:
+ * agreement start year <= year <= agreement end year). The purchase orders returned live start and end on their approval day, and four live
+ * counts matched BetaNYC's copy exactly by this rule (2026-12-31). */
+export const NYCHA_FISCAL_YEAR_NOTE =
+  "With fiscal_year, Checkbook NYC lists the NYCHA agreements in effect at any time in that calendar year, with all their releases and lines, and the purchase orders approved in it. " +
+  "So an approved_date can be in another year, and no records means none of these for that year only: leave out fiscal_year to search every year.";
+
 /** Response columns for a NYCHA contracts search, given the criteria it sends. */
 export function nychaContractsColumns(criteria: Criteria[]): string[] {
   const base = DEFAULT_COLUMNS["Contracts_NYCHA"];
