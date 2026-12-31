@@ -27,14 +27,18 @@ test("nine searches, one request each, with a pause between, and all pass when e
     const domains = sent.map((b) => b.match(/<type_of_data>(\w+)</)[1]);
     assert.deepEqual(domains, [...Array(5).fill("Contracts"), ...Array(2).fill("Contracts_NYCHA"), ...Array(2).fill("Contracts_OGE")]);
     assert.deepEqual(sent.map((b) => b.includes("<name>fiscal_year</name>")), [false, false, false, false, false, true, false, true, false]);
+    const asked = (name) => sent.slice(0, 5).map((b) => b.match(new RegExp(`<name>${name}</name>\\s*<type>value</type>\\s*<value>(\\w+)<`))?.[1]);
+    assert.deepEqual(asked("status"), ["registered", "registered", "registered", "pending", "registered"]);
+    assert.deepEqual(asked("category"), ["expense", "revenue", "all", "expense", "revenue"]);
     assert.match(sent[4], /<value>RCT1<\/value>/, "the contract the revenue search found");
   } finally {
     delete process.env.CHECKBOOK_LOCAL_DATA_DIR;
   }
 });
 
-test("a 403, a 429 or the bot-check page stops it at once", async () => {
-  for (const reply of [() => new Response("no", { status: 403 }), () => new Response("no", { status: 429 }), () => new Response("<html>_Incapsula_Resource</html>", { headers: { "content-type": "text/html" } })]) {
+test("any reply but a 200, the bot-check page and no reply stop it at once, and nothing is asked twice", async () => {
+  for (const reply of [() => new Response("no", { status: 403 }), () => new Response("no", { status: 429 }), () => new Response("<html>_Incapsula_Resource</html>", { headers: { "content-type": "text/html" } }),
+    () => new Response("<html>_Incapsula_Resource</html>", { status: 503 }), () => new Response("busy", { status: 500 }), () => new Response("", { status: 302 }), () => { throw new TypeError("fetch failed"); }]) {
     freshUpstream();
     const { ok, sent, lines } = await run((n) => (n < 3 ? new Response(xml(1)) : reply()));
     assert.deepEqual([ok, sent.length], [false, 3]);
