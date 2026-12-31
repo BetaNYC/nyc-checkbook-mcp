@@ -51,6 +51,8 @@ test("any reply but a 200, the bot-check page and no reply stop it at once, and 
     const { ok, sent, lines } = await run((n) => (n < 3 ? new Response(xml(1)) : reply()));
     assert.deepEqual([ok, sent.length], [false, 3]);
     assert.match(lines.at(-1), /^STOPPED after 3 of 9.*do not run this again to check/);
+    assert.match(lines.at(-2), /HTTP \d{3}|no whole reply \((fetch failed|terminated)\)/);
+    assert.doesNotMatch(lines.join(), /one request for each search|Try again/);
   }
 });
 
