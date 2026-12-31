@@ -13,6 +13,8 @@ Stays on BetaNYC's shared module 1.8.0.
 
 - For maintainers: `scripts/local-data/age.mjs`, run every day by GitHub, fails when a weekly table in the newest data release was
   downloaded more than nine days ago, or when one of its files is missing or changed (#93). The server is the same.
+- For maintainers: `npm run check:shapes`, the third check before a release (#68). It asks the live API once for each kind of contract search and
+  checks that each returns a record. It stops at the first refusal. Until now a person made these nine calls by hand.
 
 ### Changed
 
