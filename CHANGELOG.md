@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Stays on BetaNYC's shared module 1.8.0.
+
+### Added
+
+- For maintainers: `scripts/local-data/age.mjs`, run every day by GitHub, fails when a weekly table in the newest data release was
+  downloaded more than nine days ago, or when one of its files is missing or changed (#93). The server is the same.
+
 ## [1.11.0] — 2026-12-29
 
 Moves to BetaNYC's shared module 1.8.0.

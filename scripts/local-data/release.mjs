@@ -138,7 +138,10 @@ export async function retry(job, waits = [2_000, 10_000]) {
   }
 }
 
-const api = (path, what, waits) => retry(() => getText(`https://api.github.com/repos/${REPO}/${path}`, what, { Accept: "application/vnd.github+json" }), waits);
+/** Only the daily check on GitHub's own machines sets this: they share addresses, and without a token GitHub limits each address. */
+const token = process.env.CHECKBOOK_DATA_GITHUB_TOKEN;
+const HEADERS = { Accept: "application/vnd.github+json", ...(token && { Authorization: `Bearer ${token}` }) };
+const api = (path, what, waits) => retry(() => getText(`https://api.github.com/repos/${REPO}/${path}`, what, HEADERS), waits);
 /** What one release has: name → {size, digest}. Undefined when there is no such release. */
 export async function assetsOf(tag, waits) {
   try {

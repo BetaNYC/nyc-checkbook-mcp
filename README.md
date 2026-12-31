@@ -716,6 +716,8 @@ node scripts/local-data/refresh.mjs check SAVED BUILDS                          
 3. **Build.** It makes `BUILDS/<today>`, with the newest download of each year. Tables with no newer download are copied from the last build. `report.md` in it shows every year or kind whose records or money changed.
 4. **Publish** that folder with `publish.mjs`.
 
+`scripts/local-data/age.mjs` is the alarm. Every day GitHub runs it ([data-age.yml](.github/workflows/data-age.yml)), away from the computer that does the refresh. It fails when any weekly table in the newest release was downloaded more than nine days ago, or when a file is missing or changed. It looks at each table's own day, not the day of the release. A table made from several downloads has the day of its newest one, so this alarm does not see that one year of it was missed; `refresh.mjs check` does.
+
 The yearly payroll has no week. Once a year, when the City has published a new one, a person files it: `refresh.mjs add SAVED payroll-annual FILE... --rows N`. The next build takes it, and every later build copies it on. `publish.mjs` keeps the last release's when the folder has none. `ask` and `check` never mention it, and `feeds.mjs` never asks for it.
 
 These stop a build, and the last one stays as it is: a closed year whose records or money moved by more than 1%; this year or last year with over 1% fewer records; a year that is gone; a kind of contract with over 1% fewer records or less money (not the pending ones: they come and go every day). That build is kept as `BUILDS/<today>-stopped-<time>`, with its report. If a person finds the change right, `--accept budget:2024` lets it through.
