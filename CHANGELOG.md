@@ -17,8 +17,9 @@ Stays on BetaNYC's shared module 1.8.0.
 ### Changed
 
 - Safety updates of the packages this server is installed with (`npm audit fix`), among them the MCP SDK, 1.29.0 to 1.32.3. The warnings are about
-  web servers, or about ways of using a package that this server does not use. `zod` stays at version 3: its warning is about lists sent to a
-  tool, and no tool here takes a list. The newer SDK words a refusal of wrong arguments shorter: "Expected string, received number at
+  web servers, or about ways of using a package that this server does not use. `zod` stays at version 3: its warning is about long
+  lists, and no tool here takes a list. The few lists in the protocol itself come from the reader's own AI app, and the newer SDK stops
+  counting what is wrong with one early. The newer SDK words a refusal of wrong arguments shorter: "Expected string, received number at
   fiscal_year" and not a block of JSON. Copies started with `npx` already had it.
 
 ### Fixed
