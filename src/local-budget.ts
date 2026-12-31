@@ -6,6 +6,7 @@
  * revenue line, so `recognized` is the only column that is added up there. The budgets repeat nothing, so
  * every column adds up.
  */
+import type { Criteria } from "./checkbook.js";
 import type { LocalTable } from "./local-store.js";
 import { codeOrName, containsAny, lookupFacts, NotInCopyError, TEXT, yearIn, type CopyTable, type Filter } from "./local-tables.js";
 
@@ -30,7 +31,7 @@ export interface SimpleTable extends CopyTable {
   /** Said beside the totals when Checkbook NYC leaves some amounts blank: how many records, by this test. */
   blank?: string;
   /** Said beside the totals. */
-  adding: (table: LocalTable) => string;
+  adding: (table: LocalTable, criteria: readonly Criteria[]) => string;
 }
 
 /** A code of a department, or a class of revenue: "FIRE" is taken for a name, because a name sent as a code finds nothing. */
@@ -121,7 +122,7 @@ export const CITY_REVENUE: SimpleTable = {
   title: "Checkbook NYC's City revenue",
   note: "It has budget fiscal years {years}, one record per amount recognized. Adopted and modified are the whole revenue line's budget, repeated on each record or left blank, so only recognized can be added up.",
   changes: "joined one Checkbook NYC download per year into one file; added agency codes; no amounts changed",
-  codes: { agency_code: /^\d{3}$/, revenue_category: /^.{2}$/, revenue_class: SHORT_CODE, revenue_source: /^(\w{1,2}|(?=\D*\d)\w{1,5})$/, fund_class: SHORT_CODE, funding_class: SHORT_CODE },
+  codes: { agency_code: /^\d{3}$/, revenue_category: /^\S{2}$/, revenue_class: SHORT_CODE, revenue_source: /^(\w{1,2}|(?=\D*\d)\w{1,5})$/, fund_class: SHORT_CODE, funding_class: SHORT_CODE },
   filters: {
     fiscal_year: yearIn("fiscal_year", "fiscal_year", "budget_fiscal_year"),
     budget_fiscal_year: yearIn("budget_fiscal_year", "budget_fiscal_year"),

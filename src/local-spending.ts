@@ -156,7 +156,7 @@ export function checkFilters(criteria: readonly Criteria[]): void {
       throw new BadFilterError('fiscal_year must be a 4-digit year, for example "2025".');
     }
     if (c.name === "issue_date" && realDate(c.start ?? "") > realDate(c.end ?? "")) {
-      throw new BadFilterError("issue_date_from is after issue_date_to. Swap them.");
+      throw new BadFilterError("issue_date_from is after issue_date_to. Swap them, or give both: when left out, issue_date_from is 1990-01-01 and issue_date_to is 2099-12-31.");
     }
     if (c.name === "check_amount" && Number(amount(c.start ?? "")) > Number(amount(c.end ?? ""))) {
       throw new BadFilterError("amount_min is more than amount_max. When left out, amount_min is 0 and amount_max is 99,999,999,999.");

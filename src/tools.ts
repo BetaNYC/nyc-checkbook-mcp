@@ -362,7 +362,7 @@ function checkbookTools(local: LocalSpending | undefined, council: CouncilFiles 
         guard(() => {
           const input = contracts ? { ...args, category: args.category ?? (args.records && args.records !== "contracts" ? "expense" : categoryOf(args.contract_id, args.status === "pending")) } : { ...args, category: args.category ?? "expense" };
           if (contracts) checkStatusFilters(input);
-          if (contracts && input.contract_id && input.status !== "pending") checkCategory(input.contract_id, input.category);
+          if (contracts && input.contract_id && input.status !== "pending") checkCategory(input.contract_id, args.category);
           return copyOrLive(
           contracts,
           input.status === "pending" ? CITY_PENDING : CITY_CONTRACTS,

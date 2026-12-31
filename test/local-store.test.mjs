@@ -247,6 +247,23 @@ test("current.json changed under the same file is checked again: a wrong row cou
     assert.equal(store.peek("spending"), t);
   }));
 
+test("current.json with another last day is taken, and with another edition is refused, under the same file", () =>
+  withStore({}, async ({ store, dir, log, later }) => {
+    await store.table("spending");
+    const good = readCurrent(dir);
+    writeCurrent(dir, { ...good, data_date_to: "2026-12-22" });
+    later();
+    await store.table("spending");
+    while (store.peek("spending").dataDateTo === undefined) await settle();
+    const taken = store.peek("spending");
+    assert.deepEqual([taken.dataDate, taken.dataDateTo], ["2026-12-20", "2026-12-22"]);
+    writeCurrent(dir, { ...good, edition: 2 });
+    later();
+    await store.table("spending");
+    while (!log.some((l) => /kept .* refused: current\.json is for edition 2 .* reads edition 1/.test(l))) await settle();
+    assert.equal(store.peek("spending"), taken);
+  }));
+
 test("while the first check runs: 'starting' after the wait, 'canceled' at once when canceled, and it finishes for the next question", () =>
   withStore({ limits: { waitMs: 100 } }, async ({ store }) => {
     let go;

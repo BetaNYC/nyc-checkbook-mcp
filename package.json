@@ -1,6 +1,6 @@
 {
   "name": "@betanyc/nyc-checkbook-mcp",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "mcpName": "io.github.BetaNYC/nyc-checkbook-mcp",
   "description": "MCP server for NYC Checkbook spending, contracts, budget, payroll, and revenue data",
   "keywords": [
@@ -50,6 +50,7 @@
     "prepare": "npm run build",
     "test": "npm run build && node --import ./test/helpers/no-network.mjs --test test/*.test.mjs",
     "check:columns": "npm run build && node scripts/check-default-columns.mjs",
+    "check:shapes": "npm run build && node scripts/check-contract-shapes.mjs",
     "eval": "npm run build && node eval/run.mjs"
   },
   "dependencies": {

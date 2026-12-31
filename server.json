@@ -7,12 +7,12 @@
     "url": "https://github.com/BetaNYC/nyc-checkbook-mcp",
     "source": "github"
   },
-  "version": "1.11.0",
+  "version": "1.11.1",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@betanyc/nyc-checkbook-mcp",
-      "version": "1.11.0",
+      "version": "1.11.1",
       "transport": {
         "type": "stdio"
       },

@@ -141,7 +141,7 @@ test("a note with a phone number and an email is kept on a purchase order too", 
 test("a list has the main fields and says how to get the rest; one record, or all_fields, has them all", async () => {
   const d = newDir();
   try {
-    build(d, { rows: [row({ "Capital Project": "P9", "Woman Owned Business": "No ", "Emerging Business": "Yes", "MOCS Registered": "Yes", "Sub Contract Reference ID": "001" }), row({ "Payee Name": "TWO INC" }), row({ "Payee Name": "TWO INC" })] });
+    build(d, { rows: [row({ Agency: "Department of Education", "Fiscal year": "2024", "Issue Date": "2024-01-05" }), row({ "Capital Project": "P9", "Woman Owned Business": "No ", "Emerging Business": "Yes", "MOCS Registered": "Yes", "Sub Contract Reference ID": "001" }), row({ "Payee Name": "TWO INC" }), row({ "Payee Name": "TWO INC" })] });
     buildOtherSpending(d);
     await withCopies(d, async ({ ask, calls }) => {
       const REST = {
@@ -175,9 +175,12 @@ test("a list has the main fields and says how to get the rest; one record, or al
         assert.deepEqual(columns.filter((k) => !(k in all.records[0])).sort(), { city: ["is_sub_vendor", "mwbe_category_code"], nycedc: [], nycha: ["is_void"] }[who]);
       }
       assert.ok("department" in (await ask("get_agency_spending", { agency_code: "056", fiscal_year: "2025", all_fields: true })).json.records[0]);
+      const only = (await ask("get_agency_spending", { agency_code: "040", fiscal_year: "2024" })).json;
+      assert.ok(only.records.length === 1 && "department" in only.records[0] && !("more_fields" in only), "one record has every field without asking");
       for (const k of ["sum_spending"]) assert.equal((await ask(k, { fiscal_year: "2025", all_fields: true })).error, true, "a sum has no records to add fields to");
       assert.equal(calls.length, 0);
       assert.match((await ask("search_spending", { fiscal_year: "2025", all_fields: true, live: true })).text, /all_fields works only with BetaNYC's copy\. Leave out live=true/);
+      assert.match((await ask("get_agency_spending", { agency_code: "056", fiscal_year: "2025", all_fields: true, live: true })).text, /all_fields works only with BetaNYC's copy\. Leave out live=true/);
       assert.equal(calls.length, 0);
       assert.match((await ask("search_spending", { fiscal_year: "1999", all_fields: true })).json.fields_note, /all_fields works only with BetaNYC's copy/);
       assert.equal(calls.length, 1);
@@ -318,8 +321,28 @@ test("the same records in another order make the same file, and a new range of y
       assert.deepEqual(r.totals, { records: 5, amount_spent: "40.00" });
       assert.match(r.answered_by, /2010 to 2011/);
       assert.match(r.note, /marks almost no check as voided before July 2019.*RECONCILED UNACCOUNTED is on most checks of 2010 to 2012/);
+      // Only a question that can reach those years needs the notes.
+      for (const [args, voids, status] of [
+        [{ issue_date_from: "2011-01-01" }, true, true], [{ fiscal_year: "2011" }, true, true],
+        [{ group_by: "fiscal_year" }, true, true],
+      ]) {
+        const { text } = await ask("sum_spending", { entity: "nycha", ...args });
+        assert.deepEqual([/before July 2019/.test(text), /UNACCOUNTED/.test(text)], [voids, status], JSON.stringify(args));
+      }
+      const table = { facts: [[{ k: "fiscal_year", n: "2010" }, { k: "fiscal_year", n: "2026" }]] };
+      const about = (...criteria) => { const note = NYCHA_SPENDING.adding(table, criteria); return [/before July 2019/.test(note), /UNACCOUNTED/.test(note)]; };
+      assert.deepEqual(about({ name: "fiscal_year", value: "2019" }), [true, false]);
+      assert.deepEqual(about({ name: "fiscal_year", value: "2020" }), [false, false]);
+      assert.deepEqual(about({ name: "issue_date", start: "2019-06-30" }), [true, false]);
+      assert.deepEqual(about({ name: "issue_date", start: "2019-07-01" }), [false, false]);
+      assert.deepEqual(about({ name: "fiscal_year", value: "2019" }, { name: "issue_date", start: "2019-08-01" }), [false, false]);
     });
     await withCopies(dir, async ({ ask }) => assert.doesNotMatch((await ask("sum_spending", { entity: "nycha" })).json.note, /July 2019|UNACCOUNTED/));
+    // The answer itself follows the question: this copy has 2019 and 2020.
+    buildTable(d, "spending-nycha", ["2019", "2020"].map((y) => nychaCheck({ "Document ID": `Y${y}`, Year: y, "Issue Date": `${y}-02-03`, "Check Amount": "10.00" })));
+    await withCopies(d, async ({ ask }) => {
+      for (const [args, voids] of [[{}, true], [{ fiscal_year: "2019" }, true], [{ fiscal_year: "2020" }, false]]) assert.equal(/before July 2019/.test((await ask("sum_spending", { entity: "nycha", ...args })).json.note), voids, JSON.stringify(args));
+    });
     // One check number on two payments of two amounts, each the sum of its lines.
     const two = [["1", "4.00", "4.00"], ["1", "6.00", "9.00"], ["2", "3.00", "9.00"]].map(([line, spent, check]) => nychaCheck({ "Line Number": line, "Amount Spent": spent, "Check Amount": check }));
     buildTable(d, "spending-nycha", two);
