@@ -24,7 +24,8 @@ import { registerTools } from "../dist/tools.js";
 /** Between two searches: as long as probe-api-spec.sh waits, on top of the server's own pacing. */
 const PAUSE_MS = 1_500;
 
-// NYCHA refuses a search by year alone, so its two searches have a vendor. A company NYCHA buys from every year.
+// NYCHA refuses a search by year alone, so its two searches have a vendor. The year is one that vendor has a record in: a fixed
+// year goes wrong when the vendor has none in it (2025, seen 2026-12-31: a true 0).
 const NYCHA_VENDOR = { vendor_name: "HOME DEPOT" };
 
 /** Every search, in order. `from` makes the arguments from the records an earlier search returned. */
@@ -35,8 +36,8 @@ export const SHAPES = [
   { name: "registered all", tool: "search_contracts", args: { status: "registered", category: "all" } },
   { name: "pending", tool: "search_contracts", args: { status: "pending" } },
   { name: "one revenue contract", tool: "get_contract", from: "registered revenue", args: ([r]) => ({ contract_id: r.contract_id, category: "revenue" }) },
-  { name: "NYCHA with fiscal_year", tool: "search_nycha_contracts", args: { fiscal_year: "2025", ...NYCHA_VENDOR } },
   { name: "NYCHA without fiscal_year", tool: "search_nycha_contracts", args: NYCHA_VENDOR },
+  { name: "NYCHA with fiscal_year", tool: "search_nycha_contracts", from: "NYCHA without fiscal_year", args: ([r]) => ({ fiscal_year: String(r.start_date).slice(0, 4), ...NYCHA_VENDOR }) },
   { name: "NYCEDC with fiscal_year", tool: "search_nycedc_contracts", args: { fiscal_year: "2025" } },
   { name: "NYCEDC without fiscal_year", tool: "search_nycedc_contracts", args: {} },
 ];

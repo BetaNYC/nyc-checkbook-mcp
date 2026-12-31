@@ -9,7 +9,7 @@ import { freshUpstream, withFetch } from "./helpers/upstream.mjs";
 
 beforeEach(() => void freshUpstream());
 
-const xml = (rows) => `<response><status><result>success</result></status><result_records><record_count>${rows}</record_count><t>${rows ? "<transaction><contract_id>RCT1</contract_id></transaction>" : ""}</t></result_records></response>`;
+const xml = (rows) => `<response><status><result>success</result></status><result_records><record_count>${rows}</record_count><t>${rows ? "<transaction><contract_id>RCT1</contract_id><start_date>2016-05-20</start_date></transaction>" : ""}</t></result_records></response>`;
 /** Runs the check with a fake API; `reply` gets the request's number, from 1, and its body. */
 async function run(reply) {
   const [sent, lines] = [[], []];
@@ -32,11 +32,12 @@ test("nine searches, one request each, with a pause between, and all pass when e
     assert.equal(lines.filter((l) => l.startsWith("PASS")).length, 9);
     const domains = sent.map((b) => b.match(/<type_of_data>(\w+)</)[1]);
     assert.deepEqual(domains, [...Array(5).fill("Contracts"), ...Array(2).fill("Contracts_NYCHA"), ...Array(2).fill("Contracts_OGE")]);
-    assert.deepEqual(sent.map((b) => b.includes("<name>fiscal_year</name>")), [false, false, false, false, false, true, false, true, false]);
+    assert.deepEqual(sent.map((b) => b.includes("<name>fiscal_year</name>")), [false, false, false, false, false, false, true, true, false]);
     const asked = (name) => sent.slice(0, 5).map((b) => b.match(new RegExp(`<name>${name}</name>\\s*<type>value</type>\\s*<value>(\\w+)<`))?.[1]);
     assert.deepEqual(asked("status"), ["registered", "registered", "registered", "pending", "registered"]);
     assert.deepEqual(asked("category"), ["expense", "revenue", "all", "expense", "revenue"]);
     assert.match(sent[4], /<value>RCT1<\/value>/, "the contract the revenue search found");
+    assert.match(sent[6], /<name>fiscal_year<\/name>\s*<type>value<\/type>\s*<value>2016</, "a year the vendor has a record in");
   } finally {
     delete process.env.CHECKBOOK_LOCAL_DATA_DIR;
     removeDir(dir);

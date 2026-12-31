@@ -479,7 +479,7 @@ export async function oneFromCopy(store: LocalStore, contract_id: string, pendin
 }
 
 const NYCHA_YEAR_NOTE =
-  "Checkbook NYC's all-years file has no year column. Here fiscal_year is BetaNYC's own reading: the calendar year (NYCHA's fiscal year) in which the record was approved or, with no approval date, started. Checkbook NYC's own list for a year can differ.";
+  "Checkbook NYC's all-years file has no year column. Here fiscal_year is BetaNYC's own reading: the calendar year (NYCHA's fiscal year) in which the record was approved or, with no approval date, started. Checkbook NYC's own list for a year has more: every agreement in effect at any time in it, with all its releases and lines. For that list, use live=true.";
 const NYCEDC_YEAR_NOTE =
   "Checkbook NYC's all-years file has no year column. Here fiscal_year is BetaNYC's own reading: contracts that start between July 1 and June 30 of that year. Checkbook NYC's own list for a year can differ.";
 
