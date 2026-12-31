@@ -45,7 +45,8 @@ test("nine searches, one request each, with a pause between, and all pass when e
 
 test("any reply but a 200, the bot-check page and no reply stop it at once, and nothing is asked twice", async () => {
   for (const reply of [() => new Response("no", { status: 403 }), () => new Response("no", { status: 429 }), () => new Response("<html>_Incapsula_Resource</html>", { headers: { "content-type": "text/html" } }),
-    () => new Response("<html>_Incapsula_Resource</html>", { status: 503 }), () => new Response("busy", { status: 500 }), () => new Response("", { status: 302 }), () => { throw new TypeError("fetch failed"); }]) {
+    () => new Response("<html>_Incapsula_Resource</html>", { status: 503 }), () => new Response("busy", { status: 500 }), () => new Response("", { status: 302 }), () => { throw new TypeError("fetch failed"); },
+    () => new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode("<html>_Incapsula_Resource")), pull: (c) => c.error(new TypeError("terminated")) }), { headers: { "content-type": "text/html" } })]) {
     freshUpstream();
     const { ok, sent, lines } = await run((n) => (n < 3 ? new Response(xml(1)) : reply()));
     assert.deepEqual([ok, sent.length], [false, 3]);
