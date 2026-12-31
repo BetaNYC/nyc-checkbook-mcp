@@ -9,6 +9,14 @@ This page lists the changes to nyc-checkbook-mcp that a reader would notice: new
 
 To report a bug in this server or ask for a new feature, [open an issue on GitHub](https://github.com/BetaNYC/nyc-checkbook-mcp/issues).
 
+## Unreleased: Clearer messages when a search cannot be answered
+
+- **Tags:** MCP
+- **What changed:** When a search has a wrong value, the message is shorter and says in plain words what is wrong. Some messages gave advice that did not fit. For example, a spending search with one date before 1990 said to swap two dates. NYCHA's spending totals no longer repeat a note about voided checks before July 2019 when you ask only about later dates. No numbers changed.
+- **Who it affects:** The shorter messages are for everyone. The rest is for people who use a server that has been set up with BetaNYC's copies.
+- **MCP version:** [nyc-checkbook-mcp 1.11.1](CHANGELOG.md)
+- **More detail:** [The issue](https://github.com/BetaNYC/nyc-checkbook-mcp/issues/87)
+
 ## 2026-12-29: Look up what City employees were paid each year, with names
 
 - **Tags:** MCP
