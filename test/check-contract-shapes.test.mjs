@@ -3,6 +3,8 @@ import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { checkShapes, SHAPES } from "../scripts/check-contract-shapes.mjs";
+import { build, newDir, removeDir } from "./helpers/local-data.mjs";
+import { buildContracts } from "./helpers/local-tables.mjs";
 import { freshUpstream, withFetch } from "./helpers/upstream.mjs";
 
 beforeEach(() => void freshUpstream());
@@ -18,8 +20,12 @@ async function run(reply) {
 }
 
 test("nine searches, one request each, with a pause between, and all pass when each returns a record", async () => {
-  process.env.CHECKBOOK_LOCAL_DATA_DIR = "/nonexistent"; // a copy on this machine must not answer
+  const dir = newDir();
   try {
+    // A good copy on this machine must not answer.
+    build(dir);
+    buildContracts(dir);
+    process.env.CHECKBOOK_LOCAL_DATA_DIR = dir;
     const { ok, sent, lines, pauses } = await run(() => new Response(xml(1)));
     assert.equal(ok, true, lines.join("\n"));
     assert.deepEqual([SHAPES.length, sent.length, pauses], [9, 9, 8]);
@@ -33,6 +39,7 @@ test("nine searches, one request each, with a pause between, and all pass when e
     assert.match(sent[4], /<value>RCT1<\/value>/, "the contract the revenue search found");
   } finally {
     delete process.env.CHECKBOOK_LOCAL_DATA_DIR;
+    removeDir(dir);
   }
 });
 
