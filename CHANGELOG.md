@@ -14,6 +14,13 @@ Stays on BetaNYC's shared module 1.8.0.
 - For maintainers: `scripts/local-data/age.mjs`, run every day by GitHub, fails when a weekly table in the newest data release was
   downloaded more than nine days ago, or when one of its files is missing or changed (#93). The server is the same.
 
+### Changed
+
+- Safety updates of the packages this server is installed with (`npm audit fix`), among them the MCP SDK, 1.29.0 to 1.32.3. The warnings are about
+  web servers, or about ways of using a package that this server does not use. `zod` stays at version 3: its warning is about lists sent to a
+  tool, and no tool here takes a list. The newer SDK words a refusal of wrong arguments shorter: "Expected string, received number at
+  fiscal_year" and not a block of JSON. Copies started with `npx` already had it.
+
 ## [1.11.0] — 2026-12-29
 
 Moves to BetaNYC's shared module 1.8.0.
