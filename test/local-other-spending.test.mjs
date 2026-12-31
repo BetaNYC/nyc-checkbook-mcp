@@ -338,6 +338,11 @@ test("the same records in another order make the same file, and a new range of y
       assert.deepEqual(about({ name: "fiscal_year", value: "2019" }, { name: "issue_date", start: "2019-08-01" }), [false, false]);
     });
     await withCopies(dir, async ({ ask }) => assert.doesNotMatch((await ask("sum_spending", { entity: "nycha" })).json.note, /July 2019|UNACCOUNTED/));
+    // The answer itself follows the question: this copy has 2019 and 2020.
+    buildTable(d, "spending-nycha", ["2019", "2020"].map((y) => nychaCheck({ "Document ID": `Y${y}`, Year: y, "Issue Date": `${y}-02-03` })));
+    await withCopies(d, async ({ ask }) => {
+      for (const [args, voids] of [[{}, true], [{ fiscal_year: "2019" }, true], [{ fiscal_year: "2020" }, false]]) assert.equal(/before July 2019/.test((await ask("sum_spending", { entity: "nycha", ...args })).json.note), voids, JSON.stringify(args));
+    });
     // One check number on two payments of two amounts, each the sum of its lines.
     const two = [["1", "4.00", "4.00"], ["1", "6.00", "9.00"], ["2", "3.00", "9.00"]].map(([line, spent, check]) => nychaCheck({ "Line Number": line, "Amount Spent": spent, "Check Amount": check }));
     buildTable(d, "spending-nycha", two);
