@@ -56,10 +56,15 @@ export async function checkShapes({ say = console.log, pause = () => wait(PAUSE_
   globalThis.fetch = async (...request) => {
     if (status !== undefined) throw new Error("one request for each search");
     status = "no reply";
-    const reply = await realFetch(...request);
-    await reply.clone().text(); // the whole of it: one cut off in the middle counts as no reply
-    status = `HTTP ${reply.status}`;
-    return reply;
+    try {
+      const reply = await realFetch(...request);
+      await reply.clone().text(); // the whole of it: one cut off in the middle counts as no reply
+      status = `HTTP ${reply.status}`;
+      return reply;
+    } catch (e) {
+      status = `no whole reply (${e.message})`;
+      throw e;
+    }
   };
   try {
     for (const [i, { name, tool, from, args }] of SHAPES.entries()) {
@@ -74,7 +79,8 @@ export async function checkShapes({ say = console.log, pause = () => wait(PAUSE_
       const r = await client.callTool({ name: tool, arguments: input }, undefined, { timeout: 180_000 });
       const { text } = r.content[0];
       if (upstreamLocked() || (status !== undefined && status !== "HTTP 200")) {
-        say(`FAIL  ${name}: ${status}. ${text}`);
+        // Not the server's words for a 5xx or no reply: they say to try again.
+        say(`FAIL  ${name}: ${upstreamLocked() ? text : status}`);
         say(`STOPPED after ${i + 1} of ${SHAPES.length}: that was not a normal reply. Stop, wait it out, and do not run this again to check.`);
         return false;
       }
