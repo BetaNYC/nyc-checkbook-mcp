@@ -5,10 +5,10 @@
 //   npm run check:shapes
 //
 // Run it once, alone, with no MCP client running: it makes LIVE requests, nine of them, and the limit is for the whole network. Never run
-// by the tests or CI. It asks through this server's own tools, so the columns, the pacing and the User-Agent are the ones people get. As
-// there, a request that fails with a 5xx is tried again, at most twice.
+// by the tests or CI. It asks through this server's own tools, so the columns, the pacing and the User-Agent are the ones people get.
 //
-// It stops at the first 403, 429 or bot-check page. Then wait it out, and do NOT run it again to check.
+// Stricter than the server: one request for each search and none tried again, and it stops at the first reply that is not HTTP 200 (or is
+// the bot-check page), as probe-api-spec.sh does. Then wait it out, and do NOT run it again to check.
 //
 // Why: a column the API accepts can still make it return no records (scripts/README.md, defect 8). Only a call that returns one shows that.
 // Exit codes: 0 every search returned a record; 1 one did not, or the run was stopped.
@@ -50,6 +50,16 @@ export async function checkShapes({ say = console.log, pause = () => wait(PAUSE_
   await Promise.all([server.connect(theirs), client.connect(ours)]);
   const found = {};
   let failed = 0;
+  // The server tries a 5xx again; here a second request for one search is never sent.
+  const realFetch = globalThis.fetch;
+  let status; // of this search's one request; undefined while none was sent
+  globalThis.fetch = async (...request) => {
+    if (status !== undefined) throw new Error("one request for each search");
+    status = "no reply";
+    const reply = await realFetch(...request);
+    status = `HTTP ${reply.status}`;
+    return reply;
+  };
   try {
     for (const [i, { name, tool, from, args }] of SHAPES.entries()) {
       if (from && !found[from]?.length) {
@@ -59,11 +69,12 @@ export async function checkShapes({ say = console.log, pause = () => wait(PAUSE_
       }
       if (i) await pause();
       const input = { ...(from ? args(found[from]) : args), ...(tool === "get_contract" ? {} : { page_size: 1 }) };
+      status = undefined;
       const r = await client.callTool({ name: tool, arguments: input }, undefined, { timeout: 180_000 });
       const { text } = r.content[0];
-      if (upstreamLocked()) {
-        say(`FAIL  ${name}: ${text}`);
-        say(`STOPPED after ${i + 1} of ${SHAPES.length}. Checkbook NYC refused this network. Stop, wait it out, and do not run this again to check.`);
+      if (upstreamLocked() || (status !== undefined && status !== "HTTP 200")) {
+        say(`FAIL  ${name}: ${status}. ${text}`);
+        say(`STOPPED after ${i + 1} of ${SHAPES.length}: that was not a normal reply. Stop, wait it out, and do not run this again to check.`);
         return false;
       }
       // An answer is JSON, then a blank line and the source in words.
@@ -74,6 +85,7 @@ export async function checkShapes({ say = console.log, pause = () => wait(PAUSE_
       say(`${ok ? "PASS" : "FAIL"}  ${name}: ${answer ? `${answer.total_records} match, ${found[name].length} returned` : text}`);
     }
   } finally {
+    globalThis.fetch = realFetch;
     await client.close();
     await server.close();
   }
